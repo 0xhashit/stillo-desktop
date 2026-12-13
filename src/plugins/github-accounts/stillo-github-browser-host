@@ -2,7 +2,8 @@
 """Native messaging host for the Stillo GitHub Accounts browser extension (Chromium, Chrome and Firefox).
 
 The browser starts this when the extension connects. It tells the extension which GitHub account is active
-in the Stillo GitHub Accounts plugin, at once and after every switch, so the extension can switch github.com
+in the Stillo GitHub Accounts plugin, at once and after every switch, unless "Switch github.com too" is
+off in Settings, so the extension can switch github.com
 with GitHub's own account switcher. When that fails (for example the account was never added on github.com),
 it shows a notification saying what to do. It reads nothing from the browser and touches no browser files.
 
@@ -39,6 +40,13 @@ def tell_active(*_):
                              Gio.DBusCallFlags.NO_AUTO_START, 3000, None).unpack()[0]
     except GLib.Error:
         return
+    try:
+        follow = bus.call_sync(NAME, PATH, INTERFACE, "GetBrowserSwitch", None, GLib.VariantType("(b)"),
+                               Gio.DBusCallFlags.NO_AUTO_START, 3000, None).unpack()[0]
+    except GLib.Error:
+        follow = True  # a plugin from before the setting
+    if not follow:
+        return  # turned off in Settings: the browser stays as it is
     active = next((row[0] for row in rows if row[4]), "")
     if active and active != sent:
         sent = active

@@ -78,6 +78,8 @@ with open(fixture, "w") as f:
         "issues": {"issueCount": 1, "nodes": [{"title": "Crash on start", "url": "https://github.com/acme/app/issues/4",
                                                "number": 4, "repository": {"nameWithOwner": "acme/app"}}]}}},
         "notifications": [{"id": str(n)} for n in range(5)]}, f)
+env.update(STILLO_PLUGIN_MANIFEST=os.path.join(os.path.dirname(PLUGIN), "org.stillo.GitHubAccounts.plugin"),
+           STILLO_PLUGIN_SETTINGS=os.path.join(config, "stillo", "plugins", "org.stillo.GitHubAccounts.ini"))
 env.update(GSETTINGS_SCHEMA_DIR=schemas, GSETTINGS_BACKEND="keyfile", STILLO_GITHUB_ACCOUNTS_OVERVIEW=fixture)
 GITCONFIG_ORIGINAL = open(os.path.join(home, ".gitconfig")).read()
 failures = []
@@ -228,6 +230,33 @@ try:
     click("octo-home")
     expect("and back", lambda: git("user.email") == "home@example.net" or git("user.email"))
     expect("a switch to an unknown account is refused", lambda: "not signed in" in call("Switch", "nobody") or "accepted")
+    host = subprocess.Popen([os.path.join(os.path.dirname(PLUGIN), "stillo-github-browser-host")], env=env,
+                            stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+
+    def host_message(wait=5):
+        import select
+        import struct
+        if not select.select([host.stdout], [], [], wait)[0]:
+            return None
+        length = struct.unpack("=I", host.stdout.read(4))[0]
+        return json.loads(host.stdout.read(length))
+
+    expect("the browser host tells the extension the active account", lambda: host_message() == {"active": "octo-home"} or "other")
+    click("octo-work")
+    expect("and tells it again after a switch", lambda: host_message() == {"active": "octo-work"} or "other")
+    expect("Switch github.com too is on by default", lambda: "true" in call("GetBrowserSwitch") or call("GetBrowserSwitch"))
+    call("SetBrowserSwitch", "false")
+    expect("turning it off is saved with the plugin's settings",
+           lambda: "browser-switch=false" in open(env["STILLO_PLUGIN_SETTINGS"]).read() or "not saved")
+    click("octo-home")
+    expect("while it is off, a switch is not sent to the browser", lambda: host_message(2) is None or "sent")
+    call("SetBrowserSwitch", "true")
+    expect("turning it on sends the account switched to meanwhile", lambda: host_message() == {"active": "octo-home"} or "other")
+    click("octo-work")
+    host_message()
+    host.stdin.close()
+    expect("the host exits when the browser disconnects", lambda: host.wait(5) == 0 or host.returncode)
+    click("octo-home")
     expect("the widget shows the review requests as its headline",
            lambda: (widget().get("headline"), widget().get("caption")) == ("2", "Review requests") or widget())
     expect("the widget counts pull requests, issues and unread notifications",

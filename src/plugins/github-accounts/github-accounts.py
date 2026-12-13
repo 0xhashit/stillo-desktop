@@ -114,6 +114,8 @@ NODE = """<node>
     <method name="GetColors"><arg type="a{ss}" direction="out"/></method>
     <method name="SetColor"><arg type="s" direction="in"/><arg type="s" direction="in"/></method>
     <signal name="Changed"/>
+      <method name="GetBrowserSwitch"><arg type="b" direction="out"/></method>
+    <method name="SetBrowserSwitch"><arg type="b" direction="in"/></method>
   </interface>
 </node>"""
 
@@ -550,6 +552,15 @@ class Accounts:
         self.update(login, name, email, key)
 
     # ---- Refresh and notifications ------------------------------------------------------------
+    @property
+    def browser_switch(self):
+        """Whether github.com in the browser follows a switch (Settings → Plugins or Settings → Accounts)."""
+        return bool(self.plugin.settings.get("browser-switch", True)) if self.plugin else True
+
+    def settings_changed(self, keys):
+        if "browser-switch" in keys:
+            self.changed()  # the browser host asks again
+
     def refresh(self):
         self.read_gh()
         if self.managed:
@@ -893,6 +904,9 @@ class Accounts:
             rows = [(login, *self.profile(login), login == self.active) for login in self.logins]
             invocation.return_value(GLib.Variant("(a(ssssb))", (rows,)))
             return
+        if method == "GetBrowserSwitch":
+            invocation.return_value(GLib.Variant("(b)", (self.browser_switch,)))
+            return
         if method == "GetManaged":
             invocation.return_value(GLib.Variant("(b)", (self.managed,)))
             return
@@ -911,6 +925,9 @@ class Accounts:
             return
         if method == "CancelLogin":
             self.cancel_login()
+        elif method == "SetBrowserSwitch":
+            self.plugin.settings.set("browser-switch", bool(args[0]))
+            self.changed()
         elif method == "SetManaged":
             self.set_managed(args[0])
         elif method == "Switch":
@@ -943,6 +960,7 @@ class Accounts:
         self.monitor = Gio.File.new_for_path(GH_DIR).monitor_directory(Gio.FileMonitorFlags.WATCH_MOVES, None)
         self.monitor.connect("changed", self.hosts_changed)
         self.plugin.on_stop(self.cancel_login)
+        self.plugin.on_settings_changed(self.settings_changed)
         self.widget = self.plugin.widget("overview", "GitHub", icon=ICON, size="extra-large",
                                          sizes=["large", "wide", "extra-large"], tint="graphite",
                                          on_activate=self.widget_clicked)

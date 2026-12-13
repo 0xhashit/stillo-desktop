@@ -822,7 +822,7 @@ static void behavior_section(GtkWidget *body) {
            bound_spin("max-subagents", 0, 8, 1));
     fg_row(g, "Show the agent when it needs you", "Brings the overlay back for an approval", bound_switch(prefs(), "show-on-approval"));
     fg_row(g, "Animations", NULL, bound_switch(prefs(), "animations"));
-    fg_row(g, "Hide when another window is clicked", "Xorg only; on Wayland the overlay stays until Esc",
+    fg_row(g, "Close the overlay when another window is used", "Clicking another window, Alt+Tab or the dock closes it; the app window stays",
            bound_switch(prefs(), "hide-on-focus-loss"));
 }
 

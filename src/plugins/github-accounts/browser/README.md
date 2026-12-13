@@ -16,7 +16,8 @@ choose `/usr/share/stillo/browser/github-accounts`.
 **Firefox:** release Firefox only installs signed extensions. Firefox Developer Edition, Nightly and ESR can
 install it unsigned once `xpinstall.signatures.required` is false in `about:config`: zip the folder's files
 and choose **Install Add-on From File** in `about:addons`. In any Firefox, `about:debugging` → **This Firefox**
-→ **Load Temporary Add-on** (pick `manifest.json`) loads it until the browser restarts.
+→ **Load Temporary Add-on** (pick `manifest.json`) loads it until the browser restarts. Firefox asks before
+an extension may run on a site: allow it on github.com (extensions menu, or the add-on's **Permissions** tab).
 
 ## How it behaves
 

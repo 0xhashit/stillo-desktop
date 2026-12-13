@@ -17,7 +17,7 @@ pkgbase=stillo
 # stillo-apps installs the desktop with every Stillo app at once (it holds no files of its own); Stillo Linux has it.
 pkgname=(stillo stillo-terminal stillo-files stillo-greeter stillo-calendar stillo-updates stillo-agent stillo-drivers stillo-monitor stillo-backup
          stillo-apps)
-pkgver=0.1.0.r20261213.125903
+pkgver=0.1.0.r20261213.133832
 pkgrel=1
 pkgdesc='Lightweight desktop with a native Xorg window manager, a Wayland compositor and a GTK shell'
 arch=('x86_64')

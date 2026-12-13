@@ -221,6 +221,12 @@ static gboolean set_managed(GtkSwitch *widget, gboolean value, gpointer data) {
     return FALSE;
 }
 
+static gboolean set_browser_switch(GtkSwitch *widget, gboolean value, gpointer data) {
+    (void)widget; (void)data;
+    call("SetBrowserSwitch", g_variant_new("(b)", value));
+    return FALSE;
+}
+
 static void enable_plugin(GtkButton *button, gpointer data) {
     (void)button; (void)data;
     g_dbus_connection_call(bus, "org.stillo.Plugins", "/org/stillo/Plugins", "org.stillo.Plugins1", "SetEnabled",
@@ -676,6 +682,22 @@ void fg_accounts_page(GtkWidget *body, gboolean indexing) {
            "A switch writes the account's name, email and signing key into ~/.gitconfig, and one include line "
            "there (and, once an account has an SSH key, in ~/.ssh/config) sets HTTPS sign-in and the github.com "
            "SSH key. Turn off to put back your previous name, email and signing key and remove both lines.", toggle);
+
+    GtkWidget *web = fg_group(body, "Browser");
+    GVariant *browser = g_dbus_connection_call_sync(bus, SERVICE, OBJECT, API, "GetBrowserSwitch", NULL,
+        G_VARIANT_TYPE("(b)"), G_DBUS_CALL_FLAGS_NO_AUTO_START, 500, NULL, NULL);
+    if (browser) { /* a plugin from before this setting has no such method: leave the row out */
+        gboolean follow = TRUE;
+        g_variant_get(browser, "(b)", &follow);
+        g_variant_unref(browser);
+        GtkWidget *follows = gtk_switch_new();
+        gtk_switch_set_active(GTK_SWITCH(follows), follow);
+        g_signal_connect(follows, "state-set", G_CALLBACK(set_browser_switch), NULL);
+        fg_row(web, "Switch github.com too",
+               "With the Stillo GitHub Accounts extension in Chromium, Chrome or Firefox, github.com follows the "
+               "account you pick, through GitHub's own account switcher. Add the extension once from "
+               "/usr/share/stillo/browser/github-accounts. Turn off and the browser stays as it is.", follows);
+    }
 
     g_variant_unref(accounts);
     g_variant_unref(reply);

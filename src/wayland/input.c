@@ -338,6 +338,13 @@ static void button(struct wl_listener *listener, void *data) {
         double sx, sy;
         struct wlr_surface *s = hit(d, &sx, &sy, &w);
         struct wlr_keyboard *kb = wlr_seat_get_keyboard(d->seat);
+        /* A click outside the agent overlay's panel (it takes clicks only there) gives the keyboard back to the
+         * windows, which closes the overlay. A window click does that through fg_wl_focus below. */
+        struct wlr_surface *held = d->seat->keyboard_state.focused_surface;
+        struct wlr_layer_surface_v1 *held_layer = held ? wlr_layer_surface_v1_try_from_wlr_surface(held) : NULL;
+        if (!w && s != held && !d->keyboard_panel && held_layer && held_layer->namespace &&
+            strcmp(held_layer->namespace, "stillo-agent") == 0)
+            fg_wl_refocus(d);
         if (w && !d->keyboard_panel) {
             d->window_press_usec = g_get_monotonic_time();
             fg_wl_focus(d, w);

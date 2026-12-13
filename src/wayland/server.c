@@ -373,6 +373,11 @@ static void layer_map(struct wl_listener *listener, void *data) {
         p->desktop->keyboard_panel = p;
         fg_wl_enter(p->desktop, p->surface->surface);
         if (fg_wl_on_search(p->desktop, p->surface->surface)) fg_wl_overview_search_ready(p->desktop);
+    } else if (!p->desktop->locked && p->desktop->keyboard_panel == NULL &&
+               p->surface->current.keyboard_interactive == ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_ON_DEMAND &&
+               p->surface->namespace && strcmp(p->surface->namespace, "stillo-agent") == 0) {
+        /* The agent overlay takes the keyboard when it opens but gives it up when another window is clicked. */
+        fg_wl_enter(p->desktop, p->surface->surface);
     }
 }
 
@@ -385,6 +390,8 @@ static void layer_unmap(struct wl_listener *listener, void *data) {
         if (p->desktop->overview && fg_wl_on_search(p->desktop, p->surface->surface))
             fg_wl_overview_close(p->desktop, NULL);
         if (!p->desktop->overview) fg_wl_refocus(p->desktop);
+    } else if (p->desktop->seat->keyboard_state.focused_surface == p->surface->surface) {
+        fg_wl_refocus(p->desktop);
     }
     arrange(p->desktop);
 }
