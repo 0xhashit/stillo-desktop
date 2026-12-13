@@ -6,7 +6,7 @@
 #   packaging/repo/publish --yes      # uploads
 #
 # Needs packaging/repo/publish.conf (not exported to any repository) with
-#   STILLO_REPO_DEST=<user>@<server>:/data/stillo-repo/      # the folder Coolify mounts at /srv/stillo-repo
+#   STILLO_REPO_DEST=user@server:/data/stillo-repo/      # the folder the web server mounts at /srv/stillo-repo
 # Packages and signatures go first and the database last, so a client never sees a database that names a
 # package that is not there yet. Old files are deleted only after the new database is up.
 set -euo pipefail
