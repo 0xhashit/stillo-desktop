@@ -450,36 +450,38 @@ static char *kernel_modules_dir(void) {
 
 /* The image carries both kernels. Keep the chosen one, remove the other before apps are added (so a whole
  * upgrade does not download it), and note the choice and the update mode for Software Update. */
+/* The chosen kernel. The image has only linux-lts; linux ("Latest") is downloaded with the apps, see install_apps. */
 static void choose_kernel(const InstallPlan *plan) {
     kernel_pkg = g_strcmp0(plan->kernel, "mainline") == 0 ? "linux" : "linux-lts";
+}
+
+/* The kernel is on the disk now, or its download failed: keep one kernel and set up automatic updates for it.
+ * The image carries Broadcom's wl (Wi-Fi of older Macs) built for its kernel, as a loose module outside any
+ * package. A computer that does not use wl loses it; one that does keeps it until Drivers has installed
+ * broadcom-wl-dkms in the next step. */
+static void finish_kernel(const InstallPlan *plan) {
     const char *other = g_str_equal(kernel_pkg, "linux") ? "linux-lts" : "linux";
     g_autofree char *modules = kernel_modules_dir();
     if (!modules) {
-        /* An image without the chosen kernel: keep the one it has. */
-        warn("The %s kernel is not on this image, so the other kernel was kept.", kernel_pkg);
-        const char *swap = kernel_pkg;
+        warn("The %s kernel could not be downloaded, so Stillo starts with the %s kernel. Choose the other one later "
+             "in Settings > Software Update.", kernel_pkg, other);
         kernel_pkg = other;
-        other = swap;
+        other = g_str_equal(kernel_pkg, "linux") ? "linux-lts" : "linux";
     } else {
-        /* The image builds Broadcom's wl (Wi-Fi of older Macs) for both kernels, with their headers. A computer that
-         * uses wl keeps it and the chosen kernel's headers, and the package's block on the open drivers; others drop
-         * all of it. The other kernel's headers go with it. */
-        gboolean wl_used = g_file_test("/sys/module/wl", G_FILE_TEST_IS_DIR);
-        g_autofree char *other_headers = g_strdup_printf("%s-headers", other);
-        g_autofree char *own_headers = g_strdup_printf("%s-headers", kernel_pkg);
-        const char *drop[] = {"broadcom-wl-dkms", own_headers, other_headers};
-        for (guint i = wl_used ? 2 : 0; i < G_N_ELEMENTS(drop); i++) {
-            const char *has[] = {"arch-chroot", "/mnt", "pacman", "-Qq", drop[i], NULL};
-            const char *rm[] = {"arch-chroot", "/mnt", "pacman", "-Rns", "--noconfirm", drop[i], NULL};
-            if (run_cmd(NULL, "check", has))
-                run_cmd(NULL, "Remove an unused driver", rm);
-        }
-        unlink("/mnt/etc/modprobe.d/broadcom-wl-dkms.conf");
         const char *query[] = {"arch-chroot", "/mnt", "pacman", "-Qq", other, NULL};
         const char *remove[] = {"arch-chroot", "/mnt", "pacman", "-R", "--noconfirm", other, NULL};
         if (run_cmd(NULL, "check", query) && !run_cmd(NULL, "Remove the other kernel", remove))
             warn("The %s kernel could not be removed; it stays as a second choice in the boot menu.", other);
     }
+    if (!g_file_test("/sys/module/wl", G_FILE_TEST_IS_DIR)) {
+        const char *drop[] = {"sh", "-c", "for f in /mnt/usr/lib/modules/*/stillo/wl.ko*; do [ -e \"$f\" ] || continue; "
+                              "rm -f \"$f\"; v=${f#/mnt/usr/lib/modules/}; v=${v%%/*}; "
+                              "rmdir \"/mnt/usr/lib/modules/$v/stillo\" 2>/dev/null; "
+                              "[ -f \"/mnt/usr/lib/modules/$v/modules.dep\" ] && arch-chroot /mnt depmod \"$v\"; done; true",
+                              NULL};
+        run_cmd(NULL, "Remove the unused Broadcom driver", drop);
+    }
+    unlink("/mnt/etc/modprobe.d/broadcom-wl-dkms.conf");
     const char *updates = plan->updates && g_regex_match_simple("^(off|security|all)$", plan->updates, 0, 0)
                               ? plan->updates : "security";
     g_autofree char *mode = g_strdup_printf("s/^mode=.*/mode=%s/", updates);
@@ -645,9 +647,18 @@ static void install_drivers(void (*progress)(const char *, double, gpointer), gp
     }
     const char *wl[] = {"arch-chroot", "/mnt", "pacman", "-Qq", "broadcom-wl", NULL};
     const char *wl_dkms[] = {"arch-chroot", "/mnt", "pacman", "-Qq", "broadcom-wl-dkms", NULL};
-    if (g_file_test("/sys/module/wl", G_FILE_TEST_IS_DIR) && !run_cmd(NULL, "check", wl) && !run_cmd(NULL, "check", wl_dkms))
-        warn("This computer's Wi-Fi needs the Broadcom wl driver, which is missing. Connect a network cable after the "
-             "restart and install it in Settings > Drivers.");
+    if (g_file_test("/sys/module/wl", G_FILE_TEST_IS_DIR)) {
+        if (run_cmd(NULL, "check", wl) || run_cmd(NULL, "check", wl_dkms)) {
+            /* The package's own wl replaces the image's copy, and its block on the open drivers applies. */
+            const char *drop[] = {"sh", "-c", "rm -f /mnt/usr/lib/modules/*/stillo/wl.ko*; "
+                                  "for d in /mnt/usr/lib/modules/*/; do [ -f \"$d/modules.dep\" ] && "
+                                  "arch-chroot /mnt depmod \"$(basename \"$d\")\"; done; true", NULL};
+            run_cmd(NULL, "Remove the image's Broadcom driver", drop);
+        } else {
+            warn("This computer's Wi-Fi uses the image's Broadcom driver, which lasts only until the next kernel "
+                 "update. Install Broadcom Wi-Fi in Settings > Drivers while you are online.");
+        }
+    }
 }
 
 static gboolean chroot_pacman(GError **error, const char *what, const char *const *options, GPtrArray *names) {
@@ -812,6 +823,13 @@ static void install_apps(const InstallPlan *plan, void (*progress)(const char *,
         else
             warn("%s is not a package name, so it was not installed.", words[i]);
     }
+    /* Downloaded only when needed, to keep the image small: the Latest kernel, and the Chinese, Japanese and Korean
+     * fonts for those languages. */
+    g_autofree char *modules = kernel_modules_dir();
+    if (!modules)
+        g_ptr_array_add(add, g_strdup(kernel_pkg));
+    if (plan->language && g_regex_match_simple("^(zh|ja|ko)_", plan->language, 0, 0))
+        g_ptr_array_add(add, g_strdup("noto-fonts-cjk"));
     if (add->len == 0 && wanted->len == 0 && aur->len == 0)
         return;
     step(progress, user, "Downloading apps", 0.76);
@@ -967,6 +985,7 @@ static gboolean install_steps(const InstallPlan *plan, void (*progress)(const ch
 
     choose_kernel(plan);
     install_apps(plan, progress, user);
+    finish_kernel(plan);
     install_drivers(progress, user);
 
     step(progress, user, "Installing the boot loader", 0.88);

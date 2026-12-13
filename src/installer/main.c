@@ -1376,7 +1376,7 @@ static void build_apps(GtkWidget *body) {
     GtkWidget *system = group_new(body, "System", NULL);
     row_new(system, tile_new("system-run-symbolic", "graphite", FALSE), "Kernel",
             "Long-term support gets security fixes for years with fewer changes. Latest has the newest hardware "
-            "support.",
+            "support and is downloaded while installing.",
             segmented(&kernel_kind, kernel_ids, kernel_labels, 2), FALSE);
     row_new(system, tile_new("software-update-available-symbolic", "green", FALSE), "Automatic updates",
             "Security installs everything on days an update fixes a security problem. Off still tells you about "

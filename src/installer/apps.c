@@ -6,7 +6,6 @@
 static const AppItem everyday[] = {
     {"firefox", "Firefox", "Mozilla's web browser; plays Netflix and other streaming", "firefox", "firefox", NULL, NULL, 0, TRUE,
      FALSE, NULL},
-    {"epiphany", "Web", "The browser that comes with Stillo", "org.gnome.Epiphany", "epiphany", NULL, NULL, 0, TRUE, FALSE, NULL},
     {"mousepad", "Text Editor", "Notes and plain text files", "org.xfce.mousepad", "mousepad", NULL, NULL, 0, TRUE, FALSE, NULL},
     {"galculator", "Calculator", NULL, "accessories-calculator", "galculator", NULL, NULL, 0, TRUE, FALSE, NULL},
     {"ristretto", "Image Viewer", NULL, "org.xfce.ristretto", "ristretto", NULL, NULL, 0, TRUE, FALSE, NULL},
@@ -25,6 +24,8 @@ static const AppItem internet[] = {
      NULL, 115, FALSE, FALSE, "google-chrome"},
     {"chromium", "Chromium", "The open-source base of Google Chrome, with streaming support", "chromium", "chromium", NULL,
      NULL, 150, FALSE, FALSE, "chromium-widevine"},
+    {"epiphany", "GNOME Web", "A simple browser from GNOME", "org.gnome.Epiphany", "epiphany", NULL, NULL, 40, FALSE,
+     FALSE, NULL},
     {"thunderbird", "Thunderbird", "Mail, contacts and calendars", "thunderbird", "thunderbird", NULL, NULL, 86, FALSE, FALSE, NULL},
     {"transmission-gtk", "Transmission", "Downloads with BitTorrent", "transmission", "transmission-gtk", NULL, NULL, 2, FALSE,
      FALSE, NULL},

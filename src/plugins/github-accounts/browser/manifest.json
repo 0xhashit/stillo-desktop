@@ -1,0 +1,51 @@
+{
+  "manifest_version": 3,
+  "name": "Stillo GitHub Accounts",
+  "version": "1.0.0",
+  "description": "When you switch GitHub accounts in the Stillo top bar, switches github.com too, with GitHub's own account switcher.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEArD21AGYorU275NRzVv6HOhRX462hWLg2GzQ5YBf7XGFWgvNXrtmgH6/7w/4bh+JcGD2A0mW5TqduDtlGsM1a51Gfr1kj0XW3+wDojpwtYs5zoH1/G5SUHXTr7pzSp2hSgG23wwHSkhT+jALb7CeXYlK+fuSlyIE10rq3HiWRllOcsUewgyV57Fm1T5VdfR5kONX4H9MkapjkAq5mTjHgvLhWsjvHExQgCGgGC6hmPj9J1nRphtVYkzhRXlALMbT1U/GH73opN2NP24dz+h+lWenee7LyxxOenZPYoiIdTnEXGjL1KWOTgDBrwaO8uyJoRKzmxX/lBOdq6Pj4jcWcrQIDAQAB",
+  "permissions": [
+    "nativeMessaging",
+    "storage"
+  ],
+  "host_permissions": [
+    "https://github.com/*"
+  ],
+  "background": {
+    "service_worker": "background.js",
+    "scripts": [
+      "background.js"
+    ]
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://github.com/*"
+      ],
+      "js": [
+        "page.js"
+      ],
+      "run_at": "document_idle",
+      "world": "MAIN"
+    },
+    {
+      "matches": [
+        "https://github.com/*"
+      ],
+      "js": [
+        "content.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ],
+  "icons": {
+    "48": "icon-48.png",
+    "128": "icon-128.png"
+  },
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "github-accounts@stillo.org",
+      "strict_min_version": "128.0"
+    }
+  }
+}

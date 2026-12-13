@@ -1,0 +1,7 @@
+{
+  "name": "org.stillo.github_accounts",
+  "description": "Stillo GitHub Accounts: tells the browser extension which GitHub account is active",
+  "path": "@HOST@",
+  "type": "stdio",
+  "allowed_extensions": ["github-accounts@stillo.org"]
+}

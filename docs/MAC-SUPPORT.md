@@ -13,7 +13,7 @@ USB port.
 
 | Part | Macs | What Stillo does |
 |---|---|---|
-| Wi-Fi, BCM4360 (14e4:43a0) | MacBook Pro 13" 2013–2015, MacBook Air 2013–2017, 15" 2013–2014 | Broadcom's `wl` driver is on the image, built for both kernels. The installer keeps it only on a Mac that uses it. Drivers keeps it built for new kernels. |
+| Wi-Fi, BCM4360 (14e4:43a0) | MacBook Pro 13" 2013–2015, MacBook Air 2013–2017, 15" 2013–2014 | Broadcom's `wl` driver is on the image, built for its kernel. On a Mac that uses it, the installer has Drivers install `broadcom-wl-dkms` (needs internet, which `wl` itself provides), so it is rebuilt for every kernel. Other computers drop it. |
 | Wi-Fi, BCM43602 (14e4:43ba) | MacBook Pro 15" 2015, 2016–2017 | Open `brcmfmac` driver, started with `feature_disable=0x82000`, but only when this card is present (`/etc/modprobe.d/stillo-mac.conf`). |
 | AMD Radeon R9 M370X and other GCN 1.0 chips | MacBook Pro 15" 2015 (11,5), iMacs 2014–2015 | On Apple hardware only, `radeon` drives these chips instead of `amdgpu`. Since Linux 6.19 `amdgpu` is the default, and on these Macs the screen goes black or the Mac switches off. |
 | Retina display | All Retina models | The desktop and the login screen start at 150% on a panel at least 1200 pixels tall with at least 192 pixels per inch (200% only from 260). Apps that support fractional scaling (GTK 4, Firefox, Chromium) draw sharply at 150%. You can change it in Settings > Displays. |

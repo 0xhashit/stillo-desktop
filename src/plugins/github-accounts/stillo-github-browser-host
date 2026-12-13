@@ -1,0 +1,87 @@
+#!/usr/bin/env python3
+"""Native messaging host for the Stillo GitHub Accounts browser extension (Chromium, Chrome and Firefox).
+
+The browser starts this when the extension connects. It tells the extension which GitHub account is active
+in the Stillo GitHub Accounts plugin, at once and after every switch, so the extension can switch github.com
+with GitHub's own account switcher. When that fails (for example the account was never added on github.com),
+it shows a notification saying what to do. It reads nothing from the browser and touches no browser files.
+
+Messages are JSON with a 32-bit native-endian length in front, on stdin and stdout, as browsers expect."""
+import json
+import struct
+import sys
+import threading
+
+from gi.repository import Gio, GLib
+
+NAME, PATH, INTERFACE = "org.stillo.GitHubAccounts", "/org/stillo/GitHubAccounts", "org.stillo.GitHubAccounts1"
+REASONS = {
+    "not-added": "Add {login} on github.com once (avatar menu → Switch account → Add account), then switching follows.",
+    "signed-out": "Sign in on github.com, then switching follows.",
+}
+
+loop = GLib.MainLoop()
+bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+sent = None
+
+
+def send(message):
+    data = json.dumps(message).encode()
+    sys.stdout.buffer.write(struct.pack("=I", len(data)) + data)
+    sys.stdout.buffer.flush()
+
+
+def tell_active(*_):
+    """Send the plugin's active account when it changes. Nothing is sent while the plugin is off."""
+    global sent
+    try:
+        rows = bus.call_sync(NAME, PATH, INTERFACE, "GetAccounts", None, GLib.VariantType("(a(ssssb))"),
+                             Gio.DBusCallFlags.NO_AUTO_START, 3000, None).unpack()[0]
+    except GLib.Error:
+        return
+    active = next((row[0] for row in rows if row[4]), "")
+    if active and active != sent:
+        sent = active
+        send({"active": active})
+
+
+def notify(summary, body):
+    bus.call(
+        "org.freedesktop.Notifications", "/org/freedesktop/Notifications", "org.freedesktop.Notifications", "Notify",
+        GLib.Variant("(susssasa{sv}i)", ("GitHub Accounts", 0, "stillo-github-symbolic", summary, body, [], {}, 6000)),
+        None, Gio.DBusCallFlags.NONE, 2000, None, None)
+
+
+def received(message):
+    if isinstance(message, dict) and message.get("type") == "result" and not message.get("ok"):
+        login = str(message.get("login", ""))
+        reason = REASONS.get(message.get("reason"),
+                             "GitHub's account switcher could not be used on the page. Switch there by hand.")
+        notify(f"github.com did not switch to {login}", reason.format(login=login))
+    return GLib.SOURCE_REMOVE
+
+
+def read_stdin():
+    stream = sys.stdin.buffer
+    while True:
+        header = stream.read(4)
+        if len(header) < 4:
+            break
+        length = struct.unpack("=I", header)[0]
+        try:
+            message = json.loads(stream.read(length))
+        except ValueError:
+            continue
+        GLib.idle_add(received, message)
+    GLib.idle_add(loop.quit)  # the browser closed the connection
+
+
+def main():
+    bus.signal_subscribe(NAME, INTERFACE, "Changed", PATH, None, Gio.DBusSignalFlags.NONE, tell_active)
+    Gio.bus_watch_name_on_connection(bus, NAME, Gio.BusNameWatcherFlags.NONE, tell_active, None)
+    threading.Thread(target=read_stdin, daemon=True).start()
+    loop.run()
+
+
+if __name__ == "__main__":
+    main()
