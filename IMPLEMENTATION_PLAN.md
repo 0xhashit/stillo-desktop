@@ -2,7 +2,7 @@
 
 ## Handoff
 
-The [remaining-work handoff](docs/REMAINING_WORK.md) tracks the current blocker, build order and hardware validation. Contributor instructions are in [AGENTS.md](AGENTS.md).
+The [roadmap](docs/ROADMAP.md) lists what works, what comes next and what still needs real hardware. Contributor instructions are in [AGENTS.md](AGENTS.md).
 
 Stillo is an independent Linux desktop written in C. The defining interaction is pressing Super, recognizing a window from its live preview, and returning focus to it. Ship native Xorg and Wayland login sessions, a configurable top bar and dash, a built-in system tray, edge snapping, display controls, and integrated connectivity. Use an original visual design with restrained translucency, rounded surfaces, and modern icons.
 

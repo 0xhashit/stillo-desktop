@@ -2,7 +2,7 @@
 
 # Stillo
 
-Stillo is a lightweight Linux desktop written in C17: a native Xorg window manager, a native Wayland compositor (wlroots 0.20) and a GTK shell, with a Mission Control style Super overview, smooth optional motion, a dock, quick settings and plugins that survive upgrades.
+Stillo is a lightweight Linux desktop written in C17: a native Xorg window manager, a native Wayland compositor (wlroots 0.20) and a GTK shell. It has a Mission Control style Super overview, workspaces, an Alt+Tab switcher, a dock, a top bar with Quick Settings and a notification center, smooth optional motion, trackpad gestures, picture in picture, dynamic wallpapers, desktop widgets and plugins that keep working across upgrades.
 
 ![The Stillo desktop with Files and Terminal](docs/readme/desk.webp)
 
@@ -12,20 +12,44 @@ Stillo is a lightweight Linux desktop written in C17: a native Xorg window manag
 | **Settings** | **Screenshots and markup** |
 | ![Settings](docs/readme/st-settings.webp) | ![Screenshot tool](docs/readme/screenshot-tool.webp) |
 
+## Install
+
+Download [Stillo Linux](https://github.com/0xhashit/stillo-linux/releases/latest), the installation image with everything set up, or add the desktop to Arch Linux or Manjaro from Stillo's signed pacman repository ([four steps on stillo.org](https://stillo.org/packages.html)):
+
+    sudo pacman -Syu stillo-keyring stillo-desktop
+
+`stillo-desktop` installs the desktop with every app. For less, install `stillo` (the desktop and its terminal) and pick from the packages below, then choose **Stillo** or **Stillo on Xorg** on the login screen.
+
+| Package | What it is | Source |
+| --- | --- | --- |
+| `stillo` | Window manager, compositor, shell, Settings, lock screen, screenshot tool, installer | this repository |
+| `stillo-greeter` | Optional login screen for greetd ([docs/GREETER.md](docs/GREETER.md)) | this repository |
+| `stillo-calendar` | Google and Microsoft 365 calendars in the top bar ([docs/CALENDAR.md](docs/CALENDAR.md)) | this repository |
+| `stillo-updates` | Automatic updates and the kernel choice, for Stillo Linux ([docs/UPDATES.md](docs/UPDATES.md)) | this repository |
+| `stillo-terminal` | Terminal | [stillo-terminal](https://github.com/0xhashit/stillo-terminal) |
+| `stillo-files` | File manager | [stillo-files](https://github.com/0xhashit/stillo-files) |
+| `stillo-monitor` | System Monitor | [stillo-monitor](https://github.com/0xhashit/stillo-monitor) |
+| `stillo-backup` | File backups and restore points | [stillo-backup](https://github.com/0xhashit/stillo-backup) |
+| `stillo-drivers` | Hardware detection and drivers | [stillo-drivers](https://github.com/0xhashit/stillo-drivers) |
+| `stillo-agent` | AI agent overlay | [stillo-agent](https://github.com/0xhashit/stillo-agent) |
+| `stillo-keyring` | The key that signs the repository ([packaging/repo](packaging/repo/README.md)) | this repository |
+
 ## What is in this repository
 
 - `src/core`, `src/x11`, `src/wayland`: window placement, the Xorg window manager and the Wayland compositor
 - `src/shell`, `src/settings`, `src/plugins`: top bar, dock, overview, Settings and the plugin host ([plugin v1 contract](data/examples/PLUGINS.md))
-- `src/lock`, `src/greeter`: the lock screen and the optional greetd login screen
+- `src/lock`, `src/greeter`: the lock screen and the login screen
 - `src/screenshot`, `src/installer`, `src/calendar`, `src/displays`, `src/share-picker`: tools that ship in the desktop packages
-- `data/`, `docs/`, `tests/`, `vm/` (the KVM test launcher) and `packaging/arch/`
+- `data/`, `docs/`, `tests/`, `vm/` (the KVM test launcher), `packaging/arch/` (pacman packages) and `packaging/repo/` (the signed repository)
 
-The apps live in their own repositories: [stillo-files](https://github.com/0xhashit/stillo-files), [stillo-terminal](https://github.com/0xhashit/stillo-terminal), [stillo-monitor](https://github.com/0xhashit/stillo-monitor), [stillo-backup](https://github.com/0xhashit/stillo-backup), [stillo-agent](https://github.com/0xhashit/stillo-agent) and [stillo-drivers](https://github.com/0xhashit/stillo-drivers). The installation image is [stillo-linux](https://github.com/0xhashit/stillo-linux).
-
-## Building
+## Build from source
 
     meson setup build && meson compile -C build && meson test -C build
 
-A checkout of this repository alone builds the desktop. When the app repositories are laid over it (`stillo-linux/tools/assemble-tree`), the same `meson.build` builds the whole family, and `packaging/arch/build-package` makes every pacman package (`stillo`, `stillo-terminal`, `stillo-files`, ...). See [packaging/arch/README.md](packaging/arch/README.md).
+This repository alone builds the desktop. Laid together with the app repositories (`stillo-linux/tools/assemble-tree`), the same `meson.build` builds the whole family, and `packaging/arch/build-package` makes every pacman package. See [packaging/arch/README.md](packaging/arch/README.md) and [docs/PACKAGING.md](docs/PACKAGING.md).
 
-Start with [AGENTS.md](AGENTS.md) and [docs/REMAINING_WORK.md](docs/REMAINING_WORK.md) when working on the desktop.
+What comes next and what still needs real hardware: [docs/ROADMAP.md](docs/ROADMAP.md). Contributors start with [AGENTS.md](AGENTS.md).
+
+## License
+
+Apache-2.0, see [LICENSE](LICENSE) and [NOTICE](NOTICE). A few files keep their own permissive notices; [docs/LICENSING.md](docs/LICENSING.md) lists them.

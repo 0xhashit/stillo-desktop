@@ -5,6 +5,13 @@ it once, and `pacman -Syu` keeps every Stillo package up to date. Stillo Linux u
 Live since 2026-12-13 at https://stillo.org/repo/ (key `8A1E EFB9 64AB D89C 445A F20D E93C 96C7 F03F 4B3A`); the website's
 [packages page](https://stillo.org/packages.html) lists it from `repo/packages.json`.
 
+## Public JSON list
+
+https://stillo.org/repo/packages.json is the stable machine-readable package list (`application/json`,
+`Access-Control-Allow-Origin: *`, `no-cache`), rewritten by `build-repo` on every publish. It carries
+`"schema": 1`; fields are only added, and a change that removes or renames one raises the number. `index.py` documents
+every field. It is for display and tools only: pacman trusts the signed `stillo.db`.
+
 ## Who can publish: only you
 
 - **One signing key, kept on beast.** `make-key` creates it in its own GnuPG folder,

@@ -5,7 +5,7 @@ Stillo is a C17 Linux desktop with a native Xorg window manager, a native Waylan
 ## Start here
 
 - Use the [Stillo desktop skill](skills/stillo-desktop/SKILL.md) when working on this desktop or its VM.
-- Use [remaining work](docs/REMAINING_WORK.md) to choose the next task and see its acceptance check. The [implementation plan](IMPLEMENTATION_PLAN.md) gives the architecture and verification history.
+- Use the [roadmap](docs/ROADMAP.md) to choose the next task. The [implementation plan](IMPLEMENTATION_PLAN.md) gives the architecture and verification history.
 - Read the [plugin v1 contract](data/examples/PLUGINS.md) before changing plugin discovery, lifecycle or panel contributions.
 
 ## Project conventions

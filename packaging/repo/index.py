@@ -3,6 +3,13 @@
 
 Usage: index.py REPO-DIR DB-FILE OUTPUT
 Only for display: pacman trusts the signed database, never this file.
+
+Public at https://stillo.org/repo/packages.json (CORS open, no-cache). The format is stable: "schema" is 1, and
+fields are only ever added. A change that removes or renames a field raises "schema".
+Top level: schema, repository, server, generated (Unix time), packages[].
+Each package: name, version, description, arch, url, license[], depends[], optdepends[] ("name: why"),
+provides[], replaces[], conflicts[], installed_size and download_size (bytes), build_date (Unix time),
+filename (relative to https://stillo.org/repo/stillo/os/x86_64/; add .sig for its signature), files[].
 """
 import json, os, subprocess, sys, tarfile, time
 
@@ -47,6 +54,6 @@ for name in sorted(files):
         'build_date': int(info.get('builddate', 0)), 'filename': name, 'files': pkgfiles,
     })
 with open(output, 'w') as out:
-    json.dump({'repository': 'stillo', 'server': 'https://stillo.org/repo/$repo/os/$arch',
+    json.dump({'schema': 1, 'repository': 'stillo', 'server': 'https://stillo.org/repo/$repo/os/$arch',
                'generated': int(time.time()), 'packages': packages}, out, indent=1, ensure_ascii=False)
 print(f'{output}: {len(packages)} packages')

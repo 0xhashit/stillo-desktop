@@ -5,7 +5,7 @@ description: Develop and verify the Stillo Linux desktop. Use for its C shell, X
 
 # Stillo desktop development
 
-Start with the item and acceptance test in [remaining work](../../docs/REMAINING_WORK.md). The [implementation plan](../../IMPLEMENTATION_PLAN.md) records architecture, package choices and previous experiments. Read the relevant section for the change.
+Pick the task from the [roadmap](../../docs/ROADMAP.md). The [implementation plan](../../IMPLEMENTATION_PLAN.md) records architecture, package choices and previous experiments. Read the relevant section for the change.
 
 ## Find the owner
 
