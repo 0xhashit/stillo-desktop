@@ -17,7 +17,7 @@ pkgbase=stillo
 # stillo-apps installs the desktop with every Stillo app at once (it holds no files of its own); Stillo Linux has it.
 pkgname=(stillo stillo-terminal stillo-files stillo-greeter stillo-calendar stillo-updates stillo-agent stillo-drivers stillo-monitor stillo-backup
          stillo-apps)
-pkgver=0.1.0.r20261213.121225
+pkgver=0.1.0.r20261213.125903
 pkgrel=1
 pkgdesc='Lightweight desktop with a native Xorg window manager, a Wayland compositor and a GTK shell'
 arch=('x86_64')
@@ -236,9 +236,8 @@ package_stillo-files() {
 
 package_stillo-apps() {
   pkgdesc='The Stillo desktop with all its apps: Terminal, Files, System Monitor, Backups, Drivers, Calendar sync and Agent'
-  depends=("stillo=$pkgver-$pkgrel" "stillo-terminal=$pkgver-$pkgrel" "stillo-files=$pkgver-$pkgrel"
-           "stillo-monitor=$pkgver-$pkgrel" "stillo-backup=$pkgver-$pkgrel" "stillo-drivers=$pkgver-$pkgrel"
-           "stillo-calendar=$pkgver-$pkgrel" "stillo-agent=$pkgver-$pkgrel")
+  # Unversioned on purpose: one app can then be updated on its own without breaking this metapackage.
+  depends=(stillo stillo-terminal stillo-files stillo-monitor stillo-backup stillo-drivers stillo-calendar stillo-agent)
   optdepends=()
   provides=()
   conflicts=()
