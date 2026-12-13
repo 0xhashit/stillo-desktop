@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Screenshot
+GenericName=Screenshot and Screen Recording
+Comment=Capture the screen, a window or a selection, mark it up, or record the screen
+Exec=stillo-screenshot --ui
+Icon=applets-screenshooter
+Terminal=false
+Categories=Utility;Graphics;GTK;
+Keywords=screenshot;capture;screen;record;recording;screencast;snip;markup;annotate;
+StartupNotify=false
+DBusActivatable=false

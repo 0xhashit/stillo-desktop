@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 100">
+<g transform="translate(4 10) scale(.8)"><rect x="14" y="14" width="72" height="72" rx="20" fill="none" stroke="#F5F5F7" stroke-width="6"/>
+<path d="M17 56 H83 V66 A20 20 0 0 1 63 86 H37 A20 20 0 0 1 17 66 Z" fill="#0A84FF"/>
+<circle cx="50" cy="38" r="8" fill="#0A84FF"/></g>
+<text x="104" y="67" font-family="Inter, 'Inter Variable', sans-serif" font-weight="600" font-size="52" letter-spacing="-1.6" fill="#F5F5F7">Stillo</text></svg>

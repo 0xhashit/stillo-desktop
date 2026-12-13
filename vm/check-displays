@@ -1,0 +1,364 @@
+#!/usr/bin/env python3
+"""Exercise display identification, mirroring, saved profiles and unplug rollback on the KVM seat.
+
+Drives the Displays page of Stillo Settings through its accessibility tree, simulates unplugging the second
+virtual head through the DRM connector's sysfs status, and checks the outcome with
+stillo-displays --list and QEMU screendumps. Restores the previous layout and profiles.
+"""
+import json
+import re
+from pathlib import Path
+import runpy
+import shlex
+import subprocess
+import sys
+import tempfile
+import time
+
+LAB = runpy.run_path(str(Path(__file__).with_name("start")))
+SSH = ["ssh", *LAB["ssh_options"](), LAB["DEST"]]
+SESSION = (LAB["STATE"] / "session").read_text().strip()
+ENV = """P=$(pgrep -u $(id -u) -xo stillo-shell)
+eval "$(tr '\\0' '\\n' < /proc/$P/environ | grep -E '^(DISPLAY|XAUTHORITY|DBUS_SESSION_BUS_ADDRESS|XDG_SESSION_TYPE|WAYLAND_DISPLAY|XDG_RUNTIME_DIR|XDG_CURRENT_DESKTOP|DCONF_PROFILE)=' | sed 's/^/export /')"
+"""
+CONNECTOR = "/sys/class/drm/card0-Virtual-2/status"
+# Forcing a connector's status emits no uevent, so the lab adds the hotplug event a real
+# cable change produces. A runtime udev rule turns the synthetic argument into HOTPLUG=1
+# for wlroots and the X server; it disappears on reboot.
+RULE = ('ACTION=="change", SUBSYSTEM=="drm", ENV{SYNTH_ARG_HOTPLUG}=="1", ENV{HOTPLUG}="1"')
+HOTPLUG = ("echo 'change 00000000-0000-0000-0000-000000000000 HOTPLUG=1' | "
+           "sudo -n tee /sys/class/drm/card0/uevent >/dev/null")
+EDID = "~/.cache/stillo-display-check/virtual-2.edid"
+
+
+def unplug():
+    guest(f"echo off | sudo -n tee {CONNECTOR} >/dev/null; {HOTPLUG}")
+
+
+def replug():
+    # A replugged monitor reports its EDID again; virtio-gpu only does so on host events.
+    guest(f"if [ -s {EDID} ]; then sudo -n tee /sys/kernel/debug/dri/0/Virtual-2/edid_override "
+          f"< {EDID} >/dev/null; fi; echo detect | sudo -n tee {CONNECTOR} >/dev/null; {HOTPLUG}")
+
+# Runs in the guest: performs one accessibility action on the Displays editor.
+DRIVER = r"""
+import sys, time, gi
+gi.require_version("Atspi", "2.0")
+from gi.repository import Atspi
+
+def app():
+    desktop = Atspi.get_desktop(0)
+    for i in range(desktop.get_child_count()):
+        a = desktop.get_child_at_index(i)
+        if a is not None and a.get_name() == "stillo-settings":
+            return a
+    return None
+
+def find(node, name, role=None, depth=0):
+    if node is None or depth > 30:
+        return None
+    try:
+        if node.get_name() == name and (role is None or node.get_role_name() == role):
+            return node
+        for i in range(node.get_child_count()):
+            hit = find(node.get_child_at_index(i), name, role, depth + 1)
+            if hit is not None:
+                return hit
+    except Exception:
+        return None
+    return None
+
+def wait(name, role=None, timeout=10):
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        hit = find(app(), name, role)
+        if hit is not None:
+            return hit
+        time.sleep(0.2)
+    raise SystemExit(f"Timed out waiting for {name!r}")
+
+def act(node):
+    node.get_action_iface().do_action(0)
+
+command, *rest = sys.argv[1:]
+if command == "wait":
+    wait(rest[0])
+elif command == "click":
+    act(wait(rest[0], "push button"))
+elif command == "toggle":
+    act(wait(rest[0], "toggle button"))
+elif command == "spin":
+    wait(rest[0], "spin button").get_value_iface().set_current_value(float(rest[1]))
+elif command == "choose":
+    combo = wait(rest[0], "combo box")
+    menu = combo.get_child_at_index(0)
+    for i in range(menu.get_child_count()):
+        item = menu.get_child_at_index(i)
+        if item.get_name().startswith(rest[1]):
+            act(item)
+            break
+    else:
+        raise SystemExit(f"No {rest[1]!r} in {rest[0]!r}")
+time.sleep(0.4)
+"""
+
+WINDOW = r"""
+import sys, gi
+gi.require_version('Gtk', '3.0')
+from gi.repository import Gtk, GLib
+win = Gtk.Window(title='Stillo display recovery test')
+area = Gtk.DrawingArea()
+area.set_size_request(420, 260)
+area.connect('draw', lambda w, cr: (cr.set_source_rgb(173/255, 49/255, 107/255), cr.paint()))
+win.add(area)
+if len(sys.argv) > 2:
+    win.move(int(sys.argv[1]), int(sys.argv[2]))
+win.show_all()
+GLib.io_add_watch(sys.stdin, GLib.IO_HUP | GLib.IO_IN, lambda *a: Gtk.main_quit())
+win.connect('destroy', Gtk.main_quit)
+Gtk.main()
+"""
+
+
+def guest(command, timeout=30, check=True):
+    result = subprocess.run([*SSH, ENV + command], text=True, capture_output=True, timeout=timeout)
+    if check and result.returncode:
+        raise RuntimeError(f"Guest command failed: {command}\n{result.stderr}")
+    return result.stdout.strip()
+
+
+def drive(*args):
+    guest("python3 - " + shlex.join(args) + " <<'EOF'\n" + DRIVER + "\nEOF", timeout=40)
+
+
+def listing():
+    heads, info = {}, {}
+    for line in guest("stillo-displays --list").splitlines():
+        parts = line.split()
+        if parts[0].isdigit():
+            fields = {k: a or b for k, a, b in re.findall(r'(\w+)=(?:"([^"]*)"|(\S+))', line)}
+            fields["geometry"] = parts[3]
+            heads[parts[1]] = fields
+        else:
+            info[parts[0]] = " ".join(parts[1:])
+    return heads, info
+
+
+def capture(folder, head, name):
+    path = folder / f"{SESSION}-{name}-head{head}.png"
+    LAB["qmp"]("screendump", {"filename": str(path), "device": "lab-gpu", "head": head, "format": "png"})
+    return path
+
+
+def has_window(path):
+    from PIL import Image
+    with Image.open(path) as image:
+        small = image.convert("RGB").resize((160, 100))
+        return small.tobytes().count(bytes((173, 49, 107))) > 60
+
+
+def distance(a, b):
+    from PIL import Image, ImageChops, ImageStat
+    with Image.open(a) as x, Image.open(b) as y:
+        x, y = x.convert("RGB").resize((160, 100)), y.convert("RGB").resize((160, 100))
+        return sum(ImageStat.Stat(ImageChops.difference(x, y)).mean) / 3
+
+
+def editor():
+    guest("pkill -u $(id -u) -f '^[f]agran-settings( |$)' || true; "
+          "setsid -f stillo-settings --page displays >/tmp/stillo-displays-check.log 2>&1")
+    drive("wait", "Apply")
+
+
+def close_editor():
+    guest("pkill -u $(id -u) -f '^[f]agran-settings( |$)' || true", check=False)
+    time.sleep(1)
+
+
+def pointer_to(connector):
+    """Moves the absolute pointer to a display's centre. wlroots maps the tablet over the
+    bounding box of the whole output layout."""
+    heads, _ = listing()
+    boxes = {}
+    for name, fields in heads.items():
+        size, x, y = re.match(r"(\d+x\d+)\+(-?\d+)\+(-?\d+)", fields["geometry"]).groups()
+        w, h = map(int, size.split("x"))
+        boxes[name] = (int(x), int(y), w, h)
+    left = min(b[0] for b in boxes.values())
+    top = min(b[1] for b in boxes.values())
+    right = max(b[0] + b[2] for b in boxes.values())
+    bottom = max(b[1] + b[3] for b in boxes.values())
+    x, y, w, h = boxes[connector]
+    to = lambda v, lo, hi: int((v - lo) * 32767 / max(1, hi - lo))
+    events = [{"type": "abs", "data": {"axis": "x", "value": to(x + w / 2, left, right)}},
+              {"type": "abs", "data": {"axis": "y", "value": to(y + h / 2, top, bottom)}}]
+    # QEMU's tablet reports only changed values. A previous run leaves it at this same
+    # position while the compositor has since moved the cursor (an unplugged display takes
+    # it along), so the move would never arrive: start from the opposite corner.
+    corner = [{"type": "abs", "data": {"axis": axis, "value": 0}} for axis in ("x", "y")]
+    LAB["qmp"]("input-send-event", {"events": corner})
+    time.sleep(0.3)
+    LAB["qmp"]("input-send-event", {"events": events})
+
+
+def expect(condition, message):
+    if not condition:
+        raise RuntimeError(message)
+    print("ok -", message, flush=True)
+
+
+def main():
+    if guest("pgrep -u $(id -u) '^(swaylock|i3lock)$' || true"):
+        raise RuntimeError("Unlock the lab before checking displays")
+    if guest(f"cat {CONNECTOR}") != "connected":
+        raise RuntimeError("Virtual-2 must be connected before the check")
+    if SESSION == "x11":
+        guest("xset s reset; xset dpms force on")  # Wake a blanked seat before screendumps.
+        time.sleep(1)
+    original = guest("stillo-displays --print-command")
+    if "--off" in original:
+        raise RuntimeError("Enable both virtual displays before the check")
+    guest("rm -rf ~/.cache/stillo-display-check && mkdir -p ~/.cache/stillo-display-check && "
+          "{ cp -a ~/.config/stillo/displays ~/.cache/stillo-display-check/ 2>/dev/null || true; } && "
+          # Start without saved profiles: one saved earlier for the same displays would decide
+          # what the replug restores. They are put back afterwards.
+          "rm -rf ~/.config/stillo/displays")
+    guest(f"cat /sys/class/drm/card0-Virtual-2/edid > {EDID}; "
+          f"echo {shlex.quote(RULE)} | sudo -n tee /run/udev/rules.d/99-fagran-lab-hotplug.rules "
+          ">/dev/null && sudo -n udevadm control --reload")
+    # Replace the session's hotplug watcher with an identical one whose log we keep.
+    # Only this seat's watcher: other threads may run nested sessions with their own.
+    guest("for p in $(pgrep -u $(id -u) -f '^[f]agran-displays --watch'); do "
+          "tr '\\0' '\\n' < /proc/$p/environ | grep -qx \"WAYLAND_DISPLAY=${WAYLAND_DISPLAY:-none}\" && kill -KILL $p; "
+          "tr '\\0' '\\n' < /proc/$p/environ | grep -q '^WAYLAND_DISPLAY=' || "
+          "{ tr '\\0' '\\n' < /proc/$p/environ | grep -qx \"DISPLAY=$DISPLAY\" && kill -KILL $p; }; done; true; "
+          "setsid -f stillo-displays --watch >/tmp/stillo-displays-watch.log 2>&1")
+    time.sleep(1)
+    window = None
+    folder = LAB["STATE"] / "captures" / f"displays-{time.time_ns()}"
+    folder.mkdir(parents=True)
+    report = {"session": SESSION}
+    try:
+        heads, info = listing()
+        report["identities"] = {name: fields["key"] for name, fields in heads.items()}
+        expect(all(heads[h]["key"] for h in heads),
+               f"heads are identified (EDID, or @connector when a panel sends none): {report['identities']}")
+        expect(info["mirror-sizes"].strip() != "", "a common mirror size is offered")
+
+        # Identify shows a label on each physical display.
+        editor()
+        before = [capture(folder, h, "before-identify") for h in range(2)]
+        drive("click", "Identify")
+        time.sleep(0.8)
+        after = [capture(folder, h, "identify") for h in range(2)]
+        changes = [round(distance(a, b), 2) for a, b in zip(before, after)]
+        expect(min(changes) > 0.3, f"Identify painted on both heads (mean change {changes})")
+        time.sleep(4)
+
+        # Save an arrangement with the second display lowered by 120 pixels.
+        drive("choose", "Display", "2 ")
+        drive("spin", "Vertical position", "120")
+        drive("click", "Apply")
+        drive("wait", "Keep Changes")
+        drive("click", "Keep Changes")
+        time.sleep(1.5)
+        _, info = listing()
+        line = guest("stillo-displays --list | grep ' Virtual-2 '")
+        expect("(none)" not in info["profile"] and "enabled=yes" in line and "+1440+120 " in line,
+               "the kept arrangement was applied and saved as a profile")
+
+        # Mirror, confirm the same picture on both heads, then revert from the dialog.
+        drive("toggle", "Mirror displays")
+        drive("click", "Apply")
+        drive("wait", "Keep Changes")
+        time.sleep(1)
+        mirrored = [capture(folder, h, "mirrored") for h in range(2)]
+        _, info = listing()
+        expect(info["mirrored"] == "yes", "mirroring applied to both heads")
+        expect(distance(*mirrored) < 6, f"heads show the same picture ({distance(*mirrored):.2f})")
+        drive("click", "Revert")
+        time.sleep(2)
+        _, info = listing()
+        expect(info["mirrored"] == "no", "Revert restored the extended layout")
+        close_editor()
+
+        # A window on the second display.
+        if SESSION == "wayland":
+            pointer_to("Virtual-2")
+            time.sleep(0.3)
+            args = []
+        else:
+            args = ["1700", "300"]
+        window = subprocess.Popen([*SSH, ENV + shlex.join(["python3", "-c", WINDOW, *args])],
+                                  stdin=subprocess.PIPE)
+        until = time.monotonic() + 10
+        while time.monotonic() < until and not has_window(capture(folder, 1, "window")):
+            time.sleep(0.3)
+        if not has_window(capture(folder, 1, "window")):
+            capture(folder, 0, "window")  # for the report: where the window went instead
+        expect(has_window(capture(folder, 1, "window")), "test window is on the second display")
+
+        # Stage a change to the first display, unplug the second during the countdown
+        # and close the editor. A visible layout must remain and the window must move.
+        editor()
+        drive("choose", "Display", "1 ")
+        if SESSION == "wayland":
+            drive("choose", "Scale", "125%")
+        else:
+            drive("choose", "Resolution and refresh", "1280 × 1024")
+        drive("click", "Apply")
+        drive("wait", "Keep Changes")
+        staged, _ = listing()
+        report["staged"] = staged["Virtual-1"]
+        expect(staged["Virtual-1"]["geometry"] != "1440x900+0+0" or
+               staged["Virtual-1"]["scale"] != "1", "the staged change is live during the countdown")
+        unplug()
+        guest("pkill -u $(id -u) -f '^[f]agran-settings( |$)' || true")
+        time.sleep(5)
+        heads, info = listing()
+        report["after-unplug"] = heads
+        expect(list(heads) == ["Virtual-1"] and heads["Virtual-1"]["enabled"] == "yes",
+               "only Virtual-1 remains, enabled")
+        expect("stale" not in info, "no output is left driving the unplugged connector")
+        line = guest("stillo-displays --list | grep '^1 '")
+        expect("1440x900+0+0" in line and "scale=1 " in line,
+               f"the staged change on Virtual-1 was rolled back ({line.split(' preferred')[0]})")
+        frame = capture(folder, 0, "after-unplug")
+        expect(has_window(frame), "the window was recovered onto the remaining display")
+        guest("test ! -e $XDG_RUNTIME_DIR/stillo-displays-guard")
+
+        # Reconnect: the saved two-display arrangement returns.
+        replug()
+        until = time.monotonic() + 12
+        line = ""
+        while time.monotonic() < until:
+            line = guest("stillo-displays --list | grep ' Virtual-2 ' || true")
+            if "enabled=yes" in line and "+120 " in line:
+                break
+            time.sleep(0.5)
+        report["after-reconnect"] = line
+        expect("enabled=yes" in line and "+1440+120 " in line,
+               f"reconnecting restored the saved arrangement ({line.split(' preferred')[0]})")
+        capture(folder, 1, "reconnected")
+        print(json.dumps(report, indent=1))
+        print("captures:", folder)
+    finally:
+        if window:
+            window.stdin.close()
+            window.wait(timeout=10)
+        close_editor()
+        if guest(f"cat {CONNECTOR}", check=False) != "connected":
+            replug()
+        time.sleep(2)
+        guest("rm -rf ~/.config/stillo/displays; "
+              "if [ -d ~/.cache/stillo-display-check/displays ]; then "
+              "cp -a ~/.cache/stillo-display-check/displays ~/.config/stillo/; fi", check=False)
+        guest(original, check=False)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except RuntimeError as error:
+        print("FAILED:", error, file=sys.stderr)
+        sys.exit(1)

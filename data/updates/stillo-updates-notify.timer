@@ -1,0 +1,8 @@
+[Unit]
+Description=Show a Stillo update notice that came before signing in
+
+[Timer]
+OnStartupSec=90s
+
+[Install]
+WantedBy=timers.target

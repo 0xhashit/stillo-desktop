@@ -1,0 +1,12 @@
+# Keep the boot menu in step with the installed kernels (after 90-mkinitcpio-install wrote them to /boot).
+[Trigger]
+Type = Path
+Operation = Install
+Operation = Upgrade
+Operation = Remove
+Target = usr/lib/modules/*/vmlinuz
+
+[Action]
+Description = Updating the Stillo boot menu...
+When = PostTransaction
+Exec = @LIBEXEC@/stillo-updates boot-entries

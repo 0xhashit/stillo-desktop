@@ -1,0 +1,50 @@
+[Stillo Plugin]
+ApiVersion=1
+Id=org.stillo.example-focus
+Name=Focus Timer
+Description=Work in focused blocks with breaks in between. Shows the time left in the top bar and silences notifications while you focus.
+Icon=alarm-symbolic
+Exec=./focus-timer.js
+TryExec=gjs
+Provides=quick-settings;shortcuts;top-bar
+
+[Shortcut toggle]
+Name=Start or stop a focus session
+Binding=<Super><Shift>f
+
+[Setting focus]
+Type=number
+Name=Focus length
+Default=25
+Min=5
+Max=120
+Unit=minutes
+
+[Setting short-break]
+Type=number
+Name=Short break
+Default=5
+Min=1
+Max=30
+Unit=minutes
+
+[Setting long-break]
+Type=number
+Name=Long break
+Default=15
+Min=5
+Max=60
+Unit=minutes
+
+[Setting rounds]
+Type=number
+Name=Focus sessions before a long break
+Default=4
+Min=2
+Max=8
+
+[Setting do-not-disturb]
+Type=boolean
+Name=Do Not Disturb while focusing
+Description=Pauses notifications during focus and restores your previous choice afterwards.
+Default=true

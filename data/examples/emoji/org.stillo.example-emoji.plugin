@@ -1,0 +1,29 @@
+[Stillo Plugin]
+ApiVersion=1
+Id=org.stillo.example-emoji
+Name=Emoji & Symbols
+Description=Type a colon and a word in the overview search, such as :smile or :arrow, and Enter copies the character.
+Icon=face-smile-symbolic
+Exec=./emoji.js
+TryExec=gjs
+Provides=search
+
+[Setting symbols]
+Type=boolean
+Name=Include symbols
+Description=Arrows, maths, currency, Greek letters and typographic marks as well as emoji.
+Default=true
+
+[Setting plain]
+Type=boolean
+Name=Search without the colon
+Description=Also show matches for ordinary searches. They appear under From plugins, after apps.
+Default=false
+
+[Setting results]
+Type=number
+Name=Results to show
+Description=How many characters a search lists at most. The overview shows up to five per plugin.
+Default=5
+Min=1
+Max=5

@@ -1,0 +1,8 @@
+# SHA-256 of fixtures that stand in for released v1 plugins. Never edit a listed file:
+# add a new fixture for new behavior. check.py fails if one changes.
+2857bbb5224c2ab8922f337491a65e0e6e2b1e51b87ce452794fd966c1950a15  fixture.py
+840edf5fd157a4034735570310fd4eeaebdd48f1d54aaa979409c0345f0a1a60  org.fagran.compat-fixture.plugin
+754272b437b82ee6ce2c02a2531484b9616baf9fbe1cd7528bd2f8af32a22be6  fixture-c.c
+f200fd8ec168d97bbef8b22d5d912b4773feff565464ae03efef42477466309a  org.fagran.compat-c.plugin
+84e9c2d8731c19b42406eec272205d09a58783da6885367147d955936b92416c  fixture.js
+1e678476fce45172295e9da5a160906ab152802b670c15dd444986a61dc8d0e6  org.fagran.compat-js.plugin

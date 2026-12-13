@@ -1,0 +1,24 @@
+[Stillo Plugin]
+ApiVersion=1
+Id=org.stillo.example-keep-awake
+Name=Keep Awake
+Icon=preferences-desktop-screensaver-symbolic
+Description=Stop the computer from sleeping. Adds a quick setting, a search result and Super+Shift+A.
+Exec=./keep-awake.py
+TryExec=python3
+Provides=search;quick-settings;shortcuts
+
+[Shortcut toggle]
+Name=Turn Keep Awake on or off
+Binding=<Super><Shift>a
+
+[Setting screen]
+Type=boolean
+Name=Keep the screen on too
+Description=Off lets the screen dim and lock as usual while the computer itself stays awake.
+Default=true
+
+[Setting announce]
+Type=boolean
+Name=Show a notification when it changes
+Default=true

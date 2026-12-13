@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Stillo Settings
+Comment=Configure your desktop, devices and connections
+Exec=stillo-settings
+Icon=preferences-system
+Categories=Settings;DesktopSettings;
+Keywords=Network;Wi-Fi;Bluetooth;VPN;Display;Sound;Appearance;Power;
+StartupNotify=true

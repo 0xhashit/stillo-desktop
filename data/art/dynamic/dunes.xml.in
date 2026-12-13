@@ -1,0 +1,18 @@
+<!-- Stillo dynamic wallpaper "Dunes": GNOME time-based background description. Filled in by Meson. -->
+<background>
+  <starttime><year>2026</year><month>1</month><day>1</day><hour>5</hour><minute>0</minute><second>0</second></starttime>
+  <static><duration>2250.0</duration><file>@SET_DIR@/dunes/dunes-dawn.jpg</file></static>
+  <transition type="overlay"><duration>2250.0</duration><from>@SET_DIR@/dunes/dunes-dawn.jpg</from><to>@SET_DIR@/dunes/dunes-sunrise.jpg</to></transition>
+  <static><duration>9900.0</duration><file>@SET_DIR@/dunes/dunes-sunrise.jpg</file></static>
+  <transition type="overlay"><duration>3600.0</duration><from>@SET_DIR@/dunes/dunes-sunrise.jpg</from><to>@SET_DIR@/dunes/dunes-noon.jpg</to></transition>
+  <static><duration>12600.0</duration><file>@SET_DIR@/dunes/dunes-noon.jpg</file></static>
+  <transition type="overlay"><duration>3600.0</duration><from>@SET_DIR@/dunes/dunes-noon.jpg</from><to>@SET_DIR@/dunes/dunes-afternoon.jpg</to></transition>
+  <static><duration>6300.0</duration><file>@SET_DIR@/dunes/dunes-afternoon.jpg</file></static>
+  <transition type="overlay"><duration>3600.0</duration><from>@SET_DIR@/dunes/dunes-afternoon.jpg</from><to>@SET_DIR@/dunes/dunes-sunset.jpg</to></transition>
+  <static><duration>2250.0</duration><file>@SET_DIR@/dunes/dunes-sunset.jpg</file></static>
+  <transition type="overlay"><duration>2250.0</duration><from>@SET_DIR@/dunes/dunes-sunset.jpg</from><to>@SET_DIR@/dunes/dunes-dusk.jpg</to></transition>
+  <static><duration>2700.0</duration><file>@SET_DIR@/dunes/dunes-dusk.jpg</file></static>
+  <transition type="overlay"><duration>2700.0</duration><from>@SET_DIR@/dunes/dunes-dusk.jpg</from><to>@SET_DIR@/dunes/dunes-night.jpg</to></transition>
+  <static><duration>28800.0</duration><file>@SET_DIR@/dunes/dunes-night.jpg</file></static>
+  <transition type="overlay"><duration>3600.0</duration><from>@SET_DIR@/dunes/dunes-night.jpg</from><to>@SET_DIR@/dunes/dunes-dawn.jpg</to></transition>
+</background>

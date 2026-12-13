@@ -1,0 +1,7 @@
+[Desktop Entry]
+Name=Stillo on Xorg
+Comment=Stillo desktop on a native X server
+Exec=stillo-core --backend x11
+TryExec=stillo-core
+Type=Application
+DesktopNames=Stillo

@@ -1,0 +1,27 @@
+[Stillo Plugin]
+ApiVersion=1
+Id=org.stillo.example-clock
+Name=World Clock
+Icon=preferences-system-time-symbolic
+Description=Show another time zone in the top bar. Requires the optional GJS runtime.
+Exec=./world-clock.js
+TryExec=gjs
+Provides=top-bar
+
+[Setting zone]
+Type=text
+Name=Time zone
+Description=A name from the time zone database, such as Asia/Tokyo, America/Los_Angeles or UTC.
+Default=UTC
+
+[Setting name]
+Type=text
+Name=Label
+Description=Shown before the time, such as Tokyo. Leave empty for the zone's abbreviation.
+Default=
+
+[Setting format]
+Type=choice
+Name=Clock
+Default=24
+Choices=24:24-hour;12:12-hour

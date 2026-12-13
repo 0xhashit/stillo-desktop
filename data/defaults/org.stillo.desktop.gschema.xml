@@ -1,0 +1,230 @@
+<schemalist>
+  <enum id="org.stillo.SnapRegion"><value nick="off" value="0"/><value nick="upper-corners" value="1"/><value nick="side-edges" value="2"/></enum>
+  <enum id="org.stillo.SnapZone"><value nick="none" value="0"/><value nick="left-half" value="1"/><value nick="right-half" value="2"/><value nick="maximize" value="3"/><value nick="top-half" value="4"/><value nick="bottom-half" value="5"/><value nick="top-left" value="6"/><value nick="top-right" value="7"/><value nick="bottom-left" value="8"/><value nick="bottom-right" value="9"/><value nick="left-third" value="10"/><value nick="center-third" value="11"/><value nick="right-third" value="12"/><value nick="left-two-thirds" value="13"/><value nick="right-two-thirds" value="14"/></enum>
+  <schema id="org.stillo.desktop" path="/org/stillo/desktop/">
+    <key name="snap-region" enum="org.stillo.SnapRegion"><default>'side-edges'</default></key>
+    <key name="snap-distance" type="i"><range min="4" max="96"/><default>18</default></key>
+    <key name="snap-edge-left" enum="org.stillo.SnapZone"><default>'left-half'</default></key>
+    <key name="snap-edge-right" enum="org.stillo.SnapZone"><default>'right-half'</default></key>
+    <key name="snap-edge-top" enum="org.stillo.SnapZone"><default>'maximize'</default></key>
+    <key name="snap-edge-bottom" enum="org.stillo.SnapZone"><default>'none'</default></key>
+    <key name="snap-corner-top-left" enum="org.stillo.SnapZone"><default>'top-left'</default></key>
+    <key name="snap-corner-top-right" enum="org.stillo.SnapZone"><default>'top-right'</default></key>
+    <key name="snap-corner-bottom-left" enum="org.stillo.SnapZone"><default>'bottom-left'</default></key>
+    <key name="snap-corner-bottom-right" enum="org.stillo.SnapZone"><default>'bottom-right'</default></key>
+    <key name="snap-seam-distance" type="i"><range min="1" max="96"/><default>3</default></key>
+    <key name="snap-preview" type="b"><default>true</default></key>
+    <key name="workspace-count" type="i"><range min="1" max="9"/><default>4</default></key>
+    <key name="gesture-overview-fingers" type="i"><range min="0" max="4"/><default>3</default>
+      <summary>Fingers that swipe up to open the overview</summary>
+      <description>3 or 4 fingers on the trackpad; 0 turns the gesture off. Swiping down with the same fingers closes the overview.</description></key>
+    <key name="gesture-workspace-fingers" type="i"><range min="0" max="4"/><default>3</default>
+      <summary>Fingers that swipe left or right between workspaces</summary>
+      <description>3 or 4 fingers on the trackpad; 0 turns the gesture off.</description></key>
+    <key name="interface-scale" type="d"><range min="1" max="3"/><default>1</default>
+      <summary>Interface scale in the Xorg session</summary>
+      <description>Xorg cannot scale each display on its own, so this one factor applies to every display. The Wayland session scales each display separately.</description></key>
+    <key name="opaque-surfaces" type="b"><default>false</default>
+      <summary>Draw shell surfaces without transparency</summary></key>
+    <key name="lock-on-suspend" type="b"><default>true</default>
+      <summary>Lock the session before the computer suspends</summary></key>
+    <key name="restore-session" type="b"><default>false</default>
+      <summary>Reopen the previous session's apps at login</summary></key>
+    <key name="search-files" type="b"><default>false</default></key>
+    <key name="search-folders" type="as"><default>[]</default></key>
+    <key name="resource-monitor-enabled" type="b"><default>false</default></key>
+    <key name="enabled-plugins" type="as"><default>[]</default></key>
+    <key name="monitor-cpu" type="b"><default>true</default></key>
+    <key name="monitor-memory" type="b"><default>true</default></key>
+    <key name="monitor-swap" type="b"><default>true</default></key>
+    <key name="monitor-upload" type="b"><default>true</default></key>
+    <key name="monitor-download" type="b"><default>true</default></key>
+    <key name="terminal-right-click-paste" type="b"><default>false</default></key>
+    <key name="clipboard-history-provider" type="s"><choices><choice value="auto"/><choice value="disabled"/><choice value="gpaste"/><choice value="copyq"/><choice value="custom"/></choices><default>'auto'</default></key>
+    <key name="clipboard-history-command" type="as"><default>[]</default></key>
+    <key name="lock-display-off" type="i"><range min="0" max="7200"/><default>0</default>
+      <summary>Turn displays off while locked</summary>
+      <description>Seconds without input on the lock screen before the displays turn off; any key or pointer movement turns them back on. 0 keeps them on.</description></key>
+    <key name="lock-show-media" type="b"><default>true</default>
+      <summary>Show media controls on the lock screen</summary>
+      <description>The player that is playing or paused, with previous, play/pause and next.</description></key>
+    <key name="lock-show-notifications" type="b"><default>true</default>
+      <summary>Show notifications on the lock screen</summary>
+      <description>Notifications that arrive while the screen is locked.</description></key>
+    <key name="lock-notification-content" type="b"><default>false</default>
+      <summary>Show notification text on the lock screen</summary>
+      <description>When false, locked notifications name only the sending app.</description></key>
+    <key name="agent-double-shift" type="b"><default>true</default>
+      <summary>Double tap Shift to open the agent overlay</summary>
+      <description>Only does something when the optional stillo-agent package is installed.</description>
+    </key>
+    <key name="ssh-agent" type="b"><default>true</default>
+      <summary>Use the GNOME Keyring SSH agent</summary>
+      <description>At sign-in, when SSH_AUTH_SOCK is not already set, Stillo starts gcr-ssh-agent (GNOME Keyring's SSH agent) and exports SSH_AUTH_SOCK. Takes effect at the next sign-in.</description></key>
+    <key name="notification-content" type="b"><summary>Show message text in notification pop-ups</summary><description>When false, pop-ups name only the sending app. Applied through the stillo-private dunst rule.</description><default>true</default></key>
+    <key name="notification-timeout" type="i"><range min="0" max="60"/><default>5</default>
+      <summary>Seconds a notification banner stays on screen</summary>
+      <description>0 keeps banners until they are dismissed. Applied by the shell through a generated dunst drop-in.</description></key>
+    <key name="notification-critical-sticky" type="b"><default>true</default>
+      <summary>Keep urgent alerts until dismissed</summary></key>
+    <key name="notification-position" type="s">
+      <choices><choice value="top-right"/><choice value="top-center"/><choice value="top-left"/><choice value="bottom-right"/><choice value="bottom-center"/><choice value="bottom-left"/></choices>
+      <default>'top-right'</default><summary>Where notification banners appear</summary></key>
+    <key name="notification-style" type="s">
+      <choices><choice value="standard"/><choice value="compact"/><choice value="accent"/><choice value="minimal"/></choices>
+      <default>'standard'</default><summary>Look of notification banners</summary></key>
+    <key name="notification-center-width" type="i"><range min="340" max="720"/><default>400</default>
+      <summary>Width of the notification center under the clock</summary>
+      <description>Also changed by dragging a side edge of the open notification center.</description></key>
+    <key name="notification-clear-when-read" type="b"><default>true</default>
+      <summary>Take an app's notifications out of the notification center once its window is in front</summary>
+      <description>When an app's window is focused, its notifications are treated as read. Notifications an app withdraws (as Telegram does when a chat is read) always leave.</description></key>
+    <key name="calendar-reminder-minutes" type="i"><range min="-1" max="10080"/><default>10</default>
+      <summary>Minutes before an event its reminder pops up</summary>
+      <description>For events of the calendars in Settings &gt; Accounts. -1 turns reminders off and 0 reminds when an event starts. All-day events get no reminder. Read by stillo-calendar.</description></key>
+    <key name="phone-integration" type="b"><default>true</default>
+      <summary>Connect phones through Valent</summary><description>When Valent (KDE Connect protocol) is installed, the shell starts it with the session and shows the Phone pill. Settings &gt; Phone switches it.</description></key>
+    <key name="night-light-enabled" type="b"><default>false</default>
+      <summary>Warm the displays' colors</summary><description>Applied by the shell through each display's gamma ramps. The quick settings panel and Settings &gt; Displays switch it.</description></key>
+    <key name="night-light-temperature" type="i"><range min="1700" max="6500"/><default>3700</default>
+      <summary>Night Light color temperature in kelvin</summary></key>
+    <key name="preferred-display" type="s"><summary>Connector of the display preferred for the top bar, dock and new windows</summary><description>Written by Stillo Displays from the saved profile. Empty selects automatically.</description><default>''</default></key>
+  </schema>
+  <enum id="org.stillo.DynamicMode"><value nick="time" value="0"/><value nick="appearance" value="1"/></enum>
+  <enum id="org.stillo.DynamicTiming"><value nick="sun" value="0"/><value nick="clock" value="1"/></enum>
+  <enum id="org.stillo.BackgroundFit"><value nick="fill" value="0"/><value nick="fit" value="1"/><value nick="center" value="2"/><value nick="tile" value="3"/></enum>
+  <schema id="org.stillo.desktop.background" path="/org/stillo/desktop/background/">
+    <key name="picture-uri" type="s"><default>''</default>
+      <summary>Background picture in the light appearance</summary>
+      <description>A file URI, '' for Stillo's own picture, or 'solid' for the background color alone.</description></key>
+    <key name="picture-uri-dark" type="s"><default>''</default>
+      <summary>Background picture in the dark appearance</summary>
+      <description>A file URI, '' for Stillo's own picture, or 'solid' for the background color alone.</description></key>
+    <key name="picture-options" enum="org.stillo.BackgroundFit"><default>'fill'</default>
+      <summary>How the picture fits the display</summary>
+      <description>fill covers the display and crops, fit shows the whole picture, center and tile keep its pixel size.</description></key>
+    <key name="primary-color" type="s"><default>'#1f2a37'</default>
+      <summary>Background color</summary>
+      <description>Shown around a picture that does not cover the display, and on its own for 'solid'.</description></key>
+    <key name="monitor-pictures" type="a{ss}"><default>{}</default>
+      <summary>Pictures for single displays</summary>
+      <description>Connector name (such as "DP-1") to a picture choice. "DP-1@dark" overrides it in the dark appearance. Displays not listed use picture-uri and picture-uri-dark.</description></key>
+    <key name="dynamic-mode" enum="org.stillo.DynamicMode"><default>'time'</default>
+      <summary>What a dynamic wallpaper follows</summary>
+      <description>time shifts through the pictures of a dynamic wallpaper over the day; appearance shows its day picture in the light appearance and its night picture in the dark one.</description></key>
+    <key name="dynamic-timing" enum="org.stillo.DynamicTiming"><default>'sun'</default>
+      <summary>How a dynamic wallpaper keeps time</summary>
+      <description>sun stretches the day between today's sunrise and sunset at sun-location; clock uses the times the wallpaper was made with.</description></key>
+    <key name="sun-location" type="s"><default>''</default>
+      <summary>Place for sunrise and sunset</summary>
+      <description>A name for sun-latitude and sun-longitude, or '' for the city of the session's time zone. Nothing is looked up on the network.</description></key>
+    <key name="sun-latitude" type="d"><range min="-90" max="90"/><default>0</default>
+      <summary>Latitude of sun-location</summary><description>Degrees north.</description></key>
+    <key name="sun-longitude" type="d"><range min="-180" max="180"/><default>0</default>
+      <summary>Longitude of sun-location</summary><description>Degrees east.</description></key>
+  </schema>
+  <enum id="org.stillo.WidgetCorner"><value nick="top-right" value="0"/><value nick="top-left" value="1"/><value nick="bottom-right" value="2"/><value nick="bottom-left" value="3"/></enum>
+  <schema id="org.stillo.desktop.widgets" path="/org/stillo/desktop/widgets/">
+    <key name="show-widgets" type="b"><default>true</default>
+      <summary>Show plugin widgets on the desktop</summary>
+      <description>Widgets sit on the desktop background, behind every window. Plugins offer them with Provides=desktop-widgets.</description></key>
+    <key name="corner" enum="org.stillo.WidgetCorner"><default>'top-right'</default>
+      <summary>Where new widgets line up</summary>
+      <description>Widgets that have not been moved fill the main display from this corner.</description></key>
+    <key name="placement" type="a{ss}"><default>{}</default>
+      <summary>Where each plugin shows</summary>
+      <description>Plugin ID to "top-bar", "desktop" or "both", for plugins that offer a top-bar item and desktop widgets. A plugin that is not listed stays in the top bar. The shell hides the top-bar items of a plugin set to "desktop", and the widgets of one set to "top-bar".</description></key>
+    <key name="hidden" type="as"><default>[]</default>
+      <summary>Widgets taken off the desktop</summary>
+      <description>"plugin-id/widget-id" of widgets removed from the desktop.</description></key>
+    <key name="sizes" type="a{ss}"><default>{}</default>
+      <summary>Widget sizes</summary>
+      <description>"plugin-id/widget-id" to small (1x1 cells), medium (2x1), large (2x2), wide (4x1) or extra-large (4x2), replacing the size the plugin suggests.</description></key>
+    <key name="positions" type="a{s(sii)}"><default>{}</default>
+      <summary>Widgets moved by hand</summary>
+      <description>"plugin-id/widget-id" to the display's connector and the column and row of the widget's grid cell, counted from the corner's display edge. Widgets not listed are arranged from the corner.</description></key>
+    <key name="locked" type="b"><default>false</default>
+      <summary>Lock widgets in place</summary>
+      <description>Locked widgets cannot be dragged. Clicks still open them, and sizes can still be changed from Settings.</description></key>
+  </schema>
+  <enum id="org.stillo.SwitcherGroup"><value nick="windows" value="0"/><value nick="apps" value="1"/></enum>
+  <enum id="org.stillo.SwitcherStyle"><value nick="previews" value="0"/><value nick="icons" value="1"/></enum>
+  <enum id="org.stillo.SwitcherSize"><value nick="small" value="0"/><value nick="medium" value="1"/><value nick="large" value="2"/></enum>
+  <enum id="org.stillo.SwitcherOrder"><value nick="recent" value="0"/><value nick="opened" value="1"/><value nick="name" value="2"/></enum>
+  <enum id="org.stillo.SwitcherWorkspaces"><value nick="current" value="0"/><value nick="all" value="1"/></enum>
+  <enum id="org.stillo.SwitcherDisplays"><value nick="all" value="0"/><value nick="current" value="1"/></enum>
+  <schema id="org.stillo.desktop.switcher" path="/org/stillo/desktop/switcher/">
+    <key name="group" enum="org.stillo.SwitcherGroup"><default>'windows'</default>
+      <summary>What the window switcher lists</summary>
+      <description>"windows" lists every window; "apps" lists each app once, with its windows behind it (Alt+` or Down shows them).</description></key>
+    <key name="separate-profiles" type="b"><default>true</default>
+      <summary>App profiles count as separate apps</summary>
+      <description>With apps grouped, the windows of each app profile (the same app signed in to another account) form their own group, labelled with the profile's name.</description></key>
+    <key name="style" enum="org.stillo.SwitcherStyle"><default>'previews'</default>
+      <summary>Live window previews or app icons</summary></key>
+    <key name="size" enum="org.stillo.SwitcherSize"><default>'medium'</default>
+      <summary>Size of previews and icons</summary><description>The switcher shrinks them further when many windows do not fit on the display.</description></key>
+    <key name="order" enum="org.stillo.SwitcherOrder"><default>'recent'</default>
+      <summary>Order of windows</summary><description>"recent": most recently used first, so a quick Alt+Tab goes back to the previous window. "opened": in the order they were opened. "name": by app, then title.</description></key>
+    <key name="workspaces" enum="org.stillo.SwitcherWorkspaces"><default>'current'</default>
+      <summary>Windows from the current workspace or all workspaces</summary><description>Choosing a window on another workspace switches to that workspace.</description></key>
+    <key name="displays" enum="org.stillo.SwitcherDisplays"><default>'all'</default>
+      <summary>Windows from all displays or only the display the switcher opens on</summary><description>The switcher opens on the display under the pointer.</description></key>
+    <key name="show-minimized" type="b"><default>true</default>
+      <summary>List minimized windows</summary><description>They come last when windows are ordered by use; choosing one restores it.</description></key>
+    <key name="delay" type="i"><range min="0" max="1000"/><default>120</default>
+      <summary>Delay before the switcher shows, in milliseconds</summary><description>A quicker Alt+Tab switches to the previous window without showing the panel.</description></key>
+  </schema>
+  <schema id="org.stillo.desktop.keybindings" path="/org/stillo/desktop/keybindings/">
+    <key name="plugin-shortcuts" type="a{ss}"><default>{}</default><summary>Active plugin shortcuts</summary><description>Written by the shell: "plugin-id/action" to accelerator for enabled plugins. Built-in shortcuts win on conflict. Edit plugin-shortcut-overrides instead.</description></key>
+    <key name="plugin-shortcut-overrides" type="a{ss}"><default>{}</default><summary>Your plugin shortcut choices</summary><description>"plugin-id/action" to accelerator, replacing the plugin's suggestion. An empty accelerator turns that shortcut off.</description></key>
+    <key name="toggle-overview" type="as"><default>@as []</default></key>
+    <key name="terminal" type="as"><default>['&lt;Super&gt;Return']</default></key>
+    <key name="lock-screen" type="as"><default>['&lt;Super&gt;l']</default></key>
+    <key name="screenshot-ui" type="as"><default>['Print', '&lt;Super&gt;&lt;Shift&gt;s', '&lt;Super&gt;&lt;Shift&gt;5']</default></key>
+    <key name="screenshot-screen" type="as"><default>['&lt;Shift&gt;Print', '&lt;Super&gt;&lt;Shift&gt;3']</default></key>
+    <key name="screenshot-window" type="as"><default>['&lt;Alt&gt;Print']</default></key>
+    <key name="screenshot-area" type="as"><default>['&lt;Super&gt;&lt;Shift&gt;4']</default></key>
+    <key name="screen-record" type="as"><default>['&lt;Super&gt;&lt;Shift&gt;r']</default></key>
+    <key name="switch-windows" type="as"><default>['&lt;Alt&gt;Tab']</default><summary>Window switcher</summary><description>Hold the modifier and press the key again to move through windows (or apps); Shift goes back. Releasing the modifier switches to the selection. Settings &gt; Multitasking chooses what the switcher lists and how it looks.</description></key>
+    <key name="switch-group" type="as"><default>['&lt;Alt&gt;grave']</default><summary>Switch windows of the same app</summary><description>As the window switcher, listing only the windows of the focused app. Inside an open switcher the same key shows the selected app's windows.</description></key>
+    <key name="close" type="as"><default>['&lt;Alt&gt;F4']</default></key>
+    <key name="minimize" type="as"><default>['&lt;Super&gt;h']</default></key>
+    <key name="snap-left" type="as"><default>['&lt;Super&gt;Left']</default></key>
+    <key name="snap-right" type="as"><default>['&lt;Super&gt;Right']</default></key>
+    <key name="maximize" type="as"><default>['&lt;Super&gt;Up']</default></key>
+    <key name="restore" type="as"><default>['&lt;Super&gt;Down']</default></key>
+    <key name="picture-in-picture" type="as"><default>['&lt;Super&gt;p']</default><summary>Picture in picture</summary><description>Shrinks the focused window into a corner, above other windows and on every workspace, or brings it back.</description></key>
+    <key name="tile-top-left" type="as"><default>@as []</default></key>
+    <key name="tile-top-right" type="as"><default>@as []</default></key>
+    <key name="tile-bottom-left" type="as"><default>@as []</default></key>
+    <key name="tile-bottom-right" type="as"><default>@as []</default></key>
+    <key name="tile-left-third" type="as"><default>['&lt;Super&gt;&lt;Alt&gt;Left']</default></key>
+    <key name="tile-center-third" type="as"><default>['&lt;Super&gt;&lt;Alt&gt;Down']</default></key>
+    <key name="tile-right-third" type="as"><default>['&lt;Super&gt;&lt;Alt&gt;Right']</default></key>
+    <key name="tile-left-two-thirds" type="as"><default>['&lt;Super&gt;&lt;Alt&gt;&lt;Shift&gt;Left']</default></key>
+    <key name="tile-right-two-thirds" type="as"><default>['&lt;Super&gt;&lt;Alt&gt;&lt;Shift&gt;Right']</default></key>
+    <key name="workspace-previous" type="as"><default>['&lt;Super&gt;Page_Up', '&lt;Control&gt;&lt;Alt&gt;Left']</default></key>
+    <key name="workspace-next" type="as"><default>['&lt;Super&gt;Page_Down', '&lt;Control&gt;&lt;Alt&gt;Right']</default></key>
+    <key name="move-to-workspace-previous" type="as"><default>['&lt;Super&gt;&lt;Shift&gt;Page_Up', '&lt;Control&gt;&lt;Alt&gt;&lt;Shift&gt;Left']</default></key>
+    <key name="move-to-workspace-next" type="as"><default>['&lt;Super&gt;&lt;Shift&gt;Page_Down', '&lt;Control&gt;&lt;Alt&gt;&lt;Shift&gt;Right']</default></key>
+    <key name="workspace-1" type="as"><default>['&lt;Super&gt;1']</default></key>
+    <key name="workspace-2" type="as"><default>['&lt;Super&gt;2']</default></key>
+    <key name="workspace-3" type="as"><default>['&lt;Super&gt;3']</default></key>
+    <key name="workspace-4" type="as"><default>['&lt;Super&gt;4']</default></key>
+    <key name="workspace-5" type="as"><default>['&lt;Super&gt;5']</default></key>
+    <key name="workspace-6" type="as"><default>['&lt;Super&gt;6']</default></key>
+    <key name="workspace-7" type="as"><default>['&lt;Super&gt;7']</default></key>
+    <key name="workspace-8" type="as"><default>['&lt;Super&gt;8']</default></key>
+    <key name="workspace-9" type="as"><default>['&lt;Super&gt;9']</default></key>
+    <key name="move-to-workspace-1" type="as"><default>['&lt;Super&gt;&lt;Alt&gt;1']</default></key>
+    <key name="move-to-workspace-2" type="as"><default>['&lt;Super&gt;&lt;Alt&gt;2']</default></key>
+    <key name="move-to-workspace-3" type="as"><default>['&lt;Super&gt;&lt;Alt&gt;3']</default></key>
+    <key name="move-to-workspace-4" type="as"><default>['&lt;Super&gt;&lt;Alt&gt;4']</default></key>
+    <key name="move-to-workspace-5" type="as"><default>['&lt;Super&gt;&lt;Alt&gt;5']</default></key>
+    <key name="move-to-workspace-6" type="as"><default>['&lt;Super&gt;&lt;Alt&gt;6']</default></key>
+    <key name="move-to-workspace-7" type="as"><default>['&lt;Super&gt;&lt;Alt&gt;7']</default></key>
+    <key name="move-to-workspace-8" type="as"><default>['&lt;Super&gt;&lt;Alt&gt;8']</default></key>
+    <key name="move-to-workspace-9" type="as"><default>['&lt;Super&gt;&lt;Alt&gt;9']</default></key>
+  </schema>
+</schemalist>

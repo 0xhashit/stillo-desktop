@@ -1,0 +1,42 @@
+[global]
+    origin = top-right
+    # Popups appear on the display the person is working on.
+    follow = mouse
+    offset = 14x44
+    width = (260, 360)
+    corner_radius = 12
+    frame_width = 1
+    frame_color = "#48484a"
+    font = Inter 10
+    padding = 13
+    horizontal_padding = 16
+    icon_position = left
+    max_icon_size = 36
+    # Left click runs the default action (it reaches the sending app), middle click picks another action.
+    mouse_left_click = do_action, close_current
+    mouse_middle_click = context
+    mouse_right_click = close_current
+    dmenu = /usr/bin/stillo-choose -p "Notification actions"
+    show_indicators = yes
+    history_length = 50
+
+[urgency_low]
+    background = "#2c2c2e"
+    foreground = "#f2f2f7"
+    timeout = 5
+
+[urgency_normal]
+    background = "#2c2c2e"
+    foreground = "#f2f2f7"
+    timeout = 8
+
+[urgency_critical]
+    background = "#3a2a2c"
+    foreground = "#fff2f2"
+    frame_color = "#ff453a"
+    timeout = 0
+
+# Enabled by Settings → Notifications when "Show message text" is off.
+[stillo-private]
+    enabled = false
+    format = "<b>%a</b>\nNew notification"

@@ -1,0 +1,736 @@
+#!/usr/bin/env bash
+# Stillo Linux software updates: automatic security updates, full updates from Settings, the kernel choice
+# (long-term support or the latest kernel) and the "restart when convenient" prompt after a kernel update.
+#
+# Part of the stillo-updates package, which only the Stillo Linux image installs. The Stillo desktop on
+# another distribution does not have it, and Settings shows no Software Update page there.
+#
+# As root (the daily timer, pacman hooks, or Settings through pkexec):
+#   run                     the daily timer: check, then install updates automatically when the mode says so
+#   check                   refresh the list of available updates and the known security fixes among them
+#   upgrade                 a full update now: pacman -Syu, then Flatpak; prints PROGRESS lines for Settings
+#   set mode MODE           off | security | all   (off still checks and tells you about updates)
+#   set notify yes|no       a notification when updates are ready to install
+#   news-ack                mark the Arch news read, so paused automatic updates go on
+#   set fast_restart yes|no restart a new kernel with kexec when that is safe
+#   kernel lts|mainline|both
+#                           install the chosen kernel (and the matching NVIDIA driver), then remove the other
+#   mark                    work out whether a restart is needed and how (pacman hooks and boot run it)
+#   boot-entries            write systemd-boot entries for every installed kernel from /etc/kernel/cmdline
+# As anyone:
+#   status                  key=value lines for Settings
+#   restart                 restart in the fastest safe way for what was updated
+#   notify                  show the pending notice as a desktop notification (the user path unit runs it)
+set -uo pipefail
+export LC_ALL=C
+
+conf=@SYSCONFDIR@/stillo/updates.conf
+state_dir=/var/lib/stillo-updates
+state=$state_dir/state
+run_dir=/run/stillo-updates
+restart_file=$run_dir/restart
+notice_file=$run_dir/notice
+log=/var/log/stillo-updates.log
+sync_db=$state_dir/db
+self=$(readlink -f "$0")
+
+# Settings writes only these keys; anything else in the file is left alone.
+mode=security
+notify=yes
+fast_restart=yes
+kernel=lts
+read_conf() {
+    [[ -r $conf ]] || return 0
+    local key value
+    while IFS='=' read -r key value; do
+        case $key in
+            mode) [[ $value =~ ^(off|security|all)$ ]] && mode=$value ;;
+            notify) [[ $value =~ ^(yes|no)$ ]] && notify=$value ;;
+            fast_restart) [[ $value =~ ^(yes|no)$ ]] && fast_restart=$value ;;
+            kernel) [[ $value =~ ^(lts|mainline|both)$ ]] && kernel=$value ;;
+        esac
+    done < <(grep -E '^[a-z_]+=' "$conf")
+}
+
+die() { echo "ERROR $*"; echo "stillo-updates: $*" >&2; exit 1; }
+need_root() { [[ $EUID -eq 0 ]] || die "This needs administrator rights."; }
+logline() { printf '%s %s\n' "$(date -Is)" "$*" >>"$log"; }
+
+# One change at a time: the timer, Settings and a kernel switch never run pacman together.
+take_lock() {
+    mkdir -p "$run_dir"
+    exec 9>"$run_dir/lock"
+    flock -w "${1:-600}" 9 || die "Another update is running."
+}
+
+# pacman's own lock: wait for a pacman someone started in a terminal.
+wait_for_pacman() {
+    local i
+    for ((i = 0; i < 120; i++)); do
+        [[ -e /var/lib/pacman/db.lck ]] || return 0
+        sleep 5
+    done
+    return 1
+}
+
+state_set() {
+    mkdir -p "$state_dir"
+    local key=$1 value=$2 tmp
+    tmp=$(mktemp "$state_dir/.state.XXXXXX")
+    { [[ -f $state ]] && grep -v "^$key=" "$state"; printf '%s=%s\n' "$key" "$value"; } >"$tmp"
+    chmod 0644 "$tmp"
+    mv "$tmp" "$state"
+}
+state_get() { [[ -f $state ]] && sed -n "s/^$1=//p" "$state" | tail -n1; }
+
+conf_set() {
+    local key=$1 value=$2 tmp
+    mkdir -p "$(dirname "$conf")"
+    tmp=$(mktemp "$conf.XXXXXX")
+    if [[ -f $conf ]] && grep -q "^$key=" "$conf"; then
+        sed "s/^$key=.*/$key=$value/" "$conf" >"$tmp"
+    else
+        { [[ -f $conf ]] && cat "$conf"; printf '%s=%s\n' "$key" "$value"; } >"$tmp"
+    fi
+    chmod 0644 "$tmp"
+    mv "$tmp" "$conf"
+}
+
+# A desktop notification for whoever is signed in: the user unit stillo-updates-notify.path watches this file.
+post_notice() {
+    local kind=$1 title=$2 body=$3
+    mkdir -p "$run_dir"
+    local tmp
+    tmp=$(mktemp "$run_dir/.notice.XXXXXX")
+    printf 'kind=%s\ntitle=%s\nbody=%s\nid=%s\n' "$kind" "$title" "$body" "$(date +%s)" >"$tmp"
+    chmod 0644 "$tmp"
+    mv "$tmp" "$notice_file"
+}
+
+installed() { pacman -Qq "$1" &>/dev/null; }
+
+# ---- kernels ----------------------------------------------------------------------------------------------
+
+kernel_pkg() { case $1 in lts) echo linux-lts ;; mainline) echo linux ;; esac; }
+
+# The kernels pacman has installed (package names), from the pkgbase files in /usr/lib/modules.
+installed_kernels() {
+    local f
+    for f in /usr/lib/modules/*/pkgbase; do
+        [[ -f $f ]] || continue
+        pacman -Qqo "$f" &>/dev/null && cat "$f"
+    done | sort -u
+}
+
+# The NVIDIA kernel module package that goes with a kernel package, or nothing when no NVIDIA driver is in use.
+# A DKMS driver builds for every kernel by itself.
+nvidia_for() {
+    installed nvidia-utils || return 0
+    installed nvidia-open-dkms && return 0
+    installed nvidia-dkms && return 0
+    case $1 in
+        linux) echo nvidia-open ;;
+        linux-lts) echo nvidia-open-lts ;;
+        *) echo nvidia-open-dkms ;;
+    esac
+}
+
+# systemd-boot entries for every kernel, when this system boots with systemd-boot and the installer wrote
+# /etc/kernel/cmdline. GRUB rereads /boot on grub-mkconfig.
+cmd_boot_entries() {
+    need_root
+    read_conf
+    local esp=${STILLO_ESP:-/boot}
+    local preferred
+    preferred=$(kernel_pkg "$kernel"); [[ -z $preferred ]] && preferred=linux-lts
+    if [[ -d $esp/loader/entries && -r /etc/kernel/cmdline ]]; then
+        local options k title default="" ucode=""
+        options=$(tr -s '\n' ' ' </etc/kernel/cmdline | sed 's/ *$//')
+        rm -f "$esp"/loader/entries/stillo-*.conf "$esp/loader/entries/stillo.conf"
+        for k in $(installed_kernels); do
+            [[ -f $esp/vmlinuz-$k ]] || continue
+            case $k in
+                linux-lts) title="Stillo" ;;
+                linux) title="Stillo (latest kernel)" ;;
+                *) title="Stillo ($k)" ;;
+            esac
+            [[ $k == linux && $preferred == linux ]] && title="Stillo"
+            [[ $k == linux-lts && $preferred == linux ]] && title="Stillo (long-term support kernel)"
+            printf 'title %s\nlinux /vmlinuz-%s\ninitrd /initramfs-%s.img\noptions %s\n' \
+                "$title" "$k" "$k" "$options" >"$esp/loader/entries/stillo-$k.conf"
+            if [[ -f $esp/initramfs-$k-fallback.img ]]; then
+                printf 'title %s (fallback)\nlinux /vmlinuz-%s\ninitrd /initramfs-%s-fallback.img\noptions %s\n' \
+                    "$title" "$k" "$k" "$options" >"$esp/loader/entries/stillo-$k-fallback.conf"
+            fi
+            [[ -z $default || $k == "$preferred" ]] && default="stillo-$k.conf"
+        done
+        if [[ -n $default ]]; then
+            if [[ -f $esp/loader/loader.conf ]] && grep -q '^default ' "$esp/loader/loader.conf"; then
+                sed -i "s/^default .*/default $default/" "$esp/loader/loader.conf"
+            else
+                printf 'default %s\ntimeout 3\nconsole-mode max\n' "$default" >>"$esp/loader/loader.conf"
+            fi
+        fi
+    fi
+    if [[ -f /boot/grub/grub.cfg && -x /usr/bin/grub-mkconfig ]]; then
+        # GRUB_TOP_LEVEL puts the chosen kernel first in the menu.
+        if [[ -f /etc/default/grub ]]; then
+            sed -i '/^GRUB_TOP_LEVEL=/d' /etc/default/grub
+            [[ -f /boot/vmlinuz-$preferred ]] && echo "GRUB_TOP_LEVEL=\"/boot/vmlinuz-$preferred\"" >>/etc/default/grub
+        fi
+        grub-mkconfig -o /boot/grub/grub.cfg >/dev/null 2>&1 || echo "WARN Could not rewrite the GRUB menu." >&2
+    fi
+}
+
+cmd_kernel() {
+    need_root
+    local want=${1:-}
+    [[ $want =~ ^(lts|mainline|both)$ ]] || die "Choose lts, mainline or both."
+    take_lock
+    wait_for_pacman || die "pacman is busy."
+    local add=() remove=() k
+    case $want in
+        lts) add=(linux-lts); installed linux && remove=(linux) ;;
+        mainline) add=(linux); installed linux-lts && remove=(linux-lts) ;;
+        both) add=(linux-lts linux) ;;
+    esac
+    local extra=()
+    for k in "${add[@]}"; do
+        local n; n=$(nvidia_for "$k"); [[ -n $n ]] && extra+=("$n")
+    done
+    local gone=()
+    for k in "${remove[@]}"; do
+        local n; n=$(nvidia_for "$k"); [[ -n $n ]] && installed "$n" && gone+=("$n")
+        # Headers go with their kernel; DKMS modules would otherwise build for a kernel that is gone.
+        installed "$k-headers" && gone+=("$k-headers")
+        gone+=("$k")
+    done
+    conf_set kernel "$want"
+    echo "PROGRESS 0.1 Installing the kernel"
+    logline "kernel $want: install ${add[*]} ${extra[*]}"
+    # A whole upgrade with the new packages: Arch does not support installing against an old package list.
+    stash_running_modules
+    if ! systemd-inhibit --what=shutdown:sleep --who="Software Update" --why="Changing the kernel" \
+        pacman -Syu --needed --noconfirm --noprogressbar "${add[@]}" "${extra[@]}" >>"$log" 2>&1; then
+        restore_running_modules
+        die "Could not install ${add[*]}. See $log."
+    fi
+    restore_running_modules
+    if ((${#gone[@]})); then
+        echo "PROGRESS 0.7 Removing the other kernel"
+        logline "kernel $want: remove ${gone[*]}"
+        # Removing the running kernel's package would take its modules with it; keep a copy until the restart
+        # (linux-modules-cleanup.service removes it at the next boot).
+        local ver; ver=$(uname -r)
+        local keep=""
+        if [[ -d /usr/lib/modules/$ver ]]; then
+            keep=/usr/lib/modules/.stillo-keep-$ver
+            rm -rf "$keep"
+            cp -a "/usr/lib/modules/$ver" "$keep"
+        fi
+        pacman -R --noconfirm "${gone[@]}" >>"$log" 2>&1 || { [[ -n $keep ]] && rm -rf "$keep"; die "Could not remove ${gone[*]}. See $log."; }
+        if [[ -n $keep ]]; then
+            if [[ -d /usr/lib/modules/$ver ]]; then rm -rf "$keep"; else mv "$keep" "/usr/lib/modules/$ver"; fi
+        fi
+    fi
+    echo "PROGRESS 0.9 Updating the boot menu"
+    cmd_boot_entries
+    cmd_mark quiet
+    echo "DONE"
+}
+
+# ---- restart detection -------------------------------------------------------------------------------------
+
+running_kernel_current() {
+    # pacman owns the running kernel's image only while that kernel is still installed. After an upgrade
+    # kernel-modules-hook puts the old modules back so the system keeps working, but pacman no longer owns them.
+    local img=/usr/lib/modules/$(uname -r)/vmlinuz
+    [[ -f $img ]] && pacman -Qqo "$img" &>/dev/null
+}
+
+# systemd itself runs a library that was replaced: a soft reboot (a new userspace, same kernel) fixes that.
+userspace_stale() {
+    grep -qE '/usr/lib/[^ ]*\.so[^ ]* \(deleted\)$' /proc/1/maps 2>/dev/null
+}
+
+# kexec skips the firmware and the boot loader. Only when nothing makes that unsafe: the proprietary and open
+# NVIDIA modules do not reset the GPU for a kexec'd kernel, and a locked-down kernel refuses unsigned images.
+kexec_safe() {
+    [[ $fast_restart == yes ]] || return 1
+    command -v kexec >/dev/null || return 1
+    [[ -d /sys/module/nvidia ]] && return 1
+    grep -q '\[none\]' /sys/kernel/security/lockdown 2>/dev/null || [[ ! -e /sys/kernel/security/lockdown ]] || return 1
+    return 0
+}
+
+kexec_load() {
+    local k=$1 img=/boot/vmlinuz-$1 initrd=/boot/initramfs-$1.img
+    [[ -f $img && -f $initrd ]] || return 1
+    local cmdline
+    if [[ -r /etc/kernel/cmdline ]]; then
+        cmdline=$(tr -s '\n' ' ' </etc/kernel/cmdline)
+    else
+        cmdline=$(sed -E 's/(^| )(BOOT_IMAGE|initrd)=[^ ]*//g' /proc/cmdline)
+    fi
+    kexec --load "$img" --initrd="$initrd" --command-line="$cmdline" 2>>"$log"
+}
+
+cmd_mark() {
+    need_root
+    # Inside arch-chroot (the installer) the running kernel is the live image's: nothing to work out.
+    systemd-detect-virt --chroot --quiet && return 0
+    read_conf
+    mkdir -p "$run_dir"
+    local quiet=${1:-}
+    local need="" method="" detail=""
+    if ! running_kernel_current; then
+        need=kernel
+        local target; target=$(kernel_pkg "$kernel")
+        installed "$target" || target=$(installed_kernels | head -n1)
+        local newver; newver=$(pacman -Q "$target" 2>/dev/null | awk '{print $2}')
+        detail="Kernel $newver is installed; $(uname -r) is running."
+        method=reboot
+        if kexec_safe && kexec_load "$target"; then
+            method=kexec
+        fi
+    elif [[ -f /run/stillo-drivers/restart ]]; then
+        # Settings > Drivers installed a graphics driver or firmware: a full restart loads it.
+        need=driver
+        method=reboot
+        detail=$(sed -n 's/^detail=//p' /run/stillo-drivers/restart)
+    elif userspace_stale; then
+        need=system
+        method=soft-reboot
+        detail="System libraries were updated."
+    fi
+    if [[ -z $need ]]; then
+        rm -f "$restart_file"
+        [[ -f $notice_file ]] && grep -q '^kind=restart' "$notice_file" && rm -f "$notice_file"
+        [[ $(cat /sys/kernel/kexec_loaded 2>/dev/null) == 1 ]] && kexec --unload 2>/dev/null
+        return 0
+    fi
+    local since; since=$(sed -n 's/^since=//p' "$restart_file" 2>/dev/null)
+    local tmp; tmp=$(mktemp "$run_dir/.restart.XXXXXX")
+    printf 'need=%s\nmethod=%s\ndetail=%s\nsince=%s\n' "$need" "$method" "$detail" "${since:-$(date +%s)}" >"$tmp"
+    chmod 0644 "$tmp"
+    mv "$tmp" "$restart_file"
+    # Ask quietly: once when it becomes needed, then at most once a day.
+    local last; last=$(state_get restart_reminded); last=${last:-0}
+    if [[ $quiet != quiet ]] && { (( $(date +%s) - last > 20 * 3600 )) || [[ $(state_get restart_reminded_for) != "$detail" ]]; }; then
+        local body="Restart when it suits you to finish installing updates."
+        [[ $need == kernel ]] && body="A new kernel with security fixes is installed. Restart when it suits you."
+        post_notice restart "Restart to finish updating" "$body"
+        state_set restart_reminded "$(date +%s)"
+        state_set restart_reminded_for "$detail"
+    fi
+}
+
+# ---- checking and installing -------------------------------------------------------------------------------
+
+cmd_check() {
+    need_root
+    mkdir -p "$sync_db"
+    # checkupdates syncs into its own database, so the system's package lists never move without an upgrade.
+    local list rc
+    list=$(CHECKUPDATES_DB=$sync_db checkupdates --nocolor 2>>"$log"); rc=$?
+    # 0: updates, 2: none, anything else: no network or a broken mirror.
+    if ((rc != 0 && rc != 2)); then
+        state_set last_check_error "$(date +%s)"
+        return 1
+    fi
+    printf '%s\n' "$list" | sed '/^$/d' >"$state_dir/pending"
+    chmod 0644 "$state_dir/pending"
+    local pending security=0 kernel_update=0
+    pending=$(grep -c . "$state_dir/pending")
+    if command -v arch-audit >/dev/null; then
+        # Installed packages with a known vulnerability that a pending update fixes.
+        arch-audit --upgradable --quiet --dbpath "$sync_db" 2>>"$log" | sed '/^$/d' >"$state_dir/security"
+        chmod 0644 "$state_dir/security"
+        security=$(grep -c . "$state_dir/security")
+    fi
+    grep -qE '^(linux|linux-lts|nvidia-open|nvidia-open-lts|linux-firmware[a-z-]*|intel-ucode|amd-ucode) ' \
+        "$state_dir/pending" && kernel_update=1
+    state_set last_check "$(date +%s)"
+    state_set pending "$pending"
+    state_set security "$security"
+    state_set kernel_update "$kernel_update"
+    return 0
+}
+
+# Whether the network is metered (a phone hotspot, mobile data): NetworkManager's Metered is 1 (yes) or 3 (guessed yes).
+metered() {
+    local m
+    m=$(busctl get-property org.freedesktop.NetworkManager /org/freedesktop/NetworkManager \
+        org.freedesktop.NetworkManager Metered 2>/dev/null | awk '{print $2}')
+    [[ $m == 1 || $m == 3 ]]
+}
+
+# pacman -Syu with progress for Settings: "PROGRESS fraction text" lines.
+pacman_upgrade() {
+    local total=0 n=0
+    pacman -Syu --noconfirm --noprogressbar 2>&1 | while IFS= read -r line; do
+        printf '%s\n' "$line" >>"$log"
+        if [[ $line =~ ^Packages\ \(([0-9]+)\) ]]; then
+            total=${BASH_REMATCH[1]}
+            echo "PROGRESS 0.15 Downloading $total updates"
+        elif [[ $line == "checking package integrity..." ]]; then
+            echo "PROGRESS 0.18 Checking packages"
+        elif [[ $line =~ ^(upgrading|installing|reinstalling|downgrading)\ (.+)\.\.\.$ ]]; then
+            n=$((n + 1))
+            ((total < n)) && total=$n
+            printf 'PROGRESS %s %s %s (%d of %d)\n' "$(awk -v n="$n" -v o="$total" 'BEGIN{printf "%.3f", 0.2 + 0.6 * n / o}')" \
+                "${BASH_REMATCH[1]^}" "${BASH_REMATCH[2]}" "$n" "$total"
+        elif [[ $line == ":: Running post-transaction hooks..." ]]; then
+            echo "PROGRESS 0.82 Finishing"
+        elif [[ $line == *"there is nothing to do" ]]; then
+            echo "PROGRESS 0.8 Everything is up to date"
+        elif [[ $line =~ ^error:\ (.*) ]]; then
+            echo "FAIL ${BASH_REMATCH[1]}"
+        fi
+    done
+    return "${PIPESTATUS[0]}"
+}
+
+# ---- safety checks -------------------------------------------------------------------------------------------
+
+# Arch posts a news item when an update needs a manual step. A news item newer than the last one the person
+# marked read pauses automatic updates; Settings shows it with a "Mark as read" button (news-ack). Items that
+# only urge an update ("Update to openssl >= ... to prevent ...") are shown but do not pause: pausing would
+# hold back the very fix they announce.
+news_url=https://archlinux.org/feeds/news/
+cmd_news() {
+    local feed=$state_dir/news.xml
+    mkdir -p "$state_dir"
+    curl -fsSL --max-time 30 -o "$feed.tmp" "$news_url" 2>>"$log" || { rm -f "$feed.tmp"; return 1; }
+    mv "$feed.tmp" "$feed"
+    chmod 0644 "$feed"
+    # First check on this computer: everything already published counts as read.
+    [[ -n $(state_get news_ack) ]] || state_set news_ack "$(date +%s)"
+    local ack; ack=$(state_get news_ack)
+    # Items as "epoch<TAB>title<TAB>link", newest first.
+    python3 - "$feed" "$ack" >"$state_dir/news" <<'PY'
+import sys, email.utils, xml.etree.ElementTree as ET
+feed, ack = sys.argv[1], int(sys.argv[2])
+for item in ET.parse(feed).getroot().iter("item"):
+    when = email.utils.parsedate_to_datetime(item.findtext("pubDate", "")).timestamp()
+    if when > ack:
+        title = " ".join(item.findtext("title", "").split())
+        print(f"{int(when)}\t{title}\t{item.findtext('link', '').strip()}")
+PY
+    chmod 0644 "$state_dir/news"
+    state_set news_unread "$(grep -c . "$state_dir/news")"
+    state_set news_blocking "$(cut -f2 "$state_dir/news" | grep -vc '^Update to ')"
+}
+
+cmd_news_ack() {
+    need_root
+    state_set news_ack "$(date +%s)"
+    : >"$state_dir/news"
+    state_set news_unread 0
+    state_set news_blocking 0
+    echo "DONE"
+}
+
+# Reasons not to start an update now, as one sentence, or nothing.
+blocker() {
+    local free_root free_boot
+    free_root=$(df -Pk / | awk 'NR==2 {print $4}')
+    free_boot=$(df -Pk /boot 2>/dev/null | awk 'NR==2 {print $4}')
+    if ((free_root < 2 * 1024 * 1024)); then
+        echo "Less than 2 GB is free on the system disk."; return
+    fi
+    if [[ -n $free_boot ]] && ((free_boot < 150 * 1024)); then
+        echo "Less than 150 MB is free on the boot partition, too little for a new kernel."; return
+    fi
+    if ! systemd-ac-power; then
+        echo "The computer is running on battery."; return
+    fi
+}
+
+# A read-only snapshot of a Btrfs root before each update, so changed files can be copied back. The last three
+# are kept. (Booting into a snapshot needs a subvolume layout the installer does not make yet.)
+snapshot() {
+    # With Stillo Backup installed, its pacman hook makes the restore point (and can roll back to it); see
+    # Settings > Backup.
+    [[ -x @LIBEXEC@/stillo-backup-helper ]] && return 0
+    [[ $(findmnt -no FSTYPE /) == btrfs ]] || return 0
+    local dir=/.snapshots name
+    name=update-$(date +%Y%m%d-%H%M%S)
+    if [[ ! -d $dir ]]; then
+        btrfs subvolume create "$dir" >>"$log" 2>&1 || return 0
+    fi
+    btrfs subvolume snapshot -r / "$dir/$name" >>"$log" 2>&1 && echo "PROGRESS 0.1 Saved a snapshot of the system"
+    local old
+    for old in $(ls -1d "$dir"/update-* 2>/dev/null | sort | head -n -3); do
+        btrfs subvolume delete "$old" >>"$log" 2>&1
+    done
+}
+
+# kernel-modules-hook keeps a copy of the running kernel's modules after that kernel is upgraded away, so
+# devices keep working until the restart. pacman does not own that copy, so installing the running kernel's
+# version again (switching kernels back and forth, or a downgrade) would stop on "exists in filesystem".
+# Move the copy aside for the transaction and put it back if the transaction did not bring its own.
+stash_running_modules() {
+    local ver; ver=$(uname -r)
+    local d=/usr/lib/modules/$ver
+    [[ -d $d ]] || return 0
+    pacman -Qqo "$d/vmlinuz" &>/dev/null && return 0
+    mkdir -p /usr/lib/modules/.stillo-stash
+    rm -rf "/usr/lib/modules/.stillo-stash/$ver"
+    mv "$d" /usr/lib/modules/.stillo-stash/
+}
+restore_running_modules() {
+    local ver; ver=$(uname -r)
+    local saved=/usr/lib/modules/.stillo-stash/$ver
+    [[ -d $saved ]] || return 0
+    if [[ -d /usr/lib/modules/$ver ]]; then
+        rm -rf "$saved"
+    else
+        mv "$saved" /usr/lib/modules/
+    fi
+    rmdir /usr/lib/modules/.stillo-stash 2>/dev/null || true
+}
+
+# New versions of configuration files that pacman saved beside the ones in use (.pacnew), for Settings to list.
+pacnew_report() {
+    command -v pacdiff >/dev/null || return 0
+    pacdiff --output 2>/dev/null | sed '/^$/d' >"$state_dir/pacnew"
+    chmod 0644 "$state_dir/pacnew"
+    state_set pacnew "$(grep -c . "$state_dir/pacnew")"
+}
+
+apply_updates() {
+    local why=$1
+    wait_for_pacman || { logline "pacman busy, skipped"; echo "FAIL pacman is busy with something else."; return 1; }
+    logline "upgrade ($why)"
+    snapshot
+    local rc=0
+    # The keyring first: an outdated keyring makes every newer package fail its signature check. -Sy then
+    # -Su right after is the order Arch recommends; it is never left as a partial upgrade.
+    echo "PROGRESS 0.12 Updating the package keys"
+    systemd-inhibit --what=shutdown:sleep:idle --who="Software Update" --why="Installing updates" \
+        pacman -Sy --needed --noconfirm --noprogressbar archlinux-keyring >>"$log" 2>&1 || rc=$?
+    if ((rc == 0)); then
+        export -f pacman_upgrade logline
+        export log
+        stash_running_modules
+        systemd-inhibit --what=shutdown:sleep:idle --who="Software Update" --why="Installing updates" \
+            bash -c pacman_upgrade || rc=$?
+        restore_running_modules
+    fi
+    if ((rc != 0)); then
+        logline "upgrade failed ($rc)"
+        state_set last_result failed
+        state_set last_install "$(date +%s)"
+        pacnew_report
+        return "$rc"
+    fi
+    # A new kernel series (or a kernel added by hand) gets the driver modules the other kernels have.
+    if [[ -x @LIBEXEC@/stillo-drivers ]]; then
+        echo "PROGRESS 0.8 Checking drivers"
+        @LIBEXEC@/stillo-drivers sync >>"$log" 2>&1 || logline "drivers sync failed"
+    fi
+    if command -v flatpak >/dev/null; then
+        echo "PROGRESS 0.85 Updating Flatpak apps"
+        flatpak update --system --noninteractive -y >>"$log" 2>&1 || logline "flatpak update failed"
+    fi
+    pacnew_report
+    state_set last_result ok
+    state_set last_install "$(date +%s)"
+    : >"$state_dir/pending"
+    : >"$state_dir/security"
+    state_set pending 0
+    state_set security 0
+    state_set kernel_update 0
+    return 0
+}
+
+notify_available() {
+    local pending=$1 security=$2 lead=${3:-}
+    [[ $notify == yes ]] || return 0
+    # The same updates are not announced twice; a new one, or a day later, is.
+    local sum; sum=$(md5sum <"$state_dir/pending" | cut -c1-12)
+    local last; last=$(state_get available_reminded); last=${last:-0}
+    [[ $sum == "$(state_get available_sum)" ]] && (( $(date +%s) - last < 20 * 3600 )) && return 0
+    local body="$pending updates are ready to install."
+    ((security > 0)) && body="$pending updates are ready to install, $security with security fixes."
+    [[ -n $lead ]] && body="$lead $body"
+    post_notice available "Software updates" "$body"
+    state_set available_reminded "$(date +%s)"
+    state_set available_sum "$sum"
+}
+
+cmd_run() {
+    need_root
+    read_conf
+    take_lock 60
+    cmd_news || logline "could not read the Arch news"
+    cmd_check || { cmd_mark; exit 0; }
+    local pending security kernel_update news
+    pending=$(state_get pending); security=$(state_get security); kernel_update=$(state_get kernel_update)
+    news=$(state_get news_blocking); news=${news:-0}
+    if ((pending == 0)); then
+        state_set paused ""
+        cmd_mark
+        exit 0
+    fi
+    # "Security updates only" never installs single packages: Arch supports only whole upgrades, and a lone
+    # library update can break every program built against the old one. It installs everything, but only on
+    # a day when an update fixes a known vulnerability (arch-audit) or brings a new kernel.
+    local go=no
+    case $mode in
+        all) go=yes ;;
+        security) ((security > 0 || kernel_update == 1)) && go=yes ;;
+    esac
+    local why=""
+    if [[ $go == yes ]]; then
+        if ((news > 0)); then
+            why="Arch Linux posted news that may need a manual step, so automatic updates are paused until you read it."
+        elif metered; then
+            why="The network connection is metered."
+        else
+            why=$(blocker)
+        fi
+        [[ -n $why ]] && go=no
+    fi
+    state_set paused "$why"
+    if [[ $go == yes ]]; then
+        if apply_updates "automatic, $mode" >/dev/null; then
+            cmd_mark
+            local p; p=$(state_get pacnew)
+            if ((${p:-0} > 0)); then
+                post_notice pacnew "Updates installed" \
+                    "$p configuration files have new versions to review. Open Software Update for the list."
+            fi
+        else
+            post_notice failed "Updates could not be installed" \
+                "Nothing was restarted. Open Software Update to see why. Details are in $log."
+        fi
+        exit 0
+    fi
+    [[ -n $why ]] && logline "not installing: $why"
+    if ((news > 0)) && [[ $mode != off ]]; then
+        post_notice news "Automatic updates are paused" \
+            "Arch Linux posted news that may need a manual step. Read it in Software Update before updating."
+    else
+        notify_available "$pending" "$security"
+    fi
+    cmd_mark
+}
+
+cmd_upgrade() {
+    need_root
+    take_lock 30
+    local why; why=$(blocker)
+    # Plugged in or not, a person who presses Update Now decides; space is a hard stop.
+    [[ $why == *free* ]] && { echo "ERROR $why"; exit 1; }
+    echo "PROGRESS 0.05 Checking for updates"
+    if apply_updates "from Settings"; then
+        state_set paused ""
+        cmd_mark quiet
+        cmd_check >/dev/null 2>&1 || true
+        echo "DONE"
+    else
+        echo "ERROR The update stopped and nothing was restarted. Details are in $log."
+        exit 1
+    fi
+}
+
+cmd_set() {
+    need_root
+    local key=${1:-} value=${2:-}
+    case $key in
+        mode) [[ $value =~ ^(off|security|all)$ ]] || die "Unknown mode." ;;
+        notify | fast_restart) [[ $value =~ ^(yes|no)$ ]] || die "Use yes or no." ;;
+        *) die "Unknown setting." ;;
+    esac
+    conf_set "$key" "$value"
+    [[ $key == fast_restart ]] && cmd_mark quiet
+    echo "DONE"
+}
+
+# ---- for everyone -------------------------------------------------------------------------------------------
+
+cmd_status() {
+    read_conf
+    echo "mode=$mode"
+    echo "notify=$notify"
+    echo "fast_restart=$fast_restart"
+    echo "kernel=$kernel"
+    echo "installed_kernels=$(installed_kernels | tr '\n' ' ' | sed 's/ $//')"
+    echo "running_kernel=$(uname -r)"
+    installed nvidia-utils && echo "nvidia=yes" || echo "nvidia=no"
+    command -v flatpak >/dev/null && echo "flatpak=yes" || echo "flatpak=no"
+    command -v yay >/dev/null && echo "aur_helper=yay"
+    [[ -f $state ]] && cat "$state"
+    if [[ -f $restart_file ]]; then
+        sed 's/^/restart_/' "$restart_file"
+    else
+        echo "restart_need="
+    fi
+    [[ -f $state_dir/pending ]] && awk '{print "update=" $0}' "$state_dir/pending"
+    [[ -f $state_dir/security ]] && awk '{print "security_fix=" $0}' "$state_dir/security"
+    [[ -f $state_dir/news ]] && awk '{print "news=" $0}' "$state_dir/news"
+    [[ -f $state_dir/pacnew ]] && awk '{print "pacnew_file=" $0}' "$state_dir/pacnew"
+}
+
+cmd_restart() {
+    local method=reboot
+    [[ -f $restart_file ]] && method=$(sed -n 's/^method=//p' "$restart_file")
+    case $method in
+        kexec)
+            if [[ $(cat /sys/kernel/kexec_loaded 2>/dev/null) == 1 ]]; then
+                exec systemctl kexec
+            fi
+            exec systemctl reboot
+            ;;
+        soft-reboot) exec systemctl soft-reboot ;;
+        *) exec systemctl reboot ;;
+    esac
+}
+
+# Runs in the signed-in person's user manager. Shows the notice once (remembered in their state directory).
+cmd_notify() {
+    [[ -f $notice_file ]] || exit 0
+    local seen_file=${XDG_STATE_HOME:-$HOME/.local/state}/stillo-updates/seen
+    local id kind title body
+    id=$(sed -n 's/^id=//p' "$notice_file"); kind=$(sed -n 's/^kind=//p' "$notice_file")
+    title=$(sed -n 's/^title=//p' "$notice_file"); body=$(sed -n 's/^body=//p' "$notice_file")
+    [[ -n $id && $(cat "$seen_file" 2>/dev/null) != "$id" ]] || exit 0
+    mkdir -p "$(dirname "$seen_file")"
+    echo "$id" >"$seen_file"
+    command -v notify-send >/dev/null || exit 0
+    local answer
+    case $kind in
+        restart)
+            answer=$(notify-send --app-name="Software Update" --icon=system-software-update --urgency=low \
+                --hint=string:desktop-entry:org.stillo.Settings --wait \
+                --action=default="Open Software Update" --action=restart="Restart Now" --action=later="Later" \
+                "$title" "$body")
+            [[ $answer == restart ]] && "$self" restart
+            [[ $answer == default ]] && exec stillo-settings --page software-update
+            ;;
+        *)
+            answer=$(notify-send --app-name="Software Update" --icon=system-software-update --urgency=low \
+                --hint=string:desktop-entry:org.stillo.Settings --wait \
+                --action=default="Open Software Update" --action=open="Open Software Update" "$title" "$body")
+            [[ $answer == open || $answer == default ]] && exec stillo-settings --page software-update
+            ;;
+    esac
+    exit 0
+}
+
+case ${1:-} in
+    run) cmd_run ;;
+    check) need_root; take_lock 60; cmd_news; cmd_check && echo DONE ;;
+    news-ack) cmd_news_ack ;;
+    upgrade) cmd_upgrade ;;
+    set) shift; cmd_set "$@" ;;
+    kernel) shift; cmd_kernel "$@" ;;
+    mark) need_root; cmd_mark "${2:-}" ;;
+    boot-entries) cmd_boot_entries ;;
+    status) cmd_status ;;
+    restart) cmd_restart ;;
+    notify) cmd_notify ;;
+    *) sed -n '2,25p' "$self" | sed 's/^# \{0,1\}//'; exit 2 ;;
+esac

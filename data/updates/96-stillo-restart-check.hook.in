@@ -1,0 +1,12 @@
+# After any change: is a restart needed (new kernel, or systemd running replaced libraries), and how?
+[Trigger]
+Type = Package
+Operation = Install
+Operation = Upgrade
+Operation = Remove
+Target = *
+
+[Action]
+Description = Checking whether a restart is needed...
+When = PostTransaction
+Exec = @LIBEXEC@/stillo-updates mark

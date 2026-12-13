@@ -1,0 +1,26 @@
+<schemalist>
+  <enum id="org.stillo.DockEdge"><value nick="bottom" value="0"/><value nick="left" value="1"/><value nick="right" value="2"/></enum>
+  <enum id="org.stillo.DockVisibility"><value nick="always" value="0"/><value nick="auto-hide" value="1"/><value nick="smart-hide" value="2"/></enum>
+  <enum id="org.stillo.DockMonitors"><value nick="all" value="0"/><value nick="primary" value="1"/></enum>
+  <schema id="org.stillo.dock" path="/org/stillo/dock/">
+    <key name="pinned-apps" type="as">
+      <default>['thunar.desktop', 'org.gnome.Epiphany.desktop', 'org.xfce.mousepad.desktop', 'org.xfce.orage.desktop', 'org.stillo.Terminal.desktop', 'org.stillo.Settings.desktop']</default>
+      <summary>Desktop entries pinned to the dock, in order</summary>
+      <description>An entry that is not installed is replaced by a known alternative (for example Nautilus for Thunar) or skipped.</description>
+    </key>
+    <key name="launch-bounce" type="b"><default>true</default><summary>An icon hops while its app opens</summary></key>
+    <key name="background-opacity" type="i"><range min="0" max="100"/><default>100</default><summary>How solid the dock's background is, in percent (0: no background)</summary></key>
+    <key name="divide-running" type="b"><default>false</default><summary>Show a divider between pinned apps and other open apps</summary></key>
+    <key name="groups" type="b"><default>false</default><summary>Show dividers between groups of pinned apps</summary><description>Dividers are entries in pinned-apps that start with "divider:". When this is off they are kept but not shown.</description></key>
+    <key name="show-running" type="b"><default>true</default><summary>Show apps that are open but not pinned</summary></key>
+    <key name="icon-size" type="i"><range min="20" max="64"/><default>30</default><summary>Dock icon size in pixels</summary></key>
+    <key name="edge" enum="org.stillo.DockEdge"><default>'bottom'</default><summary>Screen edge that holds the dock</summary></key>
+    <key name="visibility" enum="org.stillo.DockVisibility"><default>'auto-hide'</default><summary>When the dock shows</summary><description>always: the dock stays visible and maximized windows end above it. auto-hide: as on macOS, the dock hides until the pointer reaches the screen edge, and windows use the full height. smart-hide: the dock stays visible until a window overlaps it, then hides until the pointer reaches the edge.</description></key>
+    <key name="auto-hide" type="b"><default>false</default><summary>Unused: replaced by visibility</summary></key>
+    <key name="magnify" type="b"><default>true</default><summary>Magnify icons under the pointer</summary></key>
+    <key name="hide-delay" type="i"><range min="0" max="5000"/><default>450</default><summary>Time before the dock hides, in milliseconds</summary><description>How long the dock stays after the pointer leaves it (auto-hide and smart hide) or after a window comes to cover it (smart hide).</description></key>
+    <key name="magnify-size" type="i"><range min="20" max="128"/><default>56</default><summary>Largest icon size while magnified, in pixels</summary></key>
+    <key name="monitors" enum="org.stillo.DockMonitors"><default>'all'</default><summary>Show the dock on every display or only the primary one</summary><description>The primary display is the one preferred in Stillo Displays (org.stillo.desktop preferred-display), otherwise the system primary.</description></key>
+    <key name="tray-visible-items" type="i"><range min="1" max="32"/><default>6</default><summary>Status icons shown in the top bar before the rest move into an overflow menu</summary></key>
+  </schema>
+</schemalist>

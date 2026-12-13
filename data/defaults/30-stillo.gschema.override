@@ -1,0 +1,11 @@
+[org.gnome.desktop.interface:Stillo]
+gtk-enable-primary-paste=true
+color-scheme='prefer-dark'
+font-name='Inter 10'
+document-font-name='Inter 10'
+monospace-font-name='DejaVu Sans Mono 11'
+font-antialiasing='grayscale'
+font-hinting='slight'
+
+[org.gnome.desktop.wm.preferences:Stillo]
+button-layout=':minimize,maximize,close'

@@ -1,0 +1,8 @@
+<!-- Stillo dynamic wallpaper "Stillo Day and Night": GNOME time-based background description. Filled in by Meson. -->
+<background>
+  <starttime><year>2026</year><month>1</month><day>1</day><hour>6</hour><minute>30</minute><second>0</second></starttime>
+  <static><duration>39600.0</duration><file>@STILLO_DIR@/wallpaper-light.jpg</file></static>
+  <transition type="overlay"><duration>3600.0</duration><from>@STILLO_DIR@/wallpaper-light.jpg</from><to>@STILLO_DIR@/wallpaper-dark.jpg</to></transition>
+  <static><duration>39600.0</duration><file>@STILLO_DIR@/wallpaper-dark.jpg</file></static>
+  <transition type="overlay"><duration>3600.0</duration><from>@STILLO_DIR@/wallpaper-dark.jpg</from><to>@STILLO_DIR@/wallpaper-light.jpg</to></transition>
+</background>

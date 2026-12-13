@@ -1,0 +1,743 @@
+#include "settings.h"
+#include <errno.h>
+#include <glib/gstdio.h>
+#include <string.h>
+
+/* Settings > Plugins: every installed plugin with its icon, language, what it adds and whether it runs,
+ * and a page per plugin with its own settings (the manifest's [Setting <key>] groups), its shortcuts and
+ * what went wrong. Everything comes from the plugin host over D-Bus (org.stillo.Plugins1); a setting is
+ * written to the plugin's key file, which the helper libraries watch. */
+
+#define SERVICE "org.stillo.Plugins"
+#define OBJECT "/org/stillo/Plugins"
+#define API "org.stillo.Plugins1"
+#define GUIDE_DIR STILLO_DATA_DIR "/../doc/stillo"
+
+static GDBusConnection *bus;
+static char *shown;      /* the plugin whose page is open, or NULL for the list */
+static guint save_timer; /* a text setting is saved shortly after typing stops */
+
+typedef struct {
+    char *id, *name, *description, *problem;
+    gboolean enabled, running;
+    GVariant *info; /* Describe() answer, or NULL on hosts that predate it */
+} Plugin;
+
+static void plugin_free(gpointer data) {
+    Plugin *p = data;
+    g_free(p->id); g_free(p->name); g_free(p->description); g_free(p->problem);
+    if (p->info) g_variant_unref(p->info);
+    g_free(p);
+}
+
+static const char *info_string(const Plugin *p, const char *key) {
+    const char *value = NULL;
+    if (p->info) g_variant_lookup(p->info, key, "&s", &value);
+    return value ? value : "";
+}
+
+static void list_changed(GDBusConnection *connection, const char *sender, const char *path, const char *interface,
+                         const char *signal, GVariant *parameters, gpointer data) {
+    (void)connection; (void)sender; (void)path; (void)interface;
+    (void)signal; (void)parameters; (void)data;
+    if (fg_settings_page == PLUGINS && !save_timer) fg_refresh_later();
+}
+
+static void call_done(GObject *source, GAsyncResult *result, gpointer data) {
+    (void)data;
+    GError *error = NULL;
+    GVariant *reply = g_dbus_connection_call_finish(G_DBUS_CONNECTION(source), result, &error);
+    if (reply) g_variant_unref(reply);
+    if (error) {
+        fg_error(error->message);
+        g_error_free(error);
+        if (fg_settings_page == PLUGINS) fg_refresh_later();
+    }
+}
+
+static gboolean toggle(GtkSwitch *widget, gboolean value, gpointer data) {
+    (void)widget;
+    g_dbus_connection_call(bus, SERVICE, OBJECT, API, "SetEnabled", g_variant_new("(sb)", (char *)data, value),
+        NULL, G_DBUS_CALL_FLAGS_NO_AUTO_START, 1000, NULL, call_done, NULL);
+    return FALSE;
+}
+
+static void retry(GtkButton *button, gpointer data) {
+    (void)button;
+    g_dbus_connection_call(bus, SERVICE, OBJECT, API, "Retry", g_variant_new("(s)", (char *)data),
+        NULL, G_DBUS_CALL_FLAGS_NO_AUTO_START, 1000, NULL, call_done, NULL);
+}
+
+/* Problems the host reported, keyed by plugin ID or manifest path. Hosts older than the Diagnostics
+ * method simply return nothing here. */
+static GHashTable *read_diagnostics(GPtrArray **unowned) {
+    GHashTable *by_id = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, g_free);
+    *unowned = g_ptr_array_new_with_free_func(g_free);
+    GVariant *reply = g_dbus_connection_call_sync(bus, SERVICE, OBJECT, API, "Diagnostics", NULL,
+        G_VARIANT_TYPE("(a(sss))"), G_DBUS_CALL_FLAGS_NO_AUTO_START, 300, NULL, NULL);
+    if (!reply) return by_id;
+    GVariantIter *iter;
+    const char *subject, *severity, *message;
+    g_variant_get(reply, "(a(sss))", &iter);
+    while (g_variant_iter_next(iter, "(&s&s&s)", &subject, &severity, &message)) {
+        if (g_str_has_suffix(subject, ".plugin")) {
+            if (!g_str_equal(severity, "info")) {
+                g_autofree char *base = g_path_get_basename(subject);
+                g_ptr_array_add(*unowned, g_strdup_printf("%s\n%s", base, message));
+            }
+            continue;
+        }
+        const char *old = g_hash_table_lookup(by_id, subject);
+        g_hash_table_replace(by_id, g_strdup(subject), old ? g_strdup_printf("%s %s", old, message) : g_strdup(message));
+    }
+    g_variant_iter_free(iter);
+    g_variant_unref(reply);
+    return by_id;
+}
+
+static gint by_name(gconstpointer a, gconstpointer b) {
+    const Plugin *x = *(Plugin *const *)a, *y = *(Plugin *const *)b;
+    g_autofree char *left = g_utf8_casefold(x->name, -1), *right = g_utf8_casefold(y->name, -1);
+    return g_utf8_collate(left, right);
+}
+
+/* The installed plugins, sorted by name, or NULL when the host is not running. */
+static GPtrArray *read_plugins(GPtrArray **unowned) {
+    GVariant *reply = bus ? g_dbus_connection_call_sync(bus, SERVICE, OBJECT, API, "List", NULL,
+        G_VARIANT_TYPE("(a(sssbb))"), G_DBUS_CALL_FLAGS_NO_AUTO_START, 300, NULL, NULL) : NULL;
+    *unowned = NULL;
+    if (!reply) return NULL;
+    g_autoptr(GHashTable) problems = read_diagnostics(unowned);
+    GPtrArray *list = g_ptr_array_new_with_free_func(plugin_free);
+    GVariantIter *iter;
+    const char *id, *name, *description;
+    gboolean enabled, running;
+    g_variant_get(reply, "(a(sssbb))", &iter);
+    while (g_variant_iter_next(iter, "(&s&s&sbb)", &id, &name, &description, &enabled, &running)) {
+        Plugin *p = g_new0(Plugin, 1);
+        p->id = g_strdup(id); p->name = g_strdup(name); p->description = g_strdup(description);
+        p->enabled = enabled; p->running = running;
+        p->problem = g_strdup(g_hash_table_lookup(problems, id));
+        GVariant *info = g_dbus_connection_call_sync(bus, SERVICE, OBJECT, API, "Describe", g_variant_new("(s)", id),
+            G_VARIANT_TYPE("(a{sv})"), G_DBUS_CALL_FLAGS_NO_AUTO_START, 300, NULL, NULL);
+        if (info) {
+            p->info = g_variant_get_child_value(info, 0);
+            g_variant_unref(info);
+        }
+        g_ptr_array_add(list, p);
+    }
+    g_variant_iter_free(iter);
+    g_variant_unref(reply);
+    g_ptr_array_sort(list, by_name);
+    return list;
+}
+
+/* ---- What a plugin is: its tile, language and contributions ---- */
+
+static const char *tint_for(const Plugin *p) {
+    if (!p->enabled) return NULL;
+    const char *runtime = info_string(p, "runtime");
+    if (g_str_equal(runtime, "Python")) return "blue";
+    if (g_str_equal(runtime, "JavaScript")) return "orange";
+    if (g_str_equal(runtime, "C")) return "graphite";
+    return "purple";
+}
+
+static GtkWidget *plugin_tile(const Plugin *p) {
+    const char *icon = info_string(p, "icon");
+    if (!*icon || !gtk_icon_theme_has_icon(gtk_icon_theme_get_default(), icon)) icon = "application-x-addon-symbolic";
+    return fg_tile(icon, tint_for(p));
+}
+
+/* "Search · Quick settings · Shortcuts", from Provides= and the manifest's other groups. */
+static char *contributions(const Plugin *p) {
+    GPtrArray *words = g_ptr_array_new();
+    g_autofree const char **provides = NULL;
+    if (p->info) g_variant_lookup(p->info, "provides", "^a&s", &provides);
+    static const char *const names[][2] = {{"search", "Search results"}, {"quick-settings", "Quick settings"},
+                                           {"shortcuts", "Shortcuts"}, {"top-bar", "Top bar item"},
+                                           {"desktop-widgets", "Desktop widget"}};
+    for (guint n = 0; n < G_N_ELEMENTS(names); n++)
+        if (provides && g_strv_contains(provides, names[n][0])) g_ptr_array_add(words, (gpointer)names[n][1]);
+    g_ptr_array_add(words, NULL);
+    char *text = g_strjoinv(" · ", (char **)words->pdata);
+    g_ptr_array_unref(words);
+    return text;
+}
+
+static const char *state_text(const Plugin *p) {
+    if (!p->enabled) return "Off";
+    if (p->running) return "Running";
+    return "Stopped";
+}
+
+/* ---- The list ---- */
+
+static void open_plugin(GtkButton *button, gpointer data) {
+    (void)button;
+    g_free(shown);
+    shown = g_strdup(data);
+    fg_rebuild();
+}
+
+static void close_plugin(void) {
+    g_clear_pointer(&shown, g_free);
+}
+
+static void open_uri(GtkButton *button, gpointer data) {
+    (void)button;
+    GError *error = NULL;
+    if (!gtk_show_uri_on_window(fg_settings_window, data, GDK_CURRENT_TIME, &error)) {
+        fg_error(error->message);
+        g_error_free(error);
+    }
+}
+
+static GtkWidget *link_button(const char *label, const char *uri) {
+    GtkWidget *button = gtk_button_new_with_label(label);
+    g_object_set_data_full(G_OBJECT(button), "uri", g_strdup(uri), g_free);
+    g_signal_connect(button, "clicked", G_CALLBACK(open_uri), g_object_get_data(G_OBJECT(button), "uri"));
+    return button;
+}
+
+static GtkWidget *plugin_switch(const Plugin *p) {
+    GtkWidget *control = gtk_switch_new();
+    gtk_switch_set_active(GTK_SWITCH(control), p->enabled);
+    g_object_set_data_full(G_OBJECT(control), "plugin", g_strdup(p->id), g_free);
+    g_signal_connect(control, "state-set", G_CALLBACK(toggle), g_object_get_data(G_OBJECT(control), "plugin"));
+    g_autofree char *spoken = g_strdup_printf("Turn %s on or off", p->name);
+    atk_object_set_name(gtk_widget_get_accessible(control), spoken);
+    return control;
+}
+
+/* ---- Instant search over the installed plugins ---- */
+
+static char *query;          /* kept across rebuilds, such as when a plugin starts or stops */
+static gboolean query_focus; /* whether the search field had the keyboard when the page was rebuilt */
+
+/* Everything a person might type to find a plugin: its name, what it does, its language, its ID, what it
+ * adds and the names of its settings. Casefolded. */
+static char *haystack(const Plugin *p) {
+    GString *text = g_string_new(NULL);
+    g_autofree char *adds = contributions(p);
+    g_string_append_printf(text, "%s\n%s\n%s\n%s\n%s\n%s", p->name, p->description, info_string(p, "runtime"), p->id,
+                           adds, state_text(p));
+    g_autoptr(GVariant) settings = p->info ? g_variant_lookup_value(p->info, "settings", G_VARIANT_TYPE("aa{sv}")) : NULL;
+    for (gsize n = 0; settings && n < g_variant_n_children(settings); n++) {
+        g_autoptr(GVariant) setting = g_variant_get_child_value(settings, n);
+        const char *name;
+        if (g_variant_lookup(setting, "name", "&s", &name)) g_string_append_printf(text, "\n%s", name);
+    }
+    char *folded = g_utf8_casefold(text->str, -1);
+    g_string_free(text, TRUE);
+    return folded;
+}
+
+/* Whether a word of the text starts with the typed word: "top" finds "top bar" but not "Stop". */
+static gboolean starts_a_word(const char *hay, const char *word) {
+    for (const char *at = strstr(hay, word); at; at = strstr(at + 1, word)) {
+        if (at == hay) return TRUE;
+        gunichar before = g_utf8_get_char(g_utf8_find_prev_char(hay, at));
+        if (!g_unichar_isalnum(before)) return TRUE;
+    }
+    return FALSE;
+}
+
+static gboolean matches(const char *hay, char **words) {
+    for (guint n = 0; words[n]; n++)
+        if (*words[n] && !starts_a_word(hay, words[n])) return FALSE;
+    return TRUE;
+}
+
+/* Shows the rows that match every word, and the separators between the rows still shown. */
+static void filter_rows(GtkWidget *card) {
+    g_autofree char *folded = g_utf8_casefold(query ? query : "", -1);
+    g_auto(GStrv) words = g_strsplit_set(g_strstrip(folded), " \t", -1);
+    GList *children = gtk_container_get_children(GTK_CONTAINER(card));
+    GtkWidget *empty = NULL;
+    guint shown_rows = 0;
+    for (GList *c = children; c; c = c->next) {
+        const char *hay = g_object_get_data(c->data, "plugin-haystack");
+        if (g_object_get_data(c->data, "plugin-empty")) empty = c->data;
+        else if (hay) {
+            gboolean visible = matches(hay, words);
+            gtk_widget_set_visible(c->data, visible);
+            shown_rows += visible;
+        }
+    }
+    gboolean before = FALSE;
+    for (GList *c = children; c; c = c->next) {
+        if (!GTK_IS_SEPARATOR(c->data)) {
+            if (c->data != empty && gtk_widget_get_visible(c->data)) before = TRUE;
+            continue;
+        }
+        gboolean after = FALSE;
+        for (GList *d = c->next; d && !after; d = d->next)
+            if (!GTK_IS_SEPARATOR(d->data) && d->data != empty && gtk_widget_get_visible(d->data)) after = TRUE;
+        /* only the separator directly before the next shown row stays */
+        gboolean next_is_row = c->next && !GTK_IS_SEPARATOR(c->next->data) && gtk_widget_get_visible(c->next->data);
+        gtk_widget_set_visible(c->data, before && after && next_is_row);
+    }
+    g_list_free(children);
+    if (empty) {
+        GtkWidget *words_label = g_object_get_data(G_OBJECT(empty), "plugin-empty-label");
+        g_autofree char *text = g_strdup_printf("No plugins match \u201c%s\u201d", query ? query : "");
+        gtk_label_set_text(GTK_LABEL(words_label), text);
+        gtk_widget_set_visible(empty, shown_rows == 0);
+    }
+}
+
+static void search_changed(GtkSearchEntry *entry, gpointer card) {
+    g_free(query);
+    query = g_strdup(gtk_entry_get_text(GTK_ENTRY(entry)));
+    filter_rows(card);
+}
+
+static gboolean search_focus(GtkWidget *entry, GdkEvent *event, gpointer data) {
+    (void)entry; (void)data;
+    query_focus = event->focus_change.in;
+    return FALSE;
+}
+
+/* Escape empties the field; Enter or Down opens or moves to the first plugin still shown. */
+static gboolean search_key(GtkWidget *entry, GdkEventKey *event, gpointer card) {
+    if (event->keyval == GDK_KEY_Escape && *gtk_entry_get_text(GTK_ENTRY(entry))) {
+        gtk_entry_set_text(GTK_ENTRY(entry), "");
+        return TRUE;
+    }
+    gboolean enter = event->keyval == GDK_KEY_Return || event->keyval == GDK_KEY_KP_Enter;
+    if (!enter && event->keyval != GDK_KEY_Down) return FALSE;
+    GList *children = gtk_container_get_children(GTK_CONTAINER(card));
+    GtkWidget *first = NULL;
+    for (GList *c = children; c && !first; c = c->next)
+        if (g_object_get_data(c->data, "plugin-haystack") && gtk_widget_get_visible(c->data))
+            first = g_object_get_data(c->data, "plugin-button");
+    g_list_free(children);
+    if (!first) return FALSE;
+    if (enter) gtk_button_clicked(GTK_BUTTON(first));
+    else gtk_widget_grab_focus(first);
+    return TRUE;
+}
+
+static GtkWidget *search_field(GtkWidget *body) {
+    GtkWidget *entry = gtk_search_entry_new();
+    gtk_entry_set_placeholder_text(GTK_ENTRY(entry), "Search plugins");
+    atk_object_set_name(gtk_widget_get_accessible(entry), "Search plugins");
+    gtk_widget_set_margin_top(entry, 4);
+    gtk_box_pack_start(GTK_BOX(body), entry, FALSE, FALSE, 0);
+    return entry;
+}
+
+static void list_rows(GtkWidget *body, GPtrArray *plugins) {
+    GtkWidget *entry = fg_indexing() ? NULL : search_field(body);
+    GtkWidget *card = fg_group(body, "Installed plugins");
+    for (guint n = 0; n < plugins->len; n++) {
+        Plugin *p = g_ptr_array_index(plugins, n);
+        GtkWidget *trailing = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
+        gtk_box_pack_start(GTK_BOX(trailing), plugin_switch(p), FALSE, FALSE, 0);
+        gtk_box_pack_start(GTK_BOX(trailing), fg_chevron(), FALSE, FALSE, 0);
+        const char *runtime = info_string(p, "runtime");
+        g_autofree char *detail = p->enabled && !p->running
+            ? g_strdup_printf("Stopped: %s", p->problem ? p->problem : "use Retry on its page.")
+            : *runtime ? g_strdup_printf("%s · %s", runtime, p->description) : g_strdup(p->description);
+        GtkWidget *button = fg_icon_row(card, plugin_tile(p), p->name, detail, trailing, TRUE);
+        g_object_set_data_full(G_OBJECT(button), "plugin", g_strdup(p->id), g_free);
+        g_signal_connect(button, "clicked", G_CALLBACK(open_plugin), g_object_get_data(G_OBJECT(button), "plugin"));
+        GtkWidget *row = button; /* the card holds the row, which holds the button and the switch */
+        while (gtk_widget_get_parent(row) && gtk_widget_get_parent(row) != card) row = gtk_widget_get_parent(row);
+        g_object_set_data_full(G_OBJECT(row), "plugin-haystack", haystack(p), g_free);
+        g_object_set_data(G_OBJECT(row), "plugin-button", button);
+    }
+    if (!entry) return;
+    GtkWidget *empty = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
+    gtk_style_context_add_class(gtk_widget_get_style_context(empty), "fg-row");
+    GtkWidget *title = gtk_label_new(NULL), *hint = gtk_label_new("Try its name, what it does or the language it is written in.");
+    gtk_label_set_xalign(GTK_LABEL(title), 0);
+    gtk_label_set_xalign(GTK_LABEL(hint), 0);
+    gtk_label_set_line_wrap(GTK_LABEL(title), TRUE);
+    gtk_style_context_add_class(gtk_widget_get_style_context(hint), "fg-detail");
+    gtk_box_pack_start(GTK_BOX(empty), title, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(empty), hint, FALSE, FALSE, 0);
+    g_object_set_data(G_OBJECT(empty), "plugin-empty", GINT_TO_POINTER(1));
+    g_object_set_data(G_OBJECT(empty), "plugin-empty-label", title);
+    gtk_box_pack_start(GTK_BOX(card), empty, FALSE, FALSE, 0);
+    /* The page shows everything at once afterwards; from here on the filter decides what is visible. */
+    gtk_widget_show_all(card);
+    gtk_widget_set_no_show_all(card, TRUE);
+    if (query) gtk_entry_set_text(GTK_ENTRY(entry), query);
+    filter_rows(card);
+    g_signal_connect(entry, "search-changed", G_CALLBACK(search_changed), card);
+    g_signal_connect(entry, "key-press-event", G_CALLBACK(search_key), card);
+    g_signal_connect(entry, "focus-in-event", G_CALLBACK(search_focus), NULL);
+    g_signal_connect(entry, "focus-out-event", G_CALLBACK(search_focus), NULL);
+    if (query_focus || (query && *query)) {
+        gtk_widget_grab_focus(entry);
+        gtk_editable_set_position(GTK_EDITABLE(entry), -1);
+    }
+}
+
+static void guide_rows(GtkWidget *body) {
+    GtkWidget *card = fg_group(body, "Make your own");
+    g_autofree char *guide = g_build_filename(GUIDE_DIR, "PLUGINS.md", NULL);
+    g_autofree char *canonical = g_canonicalize_filename(guide, NULL);
+    g_autofree char *guide_uri = g_filename_to_uri(canonical, NULL, NULL);
+    fg_icon_row(card, fg_tile("help-browser-symbolic", "teal"), "Plugin guide",
+                "Write plugins in Python, JavaScript, C or any language that speaks D-Bus. Seven examples show how.",
+                guide_uri && g_file_test(canonical, G_FILE_TEST_EXISTS) ? link_button("Open", guide_uri) : NULL, FALSE);
+    g_autofree char *folder = g_build_filename(g_get_user_data_dir(), "stillo", "plugins", NULL);
+    g_mkdir_with_parents(folder, 0700);
+    g_autofree char *folder_uri = g_filename_to_uri(folder, NULL, NULL);
+    g_autofree char *home = g_strconcat("~", folder + strlen(g_get_home_dir()), NULL);
+    fg_icon_row(card, fg_tile("folder-symbolic", "blue"), "Your plugin folder",
+                g_str_has_prefix(folder, g_get_home_dir()) ? home : folder,
+                folder_uri ? link_button("Show", folder_uri) : NULL, FALSE);
+}
+
+/* ---- One plugin's page ---- */
+
+static char *setting_value(const char *file, const char *key, const char *fallback) {
+    g_autoptr(GKeyFile) keys = g_key_file_new();
+    char *value = g_key_file_load_from_file(keys, file, G_KEY_FILE_NONE, NULL)
+                      ? g_key_file_get_string(keys, "Settings", key, NULL) : NULL;
+    return value ? value : g_strdup(fallback);
+}
+
+static void save_setting(const char *file, const char *key, const char *value) {
+    g_autoptr(GKeyFile) keys = g_key_file_new();
+    g_key_file_load_from_file(keys, file, G_KEY_FILE_KEEP_COMMENTS, NULL);
+    g_key_file_set_string(keys, "Settings", key, value);
+    g_autofree char *dir = g_path_get_dirname(file);
+    g_mkdir_with_parents(dir, 0700);
+    GError *error = NULL;
+    if (!g_key_file_save_to_file(keys, file, &error)) {
+        fg_error(error->message);
+        g_error_free(error);
+    }
+}
+
+typedef struct {
+    char *file, *key;
+} Binding;
+
+static void binding_free(gpointer data, GClosure *closure) {
+    (void)closure;
+    Binding *b = data;
+    g_free(b->file); g_free(b->key); g_free(b);
+}
+
+static void binding_destroy(gpointer data) {
+    binding_free(data, NULL);
+}
+
+static Binding *binding(const char *file, const char *key) {
+    Binding *b = g_new0(Binding, 1);
+    b->file = g_strdup(file); b->key = g_strdup(key);
+    return b;
+}
+
+static gboolean switch_set(GtkSwitch *widget, gboolean value, Binding *b) {
+    (void)widget;
+    save_setting(b->file, b->key, value ? "true" : "false");
+    return FALSE;
+}
+
+static void choice_set(GtkComboBox *combo, Binding *b) {
+    const char *id = gtk_combo_box_get_active_id(combo);
+    if (id) save_setting(b->file, b->key, id);
+}
+
+static void number_set(GtkSpinButton *spin, Binding *b) {
+    double value = gtk_spin_button_get_value(spin);
+    g_autofree char *text = gtk_spin_button_get_digits(spin) ? g_strdup_printf("%g", value)
+                                                             : g_strdup_printf("%.0f", value);
+    save_setting(b->file, b->key, text);
+}
+
+static gboolean text_save_now(gpointer data) {
+    GtkEntry *entry = data;
+    save_timer = 0;
+    Binding *b = g_object_get_data(G_OBJECT(entry), "binding");
+    save_setting(b->file, b->key, gtk_entry_get_text(entry));
+    g_object_unref(entry);
+    return G_SOURCE_REMOVE;
+}
+
+static void text_changed(GtkEditable *editable, gpointer data) {
+    (void)data;
+    if (save_timer) {
+        g_source_remove(save_timer);
+        g_object_unref(editable);
+    }
+    save_timer = g_timeout_add(700, text_save_now, g_object_ref(editable));
+}
+
+static void text_done(GtkEntry *entry, gpointer data) {
+    (void)data;
+    if (!save_timer) return;
+    g_source_remove(save_timer);
+    text_save_now(entry);
+}
+
+static gboolean text_left(GtkWidget *entry, GdkEvent *event, gpointer data) {
+    (void)event;
+    text_done(GTK_ENTRY(entry), data);
+    return FALSE;
+}
+
+static GtkWidget *setting_control(GVariant *setting, const char *file, const char *name) {
+    const char *key, *type, *fallback, *unit = NULL;
+    g_variant_lookup(setting, "key", "&s", &key);
+    g_variant_lookup(setting, "type", "&s", &type);
+    g_variant_lookup(setting, "default", "&s", &fallback);
+    g_variant_lookup(setting, "unit", "&s", &unit);
+    g_autofree char *value = setting_value(file, key, fallback);
+    GtkWidget *control;
+    if (g_str_equal(type, "boolean")) {
+        control = gtk_switch_new();
+        gtk_switch_set_active(GTK_SWITCH(control), g_ascii_strcasecmp(value, "true") == 0 || g_str_equal(value, "1"));
+        g_signal_connect_data(control, "state-set", G_CALLBACK(switch_set), binding(file, key), binding_free, 0);
+    } else if (g_str_equal(type, "choice")) {
+        control = gtk_combo_box_text_new();
+        g_autoptr(GVariant) choices = g_variant_lookup_value(setting, "choices", G_VARIANT_TYPE("a(ss)"));
+        GVariantIter iter;
+        const char *id, *label;
+        if (choices) {
+            g_variant_iter_init(&iter, choices);
+            while (g_variant_iter_next(&iter, "(&s&s)", &id, &label))
+                gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(control), id, label);
+        }
+        gtk_combo_box_set_active_id(GTK_COMBO_BOX(control), value);
+        g_signal_connect_data(control, "changed", G_CALLBACK(choice_set), binding(file, key), binding_free, 0);
+    } else if (g_str_equal(type, "number")) {
+        double min = 0, max = 1000000, step = 1;
+        g_variant_lookup(setting, "min", "d", &min);
+        g_variant_lookup(setting, "max", "d", &max);
+        g_variant_lookup(setting, "step", "d", &step);
+        GtkWidget *spin = gtk_spin_button_new_with_range(min, max, step > 0 ? step : 1);
+        gboolean whole = step == (double)(long)step && min == (double)(long)min;
+        gtk_spin_button_set_digits(GTK_SPIN_BUTTON(spin), whole ? 0 : 2);
+        gtk_spin_button_set_value(GTK_SPIN_BUTTON(spin), g_ascii_strtod(value, NULL));
+        g_signal_connect_data(spin, "value-changed", G_CALLBACK(number_set), binding(file, key), binding_free, 0);
+        atk_object_set_name(gtk_widget_get_accessible(spin), name);
+        control = spin;
+        if (unit) {
+            control = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+            gtk_box_pack_start(GTK_BOX(control), spin, FALSE, FALSE, 0);
+            GtkWidget *words = gtk_label_new(unit);
+            gtk_style_context_add_class(gtk_widget_get_style_context(words), "fg-detail");
+            gtk_box_pack_start(GTK_BOX(control), words, FALSE, FALSE, 0);
+        }
+    } else {
+        control = gtk_entry_new();
+        gtk_entry_set_text(GTK_ENTRY(control), value);
+        gtk_entry_set_width_chars(GTK_ENTRY(control), 22);
+        g_object_set_data_full(G_OBJECT(control), "binding", binding(file, key), binding_destroy);
+        g_signal_connect(control, "changed", G_CALLBACK(text_changed), NULL);
+        g_signal_connect(control, "activate", G_CALLBACK(text_done), NULL);
+        g_signal_connect(control, "focus-out-event", G_CALLBACK(text_left), NULL);
+    }
+    return control;
+}
+
+static void reset_settings(GtkButton *button, gpointer data) {
+    (void)button;
+    if (g_remove(data) != 0 && errno != ENOENT) fg_error("The settings file could not be removed.");
+    fg_rebuild();
+}
+
+/* The accelerator in effect: the user's override from Keyboard settings, else the plugin's suggestion. */
+static char *effective_binding(const char *id, const char *action, const char *suggested) {
+    GSettingsSchemaSource *source = g_settings_schema_source_get_default();
+    g_autoptr(GSettingsSchema) schema = source ? g_settings_schema_source_lookup(source, "org.stillo.desktop.keybindings", TRUE)
+                                               : NULL;
+    if (schema && g_settings_schema_has_key(schema, "plugin-shortcut-overrides")) {
+        g_autoptr(GSettings) keys = g_settings_new("org.stillo.desktop.keybindings");
+        g_autoptr(GVariant) overrides = g_settings_get_value(keys, "plugin-shortcut-overrides");
+        g_autofree char *name = g_strdup_printf("%s/%s", id, action);
+        const char *chosen;
+        if (g_variant_lookup(overrides, name, "&s", &chosen)) return g_strdup(chosen);
+    }
+    return g_strdup(suggested);
+}
+
+static GtkWidget *key_caps(const char *accelerator) {
+    GtkWidget *box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 3);
+    guint key = 0;
+    GdkModifierType mods = 0;
+    if (accelerator && *accelerator) gtk_accelerator_parse(accelerator, &key, &mods);
+    if (!key) {
+        GtkWidget *off = gtk_label_new("Off");
+        gtk_style_context_add_class(gtk_widget_get_style_context(off), "fg-keys-off");
+        gtk_box_pack_start(GTK_BOX(box), off, FALSE, FALSE, 0);
+        return box;
+    }
+    g_autofree char *text = gtk_accelerator_get_label(key, mods);
+    g_auto(GStrv) parts = g_strsplit(text, "+", -1);
+    for (guint n = 0; parts[n]; n++) {
+        if (!*parts[n]) continue;
+        GtkWidget *cap = gtk_label_new(parts[n]);
+        gtk_style_context_add_class(gtk_widget_get_style_context(cap), "fg-keycap");
+        gtk_box_pack_start(GTK_BOX(box), cap, FALSE, FALSE, 0);
+    }
+    atk_object_set_name(gtk_widget_get_accessible(box), text);
+    return box;
+}
+
+static void plugin_page(GtkWidget *body, const Plugin *p) {
+    fg_detail_header(p->name, close_plugin);
+    /* The plugin itself: its tile, name, what it does and the switch. */
+    GtkWidget *card = fg_group(body, "Plugin");
+    GtkWidget *tile = plugin_tile(p);
+    gtk_style_context_add_class(gtk_widget_get_style_context(tile), "fg-large");
+    GList *inside = gtk_container_get_children(GTK_CONTAINER(tile));
+    gtk_image_set_pixel_size(GTK_IMAGE(inside->data), 28);
+    g_list_free(inside);
+    fg_icon_row(card, tile, p->name, p->description, plugin_switch(p), FALSE);
+
+    card = fg_group(body, "Status");
+    GtkWidget *again = NULL;
+    if (p->enabled && !p->running) {
+        again = gtk_button_new_with_label("Retry");
+        g_object_set_data_full(G_OBJECT(again), "plugin", g_strdup(p->id), g_free);
+        g_signal_connect(again, "clicked", G_CALLBACK(retry), g_object_get_data(G_OBJECT(again), "plugin"));
+    }
+    fg_row(card, state_text(p), p->problem ? p->problem
+                                : p->running ? "Its process is running and answering the desktop."
+                                : p->enabled ? "It is turned on but not running."
+                                             : "Turn it on to start it. Turning it off stops its process.", again);
+    const char *runtime = info_string(p, "runtime");
+    g_autofree char *adds = contributions(p);
+    if (*runtime) fg_row(card, "Written in", NULL, gtk_label_new(runtime));
+    if (*adds) {
+        GtkWidget *words = gtk_label_new(adds);
+        gtk_label_set_line_wrap(GTK_LABEL(words), TRUE);
+        gtk_label_set_xalign(GTK_LABEL(words), 1);
+        fg_row(card, "Adds", NULL, words);
+    }
+
+    g_autofree const char **provides = NULL;
+    if (p->info) g_variant_lookup(p->info, "provides", "^a&s", &provides);
+    if (provides && g_strv_contains(provides, "desktop-widgets")) {
+        card = fg_group(body, "Widgets");
+        if (g_strv_contains(provides, "top-bar"))
+            fg_row(card, "Show in", "The top bar, the desktop behind your windows, or both.",
+                   fg_widget_placement_control(p->id));
+        GtkWidget *more = gtk_button_new_with_label("Widgets\u2026");
+        g_object_set_data_full(G_OBJECT(more), "plugin", g_strdup(p->id), g_free);
+        g_signal_connect(more, "clicked", G_CALLBACK(fg_widgets_open_for), g_object_get_data(G_OBJECT(more), "plugin"));
+        fg_row(card, "Sizes and arrangement", "Choose each widget's size and where widgets line up.", more);
+    }
+
+    g_autoptr(GVariant) settings = p->info ? g_variant_lookup_value(p->info, "settings", G_VARIANT_TYPE("aa{sv}")) : NULL;
+    const char *file = info_string(p, "settings-file");
+    if (settings && g_variant_n_children(settings) && *file) {
+        card = fg_group(body, "Settings");
+        for (gsize n = 0; n < g_variant_n_children(settings); n++) {
+            g_autoptr(GVariant) setting = g_variant_get_child_value(settings, n);
+            const char *name, *description = "";
+            g_variant_lookup(setting, "name", "&s", &name);
+            g_variant_lookup(setting, "description", "&s", &description);
+            fg_row(card, name, *description ? description : NULL, setting_control(setting, file, name));
+        }
+        if (g_file_test(file, G_FILE_TEST_EXISTS)) {
+            GtkWidget *reset = gtk_button_new_with_label("Reset");
+            g_object_set_data_full(G_OBJECT(reset), "file", g_strdup(file), g_free);
+            g_signal_connect(reset, "clicked", G_CALLBACK(reset_settings), g_object_get_data(G_OBJECT(reset), "file"));
+            fg_row(card, "Restore the plugin's defaults", NULL, reset);
+        }
+    }
+
+    g_autoptr(GVariant) shortcuts = p->info ? g_variant_lookup_value(p->info, "shortcuts", G_VARIANT_TYPE("a(sss)")) : NULL;
+    if (shortcuts && g_variant_n_children(shortcuts)) {
+        card = fg_group(body, "Shortcuts");
+        GVariantIter iter;
+        const char *action, *name, *suggested;
+        g_variant_iter_init(&iter, shortcuts);
+        while (g_variant_iter_next(&iter, "(&s&s&s)", &action, &name, &suggested)) {
+            g_autofree char *keys = effective_binding(p->id, action, suggested);
+            fg_row(card, name, NULL, key_caps(keys));
+        }
+        GtkWidget *hint = gtk_label_new("Built-in shortcuts win when the keys are already taken.");
+        gtk_label_set_xalign(GTK_LABEL(hint), 0);
+        gtk_style_context_add_class(gtk_widget_get_style_context(hint), "fg-group-hint");
+        gtk_box_pack_start(GTK_BOX(gtk_widget_get_parent(card)), hint, FALSE, FALSE, 0);
+    }
+
+    const char *directory = info_string(p, "directory");
+    if (*directory) {
+        card = fg_group(body, "Installed in");
+        g_autofree char *uri = g_filename_to_uri(directory, NULL, NULL);
+        fg_row(card, directory, "Plugins run as you, with access to your files. Install them only from people you trust.",
+               uri ? link_button("Show", uri) : NULL);
+    }
+}
+
+/* ---- The page ---- */
+
+void fg_plugins_select(const char *id) {
+    g_free(shown);
+    shown = g_strdup(id);
+}
+
+static void open_sub(const char *sub) {
+    fg_plugins_select(sub);
+}
+
+void fg_plugins_page(GtkWidget *body, GSettings *desktop) {
+    fg_subpages(PLUGINS, open_sub);
+    if (!bus) {
+        bus = g_bus_get_sync(G_BUS_TYPE_SESSION, NULL, NULL);
+        if (bus) g_dbus_connection_signal_subscribe(bus, SERVICE, API, "Changed", OBJECT, NULL,
+            G_DBUS_SIGNAL_FLAGS_NONE, list_changed, NULL, NULL);
+    }
+    GPtrArray *unowned;
+    g_autoptr(GPtrArray) plugins = read_plugins(&unowned);
+    if (!plugins) {
+        GtkWidget *group = fg_group(body, "Installed plugins");
+        if (desktop) {
+            GtkWidget *control = gtk_switch_new();
+            g_settings_bind(desktop, "resource-monitor-enabled", control, "active", G_SETTINGS_BIND_DEFAULT);
+            fg_row(group, "Resource Monitor", "Show system usage in the Stillo top bar.", control);
+        } else fg_row(group, "Plugin preferences unavailable", "The desktop's plugin host is not running.", NULL);
+        return;
+    }
+    if (fg_indexing()) { /* each plugin's settings are found by the settings search, on its own page */
+        list_rows(body, plugins);
+        for (guint n = 0; n < plugins->len; n++) {
+            Plugin *p = g_ptr_array_index(plugins, n);
+            fg_index_sub(p->id);
+            plugin_page(body, p);
+        }
+        fg_index_sub(NULL);
+        g_ptr_array_unref(unowned);
+        return;
+    }
+    if (shown) {
+        for (guint n = 0; n < plugins->len; n++) {
+            Plugin *p = g_ptr_array_index(plugins, n);
+            if (g_str_equal(p->id, shown)) {
+                plugin_page(body, p);
+                g_ptr_array_unref(unowned);
+                return;
+            }
+        }
+        close_plugin(); /* removed meanwhile */
+    }
+    GtkWidget *intro = gtk_label_new("Plugins add search results, quick settings, shortcuts, top-bar items and desktop widgets. "
+                                     "Each runs as its own program, so a failing plugin cannot take the desktop down.");
+    gtk_label_set_line_wrap(GTK_LABEL(intro), TRUE);
+    gtk_label_set_xalign(GTK_LABEL(intro), 0);
+    gtk_style_context_add_class(gtk_widget_get_style_context(intro), "fg-group-hint");
+    gtk_box_pack_start(GTK_BOX(body), intro, FALSE, FALSE, 0);
+    list_rows(body, plugins);
+    if (unowned->len) {
+        GtkWidget *skipped = fg_group(body, "Plugins that could not be loaded");
+        for (guint n = 0; n < unowned->len; n++) {
+            char **parts = g_strsplit(g_ptr_array_index(unowned, n), "\n", 2);
+            fg_icon_row(skipped, fg_tile("dialog-warning-symbolic", "orange"), parts[0], parts[1], NULL, FALSE);
+            g_strfreev(parts);
+        }
+    }
+    g_ptr_array_unref(unowned);
+    guide_rows(body);
+}

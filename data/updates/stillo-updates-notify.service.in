@@ -1,0 +1,6 @@
+[Unit]
+Description=Show a Stillo update notice
+
+[Service]
+Type=simple
+ExecStart=@LIBEXEC@/stillo-updates notify

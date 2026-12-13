@@ -1,0 +1,7 @@
+[Fagran Plugin]
+ApiVersion=1
+Id=org.fagran.compat-fixture
+Name=Compatibility fixture
+Description=Frozen v1 test publisher
+Exec=./fixture.py "literal argument" "$HOME"
+TryExec=python3

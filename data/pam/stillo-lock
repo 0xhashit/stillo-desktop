@@ -1,0 +1,3 @@
+#%PAM-1.0
+# Stillo's screen locker checks the password of the signed-in user.
+auth include login

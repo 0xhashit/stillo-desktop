@@ -1,0 +1,27 @@
+[Stillo Plugin]
+ApiVersion=1
+Id=org.stillo.example-clipboard
+Name=Clipboard History
+Description=Bring back text you copied earlier with Super+V, the quick settings panel or "clip" in search. Kept in memory unless you allow saving it.
+Icon=edit-paste-symbolic
+Exec=./clipboard-history.py
+TryExec=python3
+Provides=search;quick-settings;shortcuts
+
+[Shortcut picker]
+Name=Open clipboard history
+Binding=<Super>v
+
+[Setting size]
+Type=number
+Name=Entries to keep
+Description=Older entries are dropped first.
+Default=25
+Min=5
+Max=200
+
+[Setting remember]
+Type=boolean
+Name=Keep history after logging out
+Description=Saves the history in your home folder, readable only by you. Turning this off deletes the saved copy.
+Default=false

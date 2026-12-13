@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<protocol name="stillo_window_list_v1">
+  <copyright>
+    Part of Stillo. Same license as the rest of the source tree.
+  </copyright>
+  <description summary="where the visible windows are, for the screenshot tool">
+    Stillo's screenshot tool asks the compositor which windows are visible on the current workspace
+    and where they are, so that it can offer them for capture, and where the pointer is.
+  </description>
+
+  <interface name="stillo_window_list_v1" version="1">
+    <request name="list">
+      <description summary="report the visible windows">
+        The compositor answers with one window event for each mapped, unminimized window on the current
+        workspace, topmost first, then one pointer event and a done event.
+      </description>
+    </request>
+    <request name="destroy" type="destructor"/>
+    <event name="window">
+      <arg name="x" type="int" summary="layout position, logical pixels"/>
+      <arg name="y" type="int"/>
+      <arg name="width" type="int"/>
+      <arg name="height" type="int"/>
+      <arg name="focused" type="uint" summary="1 for the focused window"/>
+      <arg name="title" type="string"/>
+      <arg name="app_id" type="string"/>
+    </event>
+    <event name="pointer">
+      <arg name="x" type="int" summary="pointer position in the layout"/>
+      <arg name="y" type="int"/>
+    </event>
+    <event name="done"/>
+  </interface>
+</protocol>

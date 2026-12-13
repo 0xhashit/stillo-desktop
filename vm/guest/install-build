@@ -1,0 +1,65 @@
+#!/bin/bash
+# Build the exact source snapshot shipped by the launcher before the desktop starts.
+set -euo pipefail
+seed=$(mktemp -d /run/fagran-seed.XXXXXX)
+trap 'mountpoint -q "$seed" && umount "$seed"; rmdir "$seed"' EXIT
+mount -o ro,nosuid,nodev,noexec -L cidata "$seed"
+# Cloud-init writes the initial helpers once. On later cold boots, install changed
+# versions from the same local seed as the project. Replace scripts atomically.
+if [[ -f "$seed/guest/manifest" ]]; then
+    refreshed=false
+    while read -r source destination permissions; do
+        if ! cmp -s "$seed/guest/$source" "$destination"; then
+            install -m "$permissions" "$seed/guest/$source" "$destination.fagran-new"
+            mv -f "$destination.fagran-new" "$destination"
+            [[ "$source" != install-build ]] || refreshed=true
+            if [[ "$destination" == /etc/systemd/system/* ]]; then systemctl daemon-reload; fi
+        fi
+    done < "$seed/guest/manifest"
+    if "$refreshed"; then
+        umount "$seed"
+        rmdir "$seed"
+        trap - EXIT
+        exec /usr/local/sbin/fagran-install-build
+    fi
+fi
+archive="$seed/source.tar"
+test -r "$archive"
+install -d /var/cache/fagran-lab
+if ! cmp -s "$seed/packages" /var/cache/fagran-lab/packages; then
+    export DEBIAN_FRONTEND=noninteractive
+    apt-get -o Acquire::Retries=4 update
+    xargs -a "$seed/packages" apt-get -o Acquire::Retries=4 -o DPkg::Lock::Timeout=180 install -y --no-install-recommends
+    cp "$seed/packages" /var/cache/fagran-lab/packages
+fi
+# Ubuntu cloud kernels can split graphics and HDA into an optional module pack.
+if ! modprobe -q virtio_gpu || ! modprobe -q snd_hda_intel; then
+    DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=4 -o DPkg::Lock::Timeout=180 install -y --no-install-recommends "linux-modules-extra-$(uname -r)"
+    modprobe virtio_gpu
+    modprobe snd_hda_intel
+fi
+# Ubuntu 24.04 has no wlroots 0.20; build it (once per recipe) into its own prefix.
+/usr/local/sbin/fagran-build-wlroots
+wlroots_prefix=/opt/wlroots-0.20
+digest=$(cat "$archive" "$wlroots_prefix/.fagran-recipe" | sha256sum | cut -d ' ' -f1)
+cache=/var/cache/fagran-lab
+marker=$cache/installed
+if [[ -f "$marker" && $(cat "$marker") == "$digest" && -x /usr/bin/stillo-core && -x /usr/bin/stillo-shell ]]; then
+    exit 0
+fi
+install -d "$cache"
+# Ubuntu mounts /run noexec. Meson runs a compiler probe and the suite here.
+work=$(mktemp -d /var/tmp/fagran-build.XXXXXX)
+tar -xf "$archive" -C "$work" --no-same-owner
+chown -R tester:tester "$work"
+# The prefix's wayland-scanner understands its newer protocol XML.
+runuser -u tester -- env PKG_CONFIG_PATH="$wlroots_prefix/lib/pkgconfig:$wlroots_prefix/share/pkgconfig" \
+    PATH="$wlroots_prefix/bin:$PATH" \
+    meson setup "$work/build" "$work" --prefix=/usr
+runuser -u tester -- meson compile -C "$work/build" -j2
+runuser -u tester -- meson test -C "$work/build" --print-errorlogs
+meson install -C "$work/build" --no-rebuild
+update-alternatives --install /usr/bin/x-terminal-emulator x-terminal-emulator /usr/bin/stillo-terminal 60
+rm -rf -- "$work"
+printf '%s\n' "$digest" > "$marker.new"
+mv "$marker.new" "$marker"

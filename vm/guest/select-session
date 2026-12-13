@@ -1,0 +1,15 @@
+#!/bin/bash
+set -eu
+mode=$(cat /sys/class/dmi/id/product_version)
+case "$mode" in x11|wayland) ;; *) echo "Unsupported VM session $mode" >&2; exit 1 ;; esac
+/usr/local/sbin/fagran-install-build
+install -d /run/fagran-lab
+printf '%s\n' "$mode" > /run/fagran-lab/backend
+printf 'stillo-%s\n' "$mode" > /run/fagran-lab/desktop
+# Absolute pointer for the viewer: run the SPICE agent daemon without logind session matching (the lab
+# session starts on tty1 and its agent is started by fagran-lab-login). In client mouse mode the viewer
+# never grabs the host pointer.
+if [[ "$(cat /etc/default/spice-vdagentd 2>/dev/null)" != "SPICE_VDAGENTD_EXTRA_ARGS=-X" ]]; then
+    echo "SPICE_VDAGENTD_EXTRA_ARGS=-X" > /etc/default/spice-vdagentd
+    systemctl try-restart spice-vdagentd.service || true
+fi

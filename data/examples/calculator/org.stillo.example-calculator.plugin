@@ -1,0 +1,29 @@
+[Stillo Plugin]
+ApiVersion=1
+Id=org.stillo.example-calculator
+Name=Calculator
+Description=Do sums and convert units and currencies right in the overview search. Enter copies the answer.
+Icon=accessories-calculator-symbolic
+Exec=./calculator.js
+TryExec=gjs
+Provides=search
+
+[Setting decimals]
+Type=number
+Name=Decimal places
+Description=How many digits to show after the decimal point.
+Default=6
+Min=0
+Max=12
+
+[Setting grouping]
+Type=boolean
+Name=Group thousands
+Description=Show 1,234,567.5 instead of 1234567.5. The answer is copied as shown.
+Default=false
+
+[Setting currency]
+Type=boolean
+Name=Currency conversion
+Description=Download the European Central Bank's daily exchange rates. The request carries nothing about you.
+Default=true

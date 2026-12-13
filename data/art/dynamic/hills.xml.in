@@ -1,0 +1,20 @@
+<!-- Stillo dynamic wallpaper "Hills": GNOME time-based background description. Filled in by Meson. -->
+<background>
+  <starttime><year>2026</year><month>1</month><day>1</day><hour>5</hour><minute>0</minute><second>0</second></starttime>
+  <static><duration>2250.0</duration><file>@SET_DIR@/hills/hills-dawn.jpg</file></static>
+  <transition type="overlay"><duration>2250.0</duration><from>@SET_DIR@/hills/hills-dawn.jpg</from><to>@SET_DIR@/hills/hills-sunrise.jpg</to></transition>
+  <static><duration>4500.0</duration><file>@SET_DIR@/hills/hills-sunrise.jpg</file></static>
+  <transition type="overlay"><duration>3600.0</duration><from>@SET_DIR@/hills/hills-sunrise.jpg</from><to>@SET_DIR@/hills/hills-morning.jpg</to></transition>
+  <static><duration>7200.0</duration><file>@SET_DIR@/hills/hills-morning.jpg</file></static>
+  <transition type="overlay"><duration>3600.0</duration><from>@SET_DIR@/hills/hills-morning.jpg</from><to>@SET_DIR@/hills/hills-noon.jpg</to></transition>
+  <static><duration>7200.0</duration><file>@SET_DIR@/hills/hills-noon.jpg</file></static>
+  <transition type="overlay"><duration>3600.0</duration><from>@SET_DIR@/hills/hills-noon.jpg</from><to>@SET_DIR@/hills/hills-afternoon.jpg</to></transition>
+  <static><duration>6300.0</duration><file>@SET_DIR@/hills/hills-afternoon.jpg</file></static>
+  <transition type="overlay"><duration>3600.0</duration><from>@SET_DIR@/hills/hills-afternoon.jpg</from><to>@SET_DIR@/hills/hills-sunset.jpg</to></transition>
+  <static><duration>2250.0</duration><file>@SET_DIR@/hills/hills-sunset.jpg</file></static>
+  <transition type="overlay"><duration>2250.0</duration><from>@SET_DIR@/hills/hills-sunset.jpg</from><to>@SET_DIR@/hills/hills-dusk.jpg</to></transition>
+  <static><duration>2700.0</duration><file>@SET_DIR@/hills/hills-dusk.jpg</file></static>
+  <transition type="overlay"><duration>2700.0</duration><from>@SET_DIR@/hills/hills-dusk.jpg</from><to>@SET_DIR@/hills/hills-night.jpg</to></transition>
+  <static><duration>28800.0</duration><file>@SET_DIR@/hills/hills-night.jpg</file></static>
+  <transition type="overlay"><duration>3600.0</duration><from>@SET_DIR@/hills/hills-night.jpg</from><to>@SET_DIR@/hills/hills-dawn.jpg</to></transition>
+</background>

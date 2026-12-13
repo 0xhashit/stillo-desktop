@@ -1,0 +1,14 @@
+[Unit]
+Description=Build and select the Stillo lab session
+Wants=network-online.target
+After=local-fs.target network-online.target
+Before=getty@tty1.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/fagran-select-session
+RemainAfterExit=yes
+TimeoutStartSec=30min
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,267 @@
+#!/usr/bin/env python3
+"""Check GitHub Accounts in a throwaway HOME with two fake gh accounts, on a private session bus.
+
+Never touches the real ~/.gitconfig, ~/.ssh or gh credentials: HOME, XDG_CONFIG_HOME and the bus are all
+private, and the plugin is started offline so it never calls the GitHub API. Needs gh, git and ssh; it is
+skipped (exit 77) when one of them is missing."""
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+
+from gi.repository import GLib
+
+PLUGIN = os.path.abspath(sys.argv[1])
+if not all(shutil.which(tool) for tool in ("gh", "git", "ssh", "gdbus", "dbus-daemon")):
+    print("skipping: gh, git, ssh, gdbus and dbus-run-session are needed")
+    sys.exit(77)
+home = tempfile.mkdtemp(prefix="stillo-accounts-")
+runtime = os.path.join(home, "runtime")
+os.makedirs(runtime, mode=0o700)
+# A bus without service activation: no keyring or gvfs can start, so gh keeps the fake tokens in hosts.yml
+# and nothing reaches the real user's keyring.
+bus_config = os.path.join(home, "bus.conf")
+with open(bus_config, "w") as f:
+    f.write(f"""<busconfig><type>session</type><listen>unix:dir={runtime}</listen><auth>EXTERNAL</auth>
+<policy context="default"><allow send_destination="*" eavesdrop="true"/><allow eavesdrop="true"/>
+<allow own="*"/></policy></busconfig>""")
+daemon = subprocess.Popen(["dbus-daemon", "--config-file", bus_config, "--nofork", "--print-address=1"],
+                          stdout=subprocess.PIPE, text=True)
+os.environ["DBUS_SESSION_BUS_ADDRESS"] = daemon.stdout.readline().strip()
+config = os.path.join(home, ".config")
+env = {"PATH": os.environ["PATH"], "HOME": home, "XDG_CONFIG_HOME": config, "LANG": "C.UTF-8",
+       "DBUS_SESSION_BUS_ADDRESS": os.environ["DBUS_SESSION_BUS_ADDRESS"], "GH_NO_UPDATE_NOTIFIER": "1",
+       "STILLO_GITHUB_ACCOUNTS_OFFLINE": "1", "XDG_RUNTIME_DIR": runtime, "STILLO_PLUGIN_ID": "org.stillo.GitHubAccounts",
+       "PYTHONPATH": os.path.join(os.path.dirname(PLUGIN), "..", "sdk"), "XDG_CACHE_HOME": os.path.join(home, ".cache")}
+os.makedirs(os.path.join(config, "gh"))
+os.makedirs(os.path.join(home, ".ssh"), mode=0o700)
+with open(os.path.join(config, "gh", "hosts.yml"), "w") as f:
+    f.write("github.com:\n    git_protocol: https\n    users:\n        octo-work:\n            oauth_token: gho_fakework\n"
+            "        octo-home:\n            oauth_token: gho_fakehome\n    user: octo-home\n    oauth_token: gho_fakehome\n")
+with open(os.path.join(home, ".gitconfig"), "w") as f:
+    f.write("[user]\n\tname = Original Name\n\temail = original@example.org\n\tsigningkey = ABCDEF0123456789\n"
+            "[core]\n\teditor = vi\n")
+SSH_ORIGINAL = "Host build\n\tHostName build.example.org\n\tUser me\n"
+with open(os.path.join(home, ".ssh", "config"), "w") as f:
+    f.write(SSH_ORIGINAL)
+for key in ("id_work", "id_home"):
+    for suffix in ("", ".pub"):
+        with open(os.path.join(home, ".ssh", key + suffix), "w") as f:
+            f.write("fake\n")
+# The desktop widget: shown on the desktop (so it fetches), from a fixture instead of the GitHub API.
+schemas = os.path.join(home, "schemas")
+os.makedirs(schemas)
+shutil.copy(os.path.join(os.path.dirname(PLUGIN), "..", "..", "..", "data", "defaults", "org.stillo.desktop.gschema.xml"),
+            schemas)
+subprocess.run(["glib-compile-schemas", schemas], check=True)
+os.makedirs(os.path.join(config, "glib-2.0", "settings"))
+with open(os.path.join(config, "glib-2.0", "settings", "keyfile"), "w") as f:
+    f.write("[org/stillo/desktop/widgets]\nplacement={'org.stillo.GitHubAccounts': 'both'}\n")
+fixture = os.path.join(home, "overview.json")
+
+
+def pr(number, title, repo, state=None, draft=False):
+    commits = {"nodes": [{"commit": {"statusCheckRollup": {"state": state} if state else None}}]}
+    return {"title": title, "url": f"https://github.com/{repo}/pull/{number}", "number": number, "isDraft": draft,
+            "repository": {"nameWithOwner": repo}, "commits": commits}
+
+
+with open(fixture, "w") as f:
+    json.dump({"graphql": {"data": {
+        "reviews": {"issueCount": 2, "nodes": [pr(7, "Add dark mode", "acme/app"), {}, pr(9, "Bump deps", "acme/lib")]},
+        "mine": {"issueCount": 3, "nodes": [pr(1, "Fix login", "octo/site", "SUCCESS"),
+                                            pr(2, "Faster build", "octo/site", "FAILURE"),
+                                            pr(3, "WIP: new docs", "octo/docs", None, True)]},
+        "issues": {"issueCount": 1, "nodes": [{"title": "Crash on start", "url": "https://github.com/acme/app/issues/4",
+                                               "number": 4, "repository": {"nameWithOwner": "acme/app"}}]}}},
+        "notifications": [{"id": str(n)} for n in range(5)]}, f)
+env.update(GSETTINGS_SCHEMA_DIR=schemas, GSETTINGS_BACKEND="keyfile", STILLO_GITHUB_ACCOUNTS_OVERVIEW=fixture)
+GITCONFIG_ORIGINAL = open(os.path.join(home, ".gitconfig")).read()
+failures = []
+
+
+def run(*argv):
+    return subprocess.run(argv, env=env, capture_output=True, text=True, cwd=home).stdout.strip()
+
+
+def call(method, *args):
+    result = subprocess.run(["gdbus", "call", "--session", "-d", "org.stillo.GitHubAccounts", "-o",
+                             "/org/stillo/GitHubAccounts", "-m", f"org.stillo.GitHubAccounts1.{method}", *args],
+                            env=env, capture_output=True, text=True)
+    return result.stdout.strip() or result.stderr.strip()
+
+
+def plugin_bus():
+    from gi.repository import Gio
+    return Gio.DBusConnection.new_for_address_sync(
+        env["DBUS_SESSION_BUS_ADDRESS"], Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT
+        | Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION, None, None)
+
+
+def dbus(path, interface, method, args=None, reply=None):
+    from gi.repository import Gio
+    return plugin_bus().call_sync("org.stillo.GitHubAccounts", path, interface, method, args,
+                                  None if reply is None else GLib.VariantType(reply), Gio.DBusCallFlags.NONE,
+                                  3000, None).unpack()
+
+
+def menu():
+    """The top-bar menu as (id, label, checked, has its own coloured mark) rows."""
+    layout = dbus("/MenuBar", "com.canonical.dbusmenu", "GetLayout", GLib.Variant("(iias)", (0, -1, [])))[1]
+    rows = []
+    for child in layout[2]:
+        number, props, _ = child
+        rows.append((number, props.get("label", ""), props.get("toggle-state") == 1, "icon-data" in props))
+    return rows
+
+
+def click(label):
+    number = next(n for n, text, _, _ in menu() if text == label)
+    dbus("/MenuBar", "com.canonical.dbusmenu", "Event", GLib.Variant("(isvu)", (number, "clicked",
+                                                                                   GLib.Variant("s", ""), 0)))
+
+
+def icon():
+    return dbus("/StatusNotifierItem", "org.freedesktop.DBus.Properties", "Get",
+                GLib.Variant("(ss)", ("org.kde.StatusNotifierItem", "IconName")))[0]
+
+
+def expect(what, check, timeout=5.0):
+    deadline = time.time() + timeout
+    while True:
+        value = check()
+        if value is True:
+            print(f"ok - {what}")
+            return
+        if time.time() > deadline:
+            failures.append(what)
+            print(f"FAIL - {what}: {value!r}")
+            return
+        time.sleep(0.1)
+
+
+def git_file(key):  # what ~/.gitconfig itself says, without includes
+    return run("git", "config", "--no-includes", "--file", os.path.join(home, ".gitconfig"), "--get", key)
+
+
+def git(key):  # what git commands see: the global config with its includes
+    return run("git", "config", "--includes", "--global", "--get", key)
+
+
+def https_token():
+    result = subprocess.run(["git", "credential", "fill"], input="protocol=https\nhost=github.com\n\n", env=dict(env, GIT_TERMINAL_PROMPT="0"),
+                            capture_output=True, text=True, cwd=home)
+    return next((line[9:] for line in result.stdout.splitlines() if line.startswith("password=")), result.stderr.strip())
+
+
+def ssh_identity():
+    lines = run("ssh", "-G", "-F", os.path.join(home, ".ssh", "config"), "github.com").splitlines()
+    return [line.split(" ", 1)[1] for line in lines if line.startswith("identityfile ")]
+
+
+def widget():
+    """The overview widget's content, from the desktop widgets interface."""
+    found = dict(dbus("/org/stillo/DesktopWidgets", "org.stillo.DesktopWidgets1", "GetWidgets", None, "(a(sa{sv}))")[0])
+    return found.get("overview", {})
+
+
+def gh_active():
+    return [line.split(":", 1)[1].strip() for line in open(os.path.join(config, "gh", "hosts.yml"))
+            if line.startswith("    user:")][0]
+
+
+plugin = subprocess.Popen([PLUGIN], env=env)
+try:
+    expect("the plugin owns its bus name", lambda: "octo-work" in call("GetAccounts") or call("GetAccounts"))
+    work_key, home_key = os.path.join(home, ".ssh", "id_work"), os.path.join(home, ".ssh", "id_home")
+    call("Update", "octo-work", "Work Person", "work@example.com", work_key)
+    call("Update", "octo-home", "Home Person", "home@example.net", home_key)
+    print(call("SetSigningKey", "octo-work", work_key + ".pub"))
+    expect("a missing signing key file is refused",
+           lambda: "does not exist" in call("SetSigningKey", "octo-work", "/nope/key.pub") or "accepted")
+    expect("the active gh account's email is git's", lambda: git("user.email") == "home@example.net" or git("user.email"))
+    expect("HTTPS uses gh as the github.com credential helper",
+           lambda: "auth git-credential" in run("git", "config", "--includes", "--global", "--get-all",
+                                                "credential.https://github.com.helper") or "missing")
+    expect("SSH to github.com uses the home key", lambda: ssh_identity()[:1] == [home_key] or ssh_identity())
+    print(call("Switch", "octo-work"))
+    expect("gh switched to octo-work", lambda: gh_active() == "octo-work" or gh_active())
+    expect("git name follows the switch", lambda: git("user.name") == "Work Person" or git("user.name"))
+    expect("~/.gitconfig itself shows the new email", lambda: git_file("user.email") == "work@example.com" or git_file("user.email"))
+    expect("~/.gitconfig itself shows the new name", lambda: git_file("user.name") == "Work Person" or git_file("user.name"))
+    expect("~/.gitconfig signs with the work account's SSH key",
+           lambda: (git_file("user.signingkey"), git_file("gpg.format")) == (work_key + ".pub", "ssh")
+           or (git_file("user.signingkey"), git_file("gpg.format")))
+    expect("git email follows the switch", lambda: git("user.email") == "work@example.com" or git("user.email"))
+    expect("git's HTTPS credential for github.com is the new account's token", lambda: https_token() == "gho_fakework" or https_token())
+    expect("SSH follows the switch", lambda: ssh_identity()[:1] == [work_key] or ssh_identity())
+    expect("other SSH hosts are untouched",
+           lambda: "build.example.org" in run("ssh", "-G", "-F", os.path.join(home, ".ssh", "config"), "build") or "lost")
+    run("gh", "auth", "switch", "--hostname", "github.com", "--user", "octo-home")
+    expect("an account without its own signing key gets the original one back",
+           lambda: (git_file("user.signingkey"), git_file("gpg.format")) == ("ABCDEF0123456789", "")
+           or (git_file("user.signingkey"), git_file("gpg.format")))
+    expect("a switch made with gh in a terminal is followed", lambda: git("user.email") == "home@example.net" or git("user.email"))
+    expect("the menu state reports the active account", lambda: "('octo-home', 'Home Person', 'home@example.net'" in call("GetAccounts") and "true" in call("GetAccounts") or call("GetAccounts"))
+    expect("the top-bar menu lists both accounts and marks the active one",
+           lambda: [(t, c) for _, t, c, _ in menu()][:2] == [("octo-work", False), ("octo-home", True)] or menu())
+    expect("each account row carries its coloured GitHub mark", lambda: all(m for _, _, _, m in menu()[:2]) or menu())
+    expect("the menu ends with Add and Manage",
+           lambda: [t for _, t, _, _ in menu()][-2:] == ["Add GitHub Account…", "Manage Accounts…"] or menu())
+    default = icon()
+    expect("the top-bar icon is the mark in the active account's colour",
+           lambda: default.endswith(".svg") and "fill=" in open(default).read() or default)
+    print(call("SetColor", "octo-home", "#ff375f"))
+    expect("choosing a colour in Settings retints the icon",
+           lambda: icon().endswith("github-mark-ff375f.svg") and 'fill="#FF375F"' in open(icon()).read() or icon())
+    expect("the colour is remembered", lambda: "'octo-home': '#FF375F'" in call("GetColors") or call("GetColors"))
+    expect("a bad colour is refused", lambda: "not a colour" in call("SetColor", "octo-home", "red") or "accepted")
+    click("octo-work")
+    expect("picking an account in the menu switches", lambda: git("user.email") == "work@example.com" or git("user.email"))
+    expect("the icon follows the switch to the other account's colour",
+           lambda: icon() != os.path.join(home, ".cache/stillo/github-accounts/github-mark-ff375f.svg") or icon())
+    expect("the menu marks the new active account",
+           lambda: [(t, c) for _, t, c, _ in menu()][:2] == [("octo-work", True), ("octo-home", False)] or menu())
+    click("octo-home")
+    expect("and back", lambda: git("user.email") == "home@example.net" or git("user.email"))
+    expect("a switch to an unknown account is refused", lambda: "not signed in" in call("Switch", "nobody") or "accepted")
+    expect("the widget shows the review requests as its headline",
+           lambda: (widget().get("headline"), widget().get("caption")) == ("2", "Review requests") or widget())
+    expect("the widget counts pull requests, issues and unread notifications",
+           lambda: [r[1:] for r in widget().get("rows", [])][:3] == [("Pull requests", "3"), ("Issues", "1"), ("Unread", "5")]
+           or widget().get("rows"))
+    expect("each count opens its GitHub page",
+           lambda: widget().get("row-ids") == ["row-pulls", "row-issues", "row-unread", "row-checks"] or widget())
+    expect("the widget reports failing checks", lambda: widget().get("rows", [None] * 4)[3][1:] == ("Checks", "1 failing")
+           or widget().get("rows"))
+    expect("the widget lists review requests, your pull requests and issues in sections",
+           lambda: [(t, b) for t, b, _ in widget().get("sections", [])]
+           == [("Review requests", "2"), ("Your pull requests", "3"), ("Assigned issues", "1")] or widget().get("sections"))
+    expect("a failing pull request comes first and says why",
+           lambda: widget()["sections"][1][2][0][1:] == ("Faster build", "Checks failing · site #2")
+           and widget()["sections"][1][2][2][2].startswith("Draft") or widget().get("sections"))
+    expect("the widget names the active account", lambda: widget().get("footnote") == "octo-home" or widget())
+    expect("the widget is tinted like the account", lambda: widget().get("tint") == "pink" or widget().get("tint"))
+    expect("the widget offers large, wide and extra large", lambda: widget().get("sizes") == ["large", "wide", "extra-large"] or widget())
+    click("octo-work")
+    expect("the widget follows an account switch", lambda: widget().get("footnote") == "octo-work" or widget())
+    click("octo-home")
+    print(call("SetManaged", "false"))
+    expect("turning management off restores ~/.gitconfig",
+           lambda: open(os.path.join(home, ".gitconfig")).read() == GITCONFIG_ORIGINAL or open(os.path.join(home, ".gitconfig")).read())
+    expect("turning management off restores ~/.ssh/config",
+           lambda: open(os.path.join(home, ".ssh", "config")).read() == SSH_ORIGINAL or open(os.path.join(home, ".ssh", "config")).read())
+    expect("the user's own identity is back", lambda: git("user.email") == "original@example.org" or git("user.email"))
+    print(call("SetManaged", "true"))
+    expect("turning it on again reapplies", lambda: git("user.email") == "home@example.net" or git("user.email"))
+    print(call("Remove", "octo-work"))
+    expect("signing out removes the account", lambda: "octo-work" not in call("GetAccounts") or call("GetAccounts"))
+finally:
+    plugin.terminate()
+    plugin.wait(5)
+    daemon.terminate()
+    shutil.rmtree(home, ignore_errors=True)
+sys.exit(1 if failures else 0)

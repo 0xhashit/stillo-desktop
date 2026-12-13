@@ -1,0 +1,97 @@
+#!/usr/bin/env bash
+# Rebuild the Stillo pacman package from the current source tree.
+# Each run gets a new date-based version (0.1.0.rYYYYMMDD.HHMMSS), so
+# `sudo pacman -U` always treats it as an upgrade.
+#
+#   packaging/arch/build-package            # build with 4 jobs
+#   STILLO_JOBS=2 packaging/arch/build-package
+#   packaging/arch/build-package --nodeps   # extra flags go to makepkg
+set -euo pipefail
+here="$(cd "$(dirname "$0")" && pwd)"
+cd "$here"
+
+export STILLO_JOBS="${STILLO_JOBS:-4}"
+export MAKEFLAGS="-j$STILLO_JOBS"
+export BUILDDIR="${BUILDDIR:-${XDG_CACHE_HOME:-$HOME/.cache}/stillo-pkgbuild}"
+export PKGDEST="$here/out"
+mkdir -p "$PKGDEST"
+
+# Several builds at once would share $BUILDDIR; wait for the one running now to finish.
+mkdir -p "$BUILDDIR"
+exec 9>"$BUILDDIR.lock"
+if ! flock -n 9; then
+  echo "Another package build is running; waiting for it to finish..." >&2
+  flock 9
+fi
+
+if [[ " $* " != *" --nodeps "* && " $* " != *" -d "* ]]; then
+  missing=$(source ./PKGBUILD >/dev/null 2>&1; pacman -T "${makedepends[@]}" "${depends[@]}" || true)
+  if [[ -n "$missing" ]]; then
+    echo "Missing packages, install them first:" >&2
+    echo "  sudo pacman -S --needed $(echo $missing)" >&2
+    exit 1
+  fi
+fi
+
+makepkg --force --cleanbuild "$@"
+
+pkg=$(ls -t "$PKGDEST"/stillo-[0-9]*.pkg.tar.zst | head -n1)
+terminal=$(ls -t "$PKGDEST"/stillo-terminal-[0-9]*.pkg.tar.zst | head -n1)
+monitor=$(ls -t "$PKGDEST"/stillo-monitor-[0-9]*.pkg.tar.zst | head -n1)
+files=$(ls -t "$PKGDEST"/stillo-files-[0-9]*.pkg.tar.zst | head -n1)
+greeter=$(ls -t "$PKGDEST"/stillo-greeter-[0-9]*.pkg.tar.zst | head -n1)
+calendar=$(ls -t "$PKGDEST"/stillo-calendar-[0-9]*.pkg.tar.zst | head -n1)
+agent=$(ls -t "$PKGDEST"/stillo-agent-[0-9]*.pkg.tar.zst | head -n1)
+drivers=$(ls -t "$PKGDEST"/stillo-drivers-[0-9]*.pkg.tar.zst | head -n1)
+backup=$(ls -t "$PKGDEST"/stillo-backup-[0-9]*.pkg.tar.zst | head -n1)
+apps=$(ls -t "$PKGDEST"/stillo-apps-[0-9]*.pkg.tar.zst | head -n1)
+if command -v namcap >/dev/null; then
+  echo "== namcap PKGBUILD"; namcap PKGBUILD || true
+  echo "== namcap $(basename "$pkg")"; namcap "$pkg" || true
+  echo "== namcap $(basename "$terminal")"; namcap "$terminal" || true
+  echo "== namcap $(basename "$monitor")"; namcap "$monitor" || true
+  echo "== namcap $(basename "$files")"; namcap "$files" || true
+  echo "== namcap $(basename "$greeter")"; namcap "$greeter" || true
+  echo "== namcap $(basename "$calendar")"; namcap "$calendar" || true
+  echo "== namcap $(basename "$agent")"; namcap "$agent" || true
+  echo "== namcap $(basename "$drivers")"; namcap "$drivers" || true
+  echo "== namcap $(basename "$backup")"; namcap "$backup" || true
+fi
+# Keep the three newest of each package.
+ls -t "$PKGDEST"/stillo-[0-9]*.pkg.tar.zst | tail -n +4 | xargs -r rm -f
+ls -t "$PKGDEST"/stillo-terminal-[0-9]*.pkg.tar.zst | tail -n +4 | xargs -r rm -f
+ls -t "$PKGDEST"/stillo-monitor-[0-9]*.pkg.tar.zst | tail -n +4 | xargs -r rm -f
+ls -t "$PKGDEST"/stillo-files-[0-9]*.pkg.tar.zst | tail -n +4 | xargs -r rm -f
+ls -t "$PKGDEST"/stillo-greeter-[0-9]*.pkg.tar.zst | tail -n +4 | xargs -r rm -f
+ls -t "$PKGDEST"/stillo-calendar-[0-9]*.pkg.tar.zst | tail -n +4 | xargs -r rm -f
+ls -t "$PKGDEST"/stillo-agent-[0-9]*.pkg.tar.zst | tail -n +4 | xargs -r rm -f
+ls -t "$PKGDEST"/stillo-drivers-[0-9]*.pkg.tar.zst | tail -n +4 | xargs -r rm -f
+ls -t "$PKGDEST"/stillo-backup-[0-9]*.pkg.tar.zst | tail -n +4 | xargs -r rm -f
+ls -t "$PKGDEST"/stillo-apps-[0-9]*.pkg.tar.zst | tail -n +4 | xargs -r rm -f
+echo
+echo "Built $pkg"
+echo "  and $terminal (the terminal; the desktop needs it)"
+echo "  and $monitor (the System Monitor)"
+echo "  and $files (Stillo Files, the file manager)"
+echo "  and $greeter (the optional login screen)"
+echo "  and $calendar (optional calendar sync for Google and Microsoft accounts)"
+echo "  and $agent (the optional AI agent overlay)"
+echo "  and $drivers (optional hardware detection and drivers)"
+echo "  and $backup (optional Backups: file backups and restore points before updates)"
+echo "  and $apps (installs all of the apps above except the login screen)"
+echo "Install or upgrade the desktop with every Stillo app:"
+echo "  sudo pacman -U $pkg $terminal $files $monitor $backup $drivers $calendar $agent $apps"
+echo "Or only the desktop:"
+echo "  sudo pacman -U $pkg $terminal $monitor"
+echo "Add Stillo Files (then make it the folder default in Settings > Default Apps, or run  stillo-files --set-default):"
+echo "  sudo pacman -U $pkg $terminal $files"
+echo "Add the login screen too (it stays off until  sudo stillo-greeter-setup enable):"
+echo "  sudo pacman -S --needed greetd greetd-agreety && sudo pacman -U $pkg $terminal $greeter"
+echo "Add calendar sync (Settings > Accounts, events in the top bar):"
+echo "  sudo pacman -U $pkg $terminal $calendar"
+echo "Add the agent overlay (double tap Shift; set it up in Settings > Agent):"
+echo "  sudo pacman -U $pkg $terminal $agent"
+echo "Add hardware detection and drivers (Settings > Drivers):"
+echo "  sudo pacman -U $pkg $terminal $drivers"
+echo "Add Backups (Settings > Backup, and the Backups app):"
+echo "  sudo pacman -U $pkg $terminal $backup"

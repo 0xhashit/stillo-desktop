@@ -1,0 +1,59 @@
+#!/bin/bash
+# Runs as root inside a fresh test guest. Re-running repairs an interrupted install.
+set -euxo pipefail
+exec > >(tee -a /var/log/fagran-provision.log) 2>&1
+export DEBIAN_FRONTEND=noninteractive
+apt_opts=(-o Acquire::Retries=4 -o DPkg::Lock::Timeout=180)
+apt-get "${apt_opts[@]}" update
+xargs -a /usr/local/share/fagran-packages apt-get "${apt_opts[@]}" install -y --no-install-recommends
+install -d /var/cache/fagran-lab
+cp /usr/local/share/fagran-packages /var/cache/fagran-lab/packages
+# Let the desktop manage the emulated Ethernet adapter after provisioning.
+install -d /etc/cloud/cloud.cfg.d
+echo 'network: {config: disabled}' > /etc/cloud/cloud.cfg.d/99-stillo-network.cfg
+cat >/etc/netplan/99-stillo.yaml <<'EOF'
+network:
+  version: 2
+  renderer: NetworkManager
+  ethernets:
+    lab:
+      match:
+        macaddress: "52:54:00:fa:67:01"
+      renderer: NetworkManager
+      dhcp4: true
+EOF
+chmod 600 /etc/netplan/99-stillo.yaml
+# The original NoCloud netplan has a differently named stanza for the same NIC.
+if [[ -f /etc/netplan/50-cloud-init.yaml ]]; then
+    mv /etc/netplan/50-cloud-init.yaml /var/lib/cloud/stillo-original-netplan.yaml
+fi
+netplan generate
+systemctl enable --now NetworkManager
+netplan apply
+# This guest has one NM-managed NIC. The cloud image's networkd waiter otherwise
+# delays each graphical login while waiting for an interface it does not manage.
+systemctl mask systemd-networkd-wait-online.service
+# Use a seat-local PAM login and launch Stillo directly from the first VT.
+install -d /etc/systemd/system/getty@tty1.service.d
+cat >/etc/systemd/system/getty@tty1.service.d/stillo.conf <<'UNIT'
+[Unit]
+Requires=fagran-lab-display.service
+After=fagran-lab-display.service
+
+[Service]
+ExecStart=
+ExecStart=-/sbin/agetty --autologin tester --noclear - linux
+UNIT
+cat > /home/tester/.bash_profile <<'PROFILE'
+if [[ -f ~/.profile ]]; then . ~/.profile; fi
+if [[ $(tty) == /dev/tty1 && -r /run/fagran-lab/backend ]]; then
+    mkdir -p ~/.local/state/fagran
+    exec /usr/local/bin/fagran-lab-login >> ~/.local/state/fagran/session.log 2>&1
+fi
+PROFILE
+chown tester:tester /home/tester/.bash_profile
+systemctl daemon-reload
+systemctl enable fagran-lab-display.service
+systemctl start fagran-lab-display.service
+systemctl restart getty@tty1.service
+touch /var/lib/cloud/fagran-provisioned

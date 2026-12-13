@@ -1,0 +1,19 @@
+#!/bin/sh
+# Runs an X11 session from Stillo's login screen: Xorg without root privileges on this session's own VT,
+# through xinit, with a fresh authorization cookie. $1 is the session's Exec line.
+session=$1
+vt=${XDG_VTNR:-}
+if [ -z "$vt" ]; then
+    echo "stillo-greeter-x11: this session has no VT for the X server" >&2
+    exit 1
+fi
+d=0
+while [ -e "/tmp/.X$d-lock" ] || [ -e "/tmp/.X11-unix/X$d" ]; do d=$((d + 1)); done
+export XAUTHORITY="${XDG_RUNTIME_DIR:-$HOME}/.stillo-Xauthority"
+rm -f "$XAUTHORITY"
+(umask 077 && : > "$XAUTHORITY")
+xauth -q -f "$XAUTHORITY" add ":$d" . "$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
+exec xinit /bin/sh -c '
+    for f in /etc/X11/xinit/xinitrc.d/?*.sh; do [ -x "$f" ] && . "$f"; done
+    [ -r "$HOME/.Xresources" ] && command -v xrdb >/dev/null && xrdb -merge "$HOME/.Xresources"
+    exec /bin/sh -c "exec $0"' "$session" -- ":$d" "vt$vt" -keeptty -noreset -nolisten tcp -auth "$XAUTHORITY"

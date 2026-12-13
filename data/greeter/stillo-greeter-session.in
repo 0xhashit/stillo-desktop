@@ -1,0 +1,53 @@
+#!/bin/sh
+# greetd's command for Stillo's login screen. greetd runs it as the unprivileged greeter user.
+# It starts stillo-greeter inside stillo-greeter-compositor on a private D-Bus session bus. If the graphical
+# login screen fails three times in a row (a driver problem, say), it falls back to greetd's text login,
+# which still checks passwords with PAM: a failure never logs anyone in and never leaves a black screen.
+libexec=@LIBEXEC@
+state=/var/lib/stillo-greeter
+failures_file=$state/failures
+
+text_login() {
+    echo "stillo-greeter-session: using the text login" >&2
+    exec agreety --cmd "$libexec/stillo-greeter-run"
+}
+
+[ -x "$libexec/stillo-greeter-compositor" ] && [ -x "$libexec/stillo-greeter" ] || text_login
+failures=$(cat "$failures_file" 2>/dev/null)
+case $failures in ''|*[!0-9]*) failures=0 ;; esac
+[ "$failures" -ge 3 ] && { echo 0 > "$failures_file" 2>/dev/null; text_login; }
+
+# A known, minimal environment: nothing that logs input or loads extra code.
+unset WAYLAND_DEBUG G_MESSAGES_DEBUG GTK_DEBUG GTK_MODULES GTK3_MODULES LD_PRELOAD LD_LIBRARY_PATH \
+      DISPLAY WAYLAND_DISPLAY GDK_BACKEND GTK_THEME
+export XDG_DATA_DIRS=/usr/local/share:/usr/share
+export XDG_CURRENT_DESKTOP=Stillo
+export GSETTINGS_BACKEND=memory
+# No GVFS, no portals: the greeter opens no files and asks no other service for dialogs.
+export GIO_USE_VFS=local GTK_USE_PORTAL=0
+export GDK_BACKEND=wayland
+unset NO_AT_BRIDGE
+export XCURSOR_SIZE=24
+# The system keyboard layout (localectl) for the first keymap.
+if [ -r /etc/X11/xorg.conf.d/00-keyboard.conf ]; then
+    layout=$(sed -n 's/^[[:space:]]*Option[[:space:]]*"XkbLayout"[[:space:]]*"\([^"]*\)".*/\1/p' /etc/X11/xorg.conf.d/00-keyboard.conf)
+    variant=$(sed -n 's/^[[:space:]]*Option[[:space:]]*"XkbVariant"[[:space:]]*"\([^"]*\)".*/\1/p' /etc/X11/xorg.conf.d/00-keyboard.conf)
+    [ -n "$layout" ] && export XKB_DEFAULT_LAYOUT="$layout"
+    [ -n "$variant" ] && export XKB_DEFAULT_VARIANT="$variant"
+fi
+
+# pam_systemd normally gives the greeter a runtime folder; make a private one if this PAM stack did not.
+if [ -z "${XDG_RUNTIME_DIR:-}" ] || [ ! -w "$XDG_RUNTIME_DIR" ]; then
+    XDG_RUNTIME_DIR=$(mktemp -d /tmp/stillo-greeter.XXXXXX) || text_login
+    export XDG_RUNTIME_DIR
+fi
+
+dbus-run-session -- "$libexec/stillo-greeter-compositor" -- "$libexec/stillo-greeter"
+status=$?
+if [ "$status" -eq 0 ]; then
+    echo 0 > "$failures_file" 2>/dev/null
+else
+    echo $((failures + 1)) > "$failures_file" 2>/dev/null
+    echo "stillo-greeter-session: the login screen ended with status $status" >&2
+fi
+exit "$status"

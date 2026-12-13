@@ -1,0 +1,69 @@
+#!/usr/bin/env python3
+"""Check the stock apps and perform file operations inside the running Stillo guest."""
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import zipfile
+
+
+def guest_session():
+    pid = subprocess.check_output(["pgrep", "-u", str(os.getuid()), "-xo", "stillo-shell"], text=True).strip()
+    keys = {"DISPLAY", "XAUTHORITY", "WAYLAND_DISPLAY", "XDG_CURRENT_DESKTOP", "XDG_RUNTIME_DIR",
+            "XDG_SESSION_TYPE", "XDG_CONFIG_DIRS", "DBUS_SESSION_BUS_ADDRESS", "DCONF_PROFILE"}
+    for pair in Path("/proc", pid, "environ").read_bytes().split(b"\0"):
+        key, _, value = pair.partition(b"=")
+        if key.decode() in keys:
+            os.environ[key.decode()] = os.fsdecode(value)
+    os.environ["LC_ALL"] = "C.UTF-8"
+
+
+def check_guest():
+    guest_session()
+    from gi.repository import Gio
+    apps = ("thunar", "org.xfce.orage", "org.stillo.Terminal", "org.stillo.Settings",
+            "org.gnome.Epiphany", "org.xfce.mousepad", "galculator", "org.xfce.ristretto",
+            "atril", "xarchiver", "org.xfce.Parole", "xfce4-taskmanager", "org.gnome.DiskUtility",
+            "org.gnome.baobab", "org.gnome.Logs")
+    for name in apps:
+        entry = Gio.DesktopAppInfo.new(name + ".desktop")
+        if not entry or not entry.should_show():
+            raise SystemExit(f"Launcher missing or hidden in Stillo: {name}")
+    print(f"{len(apps)} visible launchers", flush=True)
+    for mime, app in {"inode/directory": "thunar", "text/calendar": "org.xfce.orage",
+                      "text/plain": "org.xfce.mousepad", "application/pdf": "atril",
+                      "image/png": "org.xfce.ristretto", "application/zip": "xarchiver",
+                      "video/mp4": "org.xfce.Parole", "x-scheme-handler/https": "org.gnome.Epiphany"}.items():
+        handler = Gio.AppInfo.get_default_for_type(mime, False)
+        actual = handler.get_id() if handler else "none"
+        if actual != app + ".desktop":
+            raise SystemExit(f"{mime}: expected {app}.desktop, found {actual}")
+        print(f"{mime} → {actual}")
+    with tempfile.TemporaryDirectory(prefix="stillo-app-check-") as work:
+        root = Path(work)
+        # Exercise the actual terminal PTY and working-directory/argv path.
+        subprocess.run(["stillo-terminal", "--working-directory", work, "--", "/bin/sh", "-c",
+                        'test -t 0 && printf "%s" "$1" > received', "check", "Stillo terminal"],
+                       check=True, timeout=20)
+        if (root / "received").read_text() != "Stillo terminal":
+            raise SystemExit("PTY command output mismatch")
+        with zipfile.ZipFile(root / "test.zip", "w") as archive:
+            archive.write(root / "received", "example.txt")
+        (root / "extracted").mkdir()
+        subprocess.run(["xarchiver", "--extract-to=" + str(root / "extracted"), str(root / "test.zip")],
+                       check=True, timeout=20)
+        if (root / "extracted/example.txt").read_bytes() != (root / "received").read_bytes():
+            raise SystemExit("Archive contents mismatch")
+    print("Terminal PTY and Xarchiver extraction passed.")
+
+
+if __name__ == "__main__":
+    if sys.argv[1:] == ["--guest"]:
+        check_guest()
+    elif not sys.argv[1:]:
+        source = Path(__file__).resolve()
+        result = subprocess.run([source.with_name("start"), "--ssh", "python3 - --guest"], input=source.read_bytes())
+        sys.exit(result.returncode)
+    else:
+        sys.exit("Usage: ./vm/check-apps")

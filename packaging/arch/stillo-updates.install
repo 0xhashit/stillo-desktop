@@ -1,0 +1,17 @@
+# Turn the update timer, the boot-time restart check, the kept modules of the running kernel and the user
+# notifier on. Removing the package turns them off again.
+post_install() {
+  systemctl enable stillo-updates.timer stillo-updates-mark.service linux-modules-cleanup.service >/dev/null 2>&1
+  systemctl --global enable stillo-updates-notify.path stillo-updates-notify.timer >/dev/null 2>&1
+  true
+}
+
+post_upgrade() {
+  post_install
+}
+
+pre_remove() {
+  systemctl disable --now stillo-updates.timer stillo-updates-mark.service >/dev/null 2>&1
+  systemctl --global disable stillo-updates-notify.path stillo-updates-notify.timer >/dev/null 2>&1
+  true
+}

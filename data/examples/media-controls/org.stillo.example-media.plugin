@@ -1,0 +1,40 @@
+[Stillo Plugin]
+ApiVersion=1
+Id=org.stillo.example-media
+Name=Media Controls
+Description=Play, pause and skip in any music or video player from quick settings, the media keys or search.
+Icon=multimedia-player-symbolic
+Exec=./media-controls.py
+TryExec=python3
+Provides=search;quick-settings;shortcuts
+
+[Shortcut play-pause]
+Name=Play or pause
+Binding=XF86AudioPlay
+
+[Shortcut next]
+Name=Next track
+Binding=XF86AudioNext
+
+[Shortcut previous]
+Name=Previous track
+Binding=XF86AudioPrev
+
+[Shortcut stop]
+Name=Stop playback
+Binding=XF86AudioStop
+
+[Setting top-bar]
+Type=boolean
+Name=Show the song in the top bar
+Description=Click it to play or pause, scroll over it to skip.
+Default=false
+
+[Setting width]
+Type=number
+Name=Longest top-bar text
+Description=Longer song and artist names are shortened with an ellipsis.
+Default=32
+Min=12
+Max=80
+Unit=characters

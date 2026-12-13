@@ -1,0 +1,9 @@
+[Desktop Entry]
+Name=Install Stillo
+Comment=Install Stillo on this computer
+Exec=stillo-installer
+Icon=stillo
+Terminal=false
+Type=Application
+Categories=System;
+StartupNotify=true

@@ -1,0 +1,406 @@
+# Local pacman package for Stillo, built from this source tree.
+# Build it with ./build-package (it also bumps the version); see README.md here.
+
+pkgbase=stillo
+# stillo-greeter, the login screen, is a separate, optional package: installing it changes nothing until
+# `sudo stillo-greeter-setup enable` (see docs/GREETER.md).
+# stillo-calendar, calendar sync and event reminders for Google and Microsoft 365 accounts, is optional too.
+# stillo-terminal, the terminal, is its own package; stillo depends on it, and it runs without the desktop.
+# stillo-updates, automatic updates, the kernel choice and restart prompts, belongs to Stillo Linux (the image);
+# the desktop on another distribution never gets it, and Settings shows no Software Update page without it.
+# stillo-agent, the AI agent overlay (double tap of Shift), is optional; Settings shows its page only with it.
+# stillo-drivers, hardware detection and drivers (mhwd on Manjaro, Stillo's own rules elsewhere), is optional too;
+# Settings shows its Drivers page only with it.
+# stillo-monitor, the System Monitor (processes, CPU, memory, GPU, disks and network), is its own package too.
+# stillo-backup, Backups (file backups and system restore points before updates), is optional; Settings shows
+# its Backup page only with it.
+# stillo-apps installs the desktop with every Stillo app at once (it holds no files of its own); Stillo Linux has it.
+pkgname=(stillo stillo-terminal stillo-files stillo-greeter stillo-calendar stillo-updates stillo-agent stillo-drivers stillo-monitor stillo-backup
+         stillo-apps)
+pkgver=0.1.0.r20261213.000215
+pkgrel=1
+pkgdesc='Lightweight desktop with a native Xorg window manager, a Wayland compositor and a GTK shell'
+arch=('x86_64')
+url='https://stillo.org'
+license=('custom:unknown')
+# Stillo was called Fagran. It takes the fagran package's place; settings and plugins move over at the
+# first login (src/core/migrate.c), and plugins written for Fagran keep working.
+provides=('fagran')
+conflicts=('fagran')
+replaces=('fagran')
+install=stillo.install
+depends=(
+  # compositor and window manager
+  wlroots0.20 wayland libinput libxkbcommon libxcb xcb-util-keysyms xcb-util-wm
+  cairo pango pixman glib2 gdk-pixbuf2 librsvg xorg-xwayland
+  libx11 libxrandr libxcomposite libxrender libxdamage libxtst libxext libxfixes
+  # shell, settings and tray
+  gtk3 gtk-layer-shell libnm libayatana-appindicator libdbusmenu-gtk3 json-glib
+  # macOS .heic dynamic wallpapers
+  libheif
+  # Settings > Users: people's names, pictures and passwords (libxcrypt hashes them; GStreamer runs the camera)
+  accountsservice libxcrypt gstreamer gst-plugins-base-libs
+  # session services
+  dbus dconf gsettings-desktop-schemas dunst networkmanager libpulse
+  xdg-desktop-portal xdg-desktop-portal-gtk 'xdg-desktop-portal-wlr>=0.8' polkit-gnome
+  # Settings > Displays reads and applies layouts with these
+  wlr-randr xorg-xrandr
+  # screenshots and plugins put images and text on the Wayland clipboard with wl-copy
+  wl-clipboard
+  # saved passwords and SSH keys: GNOME Keyring (Secret Service, unlocked at login by PAM) and gcr-ssh-agent
+  gnome-keyring gcr-4 libsecret
+  # locking: stillo-lock checks passwords with PAM; swaylock and i3lock are its fallback
+  pam libxkbcommon-x11 swaylock i3lock
+  # fonts and icons
+  inter-font ttf-dejavu papirus-icon-theme
+)
+makedepends=(meson ninja pkgconf wayland-protocols python json-glib gtk-layer-shell vte3
+             gnome-online-accounts libgoa gtk4 libadwaita libsoup3 libxml2 libical webkit2gtk-4.1
+             libarchive poppler-glib)
+optdepends=(
+  'stillo-monitor: System Monitor, opened from the Resource Monitor in the top bar'
+  'gst-plugins-good: taking a profile picture with the camera in Settings > Users'
+  'gjs: plugins written in JavaScript, such as Calculator, Focus Timer, Emoji and World Clock'
+  'python-gobject: plugins written in Python, such as Clipboard History, Media Controls, Weather and Keep Awake'
+  'wf-recorder: screen recordings on Wayland'
+  'ffmpeg: screen recordings on Xorg, and the first frame shown for a recording'
+  'libcanberra: the shutter sound of screenshots'
+  'xclip: copying from plugins on Xorg'
+  'libsoup3: currency conversion in the Calculator plugin'
+  'github-cli: account switching in the GitHub Accounts plugin'
+  'grim: screenshots on Wayland when stillo-screenshot is missing'
+  'xcompmgr: on Xorg, a see-through dock with magnification, and translucent panels'
+  'valent: phone integration (KDE Connect protocol, GTK, no KDE libraries; AUR): notifications, clipboard sync, files, battery'
+)
+backup=('etc/xdg/xdg-desktop-portal-wlr/Stillo' 'etc/pam.d/stillo-lock')
+options=(!debug)
+
+# The source tree this PKGBUILD lives in (packaging/arch/ -> top level).
+_tree="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")/../.." 2>/dev/null && pwd)"
+[[ -f "$_tree/meson.build" ]] || _tree="${startdir:-.}/../.."
+
+pkgver() {
+  # <meson project version>.r<UTC build time>, so every rebuild upgrades the last one.
+  local base
+  base=$(sed -n "s/^project('stillo', *'c', *version: *'\([^']*\)'.*/\1/p" "$_tree/meson.build")
+  printf '%s.r%s' "${base:-0}" "$(date -u +%Y%m%d.%H%M%S)"
+}
+
+prepare() {
+  # Snapshot the tree, leaving out the VM disk, build trees and packaging output.
+  rm -rf "$srcdir/$pkgname"
+  mkdir -p "$srcdir/$pkgname"
+  tar -C "$_tree" -cf - \
+      --exclude=./.vm --exclude=./build --exclude='./build-*' --exclude=./.agents \
+      --exclude=./src/installer/screenshots --exclude=./iso/work --exclude=./iso/out --exclude=./iso/repo \
+      --exclude=./packaging --exclude='__pycache__' . \
+    | tar -C "$srcdir/$pkgname" -xf -
+}
+
+build() {
+  # The same options as arch-meson. Jobs default to 4 to keep memory use down.
+  meson setup "$srcdir/build" "$srcdir/$pkgname" \
+    --prefix /usr --libexecdir lib --sbindir bin \
+    --buildtype plain --auto-features enabled --wrap-mode nodownload \
+    -D b_pie=true -D python.bytecompile=1
+  meson compile -C "$srcdir/build" -j "${STILLO_JOBS:-4}"
+}
+
+# What belongs to the login screen package; everything else is the desktop.
+_greeter_files=(
+  usr/lib/stillo/stillo-greeter usr/lib/stillo/stillo-greeter-compositor usr/lib/stillo/stillo-greeter-config
+  usr/lib/stillo/stillo-greeter-run usr/lib/stillo/stillo-greeter-x11
+  usr/bin/stillo-greeter-session usr/bin/stillo-greeter-setup
+  usr/share/stillo/greeter usr/share/polkit-1/actions/org.stillo.greeter.policy
+  usr/lib/tmpfiles.d/stillo-greeter.conf etc/stillo/greeter.conf etc/pam.d/stillo-greeter
+)
+# What belongs to the terminal.
+_terminal_files=(
+  usr/bin/stillo-terminal usr/share/applications/org.stillo.Terminal.desktop
+  usr/share/glib-2.0/schemas/org.stillo.terminal.gschema.xml usr/share/stillo-terminal
+)
+# What belongs to the file manager.
+_files_files=(
+  usr/bin/stillo-files usr/share/applications/org.stillo.Files.desktop
+  usr/share/glib-2.0/schemas/org.stillo.files.gschema.xml usr/share/stillo-files
+)
+# What belongs to the System Monitor.
+_monitor_files=(
+  usr/bin/stillo-monitor usr/share/applications/org.stillo.Monitor.desktop
+  usr/share/glib-2.0/schemas/org.stillo.monitor.gschema.xml
+)
+# What belongs to calendar sync.
+_calendar_files=(
+  usr/lib/stillo/stillo-calendar usr/lib/stillo/stillo-online-accounts
+  usr/share/dbus-1/services/org.stillo.Calendar.service
+)
+# What belongs to the agent overlay.
+# What belongs to the drivers tool.
+_drivers_files=(
+  usr/lib/stillo/stillo-drivers usr/bin/stillo-drivers usr/lib/systemd/system/stillo-drivers-scan.service
+  usr/lib/systemd/system/stillo-drivers-scan.timer usr/lib/systemd/system/stillo-drivers-sync.service
+  usr/lib/systemd/user/stillo-drivers-notify.service usr/lib/systemd/user/stillo-drivers-notify.path
+  usr/share/libalpm/hooks/97-stillo-drivers.hook usr/share/polkit-1/actions/org.stillo.drivers.policy
+  usr/share/applications/org.stillo.Drivers.desktop etc/stillo/drivers.conf
+)
+_agent_files=(
+  usr/bin/stillo-agent usr/lib/stillo/stillo-agent-vosk
+  usr/share/applications/org.stillo.Agent.desktop usr/share/dbus-1/services/org.stillo.Agent.service
+  usr/share/glib-2.0/schemas/org.stillo.agent.gschema.xml
+  usr/share/icons/hicolor/scalable/apps/stillo-agent.svg usr/share/icons/hicolor/scalable/status/stillo-agent-symbolic.svg
+)
+# What belongs to Backups (file backups with restic, and system restore points before updates).
+_backup_files=(
+  usr/bin/stillo-backup usr/lib/stillo/stillo-backup-helper
+  usr/share/applications/org.stillo.Backup.desktop usr/share/icons/hicolor/scalable/apps/stillo-backup.svg
+  usr/share/stillo/backup.css usr/share/polkit-1/actions/org.stillo.backup.policy
+  usr/share/libalpm/hooks/05-stillo-restore-point.hook
+  usr/share/libalpm/hooks/05-stillo-restore-point-remove.hook usr/lib/systemd/system/stillo-backup-rollback.service
+  usr/lib/systemd/user/stillo-backup.service usr/lib/systemd/user/stillo-backup.timer
+  usr/lib/systemd/user/stillo-backup-now.service etc/stillo/backup.conf usr/share/doc/stillo-backup
+)
+# What belongs to Stillo Linux's updates.
+_updates_files=(
+  usr/lib/stillo/stillo-updates usr/lib/systemd/system/stillo-updates.service usr/lib/systemd/system/stillo-updates.timer
+  usr/lib/systemd/system/stillo-updates-mark.service usr/lib/systemd/user/stillo-updates-notify.service
+  usr/lib/systemd/user/stillo-updates-notify.path usr/lib/systemd/user/stillo-updates-notify.timer
+  usr/share/libalpm/hooks/95-stillo-boot-entries.hook usr/share/libalpm/hooks/96-stillo-restart-check.hook
+  usr/share/polkit-1/actions/org.stillo.updates.policy etc/stillo/updates.conf
+)
+
+package_stillo() {
+  # Installs programs, sessions, data, schemas and example plugins. Tests and
+  # fixtures are build_by_default: false, so they are neither built nor installed.
+  # The terminal is built here too but ships as stillo-terminal; it is not in the shared depends because
+  # that list must be installed before a build, and stillo-terminal comes out of this one.
+  depends+=(stillo-terminal)
+  meson install -C "$srcdir/build" --destdir "$pkgdir" --no-rebuild
+  local f
+  for f in "${_greeter_files[@]}" "${_calendar_files[@]}" "${_terminal_files[@]}" "${_files_files[@]}" "${_updates_files[@]}" "${_agent_files[@]}" "${_drivers_files[@]}" "${_monitor_files[@]}" "${_backup_files[@]}"; do rm -rf "${pkgdir:?}/$f"; done
+  rmdir "$pkgdir/usr/share/dbus-1/services" "$pkgdir/usr/share/dbus-1" 2>/dev/null || true
+  rmdir "$pkgdir/usr/share/polkit-1/actions" "$pkgdir/usr/share/polkit-1" "$pkgdir/usr/lib/tmpfiles.d" 2>/dev/null || true
+  rmdir "$pkgdir/usr/lib/systemd/system" "$pkgdir/usr/lib/systemd/user" "$pkgdir/usr/lib/systemd" \
+        "$pkgdir/usr/share/libalpm/hooks" "$pkgdir/usr/share/libalpm" 2>/dev/null || true
+}
+
+package_stillo-terminal() {
+  pkgdesc='Stillo Terminal: tabs, splits, layouts, an overview of tabs and panes, a command palette and session restore'
+  depends=(gtk3 'vte3>=0.78' glib2)
+  optdepends=('stillo: Settings > Terminal, and the clipboard history button'
+              'inter-font: the font of the window around the text')
+  provides=()
+  conflicts=()
+  replaces=()
+  backup=()
+  install=
+  local root="$srcdir/terminal-root" f
+  rm -rf "$root"
+  meson install -C "$srcdir/build" --destdir "$root" --no-rebuild >/dev/null
+  for f in "${_terminal_files[@]}"; do
+    install -d "$pkgdir/$(dirname "$f")"
+    cp -a "$root/$f" "$pkgdir/$f"
+  done
+  rm -rf "$root"
+}
+
+package_stillo-files() {
+  pkgdesc='Stillo Files: a Finder-like file manager with a sidebar, tabs, grid, list and column views, Quick Look and network places'
+  depends=(gtk3 glib2 libarchive gvfs)
+  optdepends=('poppler-glib: the first page of PDFs in Quick Look'
+              'gvfs-smb: Windows shares (smb://) in Connect to Server and Network'
+              'gvfs-mtp: phones and cameras over USB'
+              'gvfs-gphoto2: cameras over PTP'
+              'gvfs-nfs: NFS shares'
+              'ffmpegthumbnailer: thumbnails of videos'
+              'stillo-terminal: Open in Terminal'
+              'inter-font: the Stillo interface font')
+  provides=()
+  conflicts=()
+  replaces=()
+  backup=()
+  install=
+  local root="$srcdir/files-root" f
+  rm -rf "$root"
+  meson install -C "$srcdir/build" --destdir "$root" --no-rebuild >/dev/null
+  for f in "${_files_files[@]}"; do
+    install -d "$pkgdir/$(dirname "$f")"
+    cp -a "$root/$f" "$pkgdir/$f"
+  done
+  rm -rf "$root"
+}
+
+package_stillo-apps() {
+  pkgdesc='The Stillo desktop with all its apps: Terminal, Files, System Monitor, Backups, Drivers, Calendar sync and Agent'
+  depends=("stillo=$pkgver-$pkgrel" "stillo-terminal=$pkgver-$pkgrel" "stillo-files=$pkgver-$pkgrel"
+           "stillo-monitor=$pkgver-$pkgrel" "stillo-backup=$pkgver-$pkgrel" "stillo-drivers=$pkgver-$pkgrel"
+           "stillo-calendar=$pkgver-$pkgrel" "stillo-agent=$pkgver-$pkgrel")
+  optdepends=()
+  provides=()
+  conflicts=()
+  replaces=()
+  backup=()
+  install=
+}
+
+package_stillo-monitor() {
+  pkgdesc='Stillo System Monitor: processes with search and end task, and live graphs of the processor, memory, graphics card, disks and network'
+  depends=(gtk3 glib2 cairo pango)
+  optdepends=('nvidia-utils: NVIDIA graphics card load, video memory, temperature and per-process use (NVML)'
+              'polkit: ending another user’s process (pkexec asks for permission)'
+              'inter-font: the Stillo interface font'
+              'stillo: opens from the Resource Monitor in the top bar')
+  provides=()
+  conflicts=()
+  replaces=()
+  backup=()
+  install=
+  local root="$srcdir/monitor-root" f
+  rm -rf "$root"
+  meson install -C "$srcdir/build" --destdir "$root" --no-rebuild >/dev/null
+  for f in "${_monitor_files[@]}"; do
+    install -d "$pkgdir/$(dirname "$f")"
+    cp -a "$root/$f" "$pkgdir/$f"
+  done
+  rm -rf "$root"
+}
+
+package_stillo-greeter() {
+  pkgdesc='Stillo login screen: a greetd greeter with a small kiosk compositor (optional; does not replace your display manager by itself)'
+  depends=(stillo greetd greetd-agreety wlroots0.20 wayland libinput libxkbcommon gtk3 gtk-layer-shell json-glib
+           glib2 cairo pango gdk-pixbuf2 dbus polkit inter-font papirus-icon-theme)
+  optdepends=(
+    'accountsservice: names and pictures in the list of people'
+    'xorg-server: X11 sessions (Stillo on Xorg and others) from the login screen'
+    'xorg-xinit: X11 sessions from the login screen'
+    'xorg-xauth: X11 sessions from the login screen'
+    'orca: screen reader at the login screen'
+    'wvkbd: on-screen keyboard at the login screen'
+    'fprintd: fingerprint login (add pam_fprintd to /etc/pam.d/stillo-greeter)'
+    'gnome-keyring: unlocks saved passwords with the login password'
+  )
+  provides=()
+  conflicts=()
+  replaces=()
+  backup=('etc/stillo/greeter.conf' 'etc/pam.d/stillo-greeter')
+  install=stillo-greeter.install
+  local root="$srcdir/greeter-root" f
+  rm -rf "$root"
+  meson install -C "$srcdir/build" --destdir "$root" --no-rebuild >/dev/null
+  for f in "${_greeter_files[@]}"; do
+    install -d "$pkgdir/$(dirname "$f")"
+    cp -a "$root/$f" "$pkgdir/$f"
+  done
+  rm -rf "$root"
+}
+
+package_stillo-calendar() {
+  pkgdesc='Stillo calendar sync: events of Google and Microsoft 365 accounts (signed in through GNOME Online Accounts) in the top bar, with reminders'
+  depends=(stillo gnome-online-accounts libgoa gtk4 libadwaita glib2 libsoup3 json-glib libxml2 libical)
+  optdepends=('gnome-keyring: keeps the account sign-ins (any Secret Service provider works)')
+  provides=()
+  conflicts=()
+  replaces=()
+  backup=()
+  install=
+  local root="$srcdir/calendar-root" f
+  rm -rf "$root"
+  meson install -C "$srcdir/build" --destdir "$root" --no-rebuild >/dev/null
+  for f in "${_calendar_files[@]}"; do
+    install -d "$pkgdir/$(dirname "$f")"
+    cp -a "$root/$f" "$pkgdir/$f"
+  done
+  rm -rf "$root"
+}
+
+package_stillo-updates() {
+  pkgdesc='Stillo Linux software updates: automatic security updates, the Software Update page, the kernel choice and quiet restart prompts'
+  depends=(stillo pacman pacman-contrib arch-audit kernel-modules-hook kexec-tools libnotify polkit python curl systemd)
+  optdepends=('flatpak: Flatpak apps are updated too'
+              'yay: AUR packages can be updated from Software Update'
+              'btrfs-progs: a snapshot of a Btrfs system before each update'
+              'stillo-backup: restore points before each update that you can go back to')
+  provides=()
+  conflicts=()
+  replaces=()
+  backup=('etc/stillo/updates.conf')
+  install=stillo-updates.install
+  local root="$srcdir/updates-root" f
+  rm -rf "$root"
+  meson install -C "$srcdir/build" --destdir "$root" --no-rebuild >/dev/null
+  for f in "${_updates_files[@]}"; do
+    install -d "$pkgdir/$(dirname "$f")"
+    cp -a "$root/$f" "$pkgdir/$f"
+  done
+  rm -rf "$root"
+}
+
+package_stillo-agent() {
+  pkgdesc='Stillo Agent: an AI agent overlay (double tap of Shift) with Claude, ChatGPT and other models, approved local commands, its own FlintVM computer, sub-agents and projects'
+  depends=(stillo gtk3 gtk-layer-shell webkit2gtk-4.1 libsoup3 json-glib libsecret glib2 wayland)
+  optdepends=(
+    'claude-code: the Claude Code provider, which uses your own Claude sign-in'
+    'grim: screenshots of your screen as context, on Wayland'
+    'imagemagick: screenshots of your screen as context, on Xorg'
+    'xdotool: desktop control on Xorg (off unless you turn it on; Wayland needs nothing extra)'
+    'python: voice input with Vosk (downloaded into a private environment when you turn it on)'
+    'libpulse: voice input (parecord records the microphone)'
+    'curl: downloading the Vosk voice model'
+    'gnome-keyring: keeps API keys (any Secret Service provider works)'
+  )
+  provides=()
+  conflicts=()
+  replaces=()
+  backup=()
+  install=
+  local root="$srcdir/agent-root" f
+  rm -rf "$root"
+  meson install -C "$srcdir/build" --destdir "$root" --no-rebuild >/dev/null
+  for f in "${_agent_files[@]}"; do
+    install -d "$pkgdir/$(dirname "$f")"
+    cp -a "$root/$f" "$pkgdir/$f"
+  done
+  rm -rf "$root"
+}
+
+package_stillo-drivers() {
+  pkgdesc='Stillo Drivers: finds the hardware, installs the drivers it needs and keeps them in step with every kernel (Settings > Drivers)'
+  depends=(stillo python pacman pciutils usbutils polkit libnotify systemd)
+  optdepends=('mhwd: Manjaro'"'"'s hardware database, used for graphics and network drivers on Manjaro'
+              'nvidia-driver-assistant: NVIDIA'"'"'s list of which driver suits each graphics card'
+              'yay: drivers that only the AUR has, installed in a terminal')
+  provides=()
+  conflicts=()
+  replaces=()
+  backup=('etc/stillo/drivers.conf')
+  install=stillo-drivers.install
+  local root="$srcdir/drivers-root" f
+  rm -rf "$root"
+  meson install -C "$srcdir/build" --destdir "$root" --no-rebuild >/dev/null
+  for f in "${_drivers_files[@]}"; do
+    install -d "$pkgdir/$(dirname "$f")"
+    cp -a "$root/$f" "$pkgdir/$f"
+  done
+  rm -rf "$root"
+}
+
+package_stillo-backup() {
+  pkgdesc='Stillo Backups: encrypted, compressed file backups on a schedule (restic) with a timeline to restore from, and system restore points before every update (Btrfs snapshots or rsync copies) with rollback'
+  depends=(stillo 'restic>=0.17' rsync gtk3 glib2 json-glib libsecret polkit pacman systemd util-linux)
+  optdepends=('btrfs-progs: restore points as Btrfs snapshots when the system disk is Btrfs'
+              'udisks2: mounting the backup disk by itself when it is plugged in'
+              'gnome-keyring: keeps the backup password (any Secret Service provider works)'
+              'libnotify: a notification when a scheduled backup fails')
+  provides=()
+  conflicts=()
+  replaces=()
+  backup=('etc/stillo/backup.conf')
+  install=stillo-backup.install
+  local root="$srcdir/backup-root" f
+  rm -rf "$root"
+  meson install -C "$srcdir/build" --destdir "$root" --no-rebuild >/dev/null
+  for f in "${_backup_files[@]}"; do
+    install -d "$pkgdir/$(dirname "$f")"
+    cp -a "$root/$f" "$pkgdir/$f"
+  done
+  rm -rf "$root"
+}

@@ -1,0 +1,10 @@
+[Unit]
+Description=Check whether a restart is still needed to finish updates
+ConditionPathExists=!/etc/stillo-live
+
+[Service]
+Type=oneshot
+ExecStart=@LIBEXEC@/stillo-updates mark quiet
+
+[Install]
+WantedBy=multi-user.target

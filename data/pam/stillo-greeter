@@ -1,0 +1,17 @@
+#%PAM-1.0
+# Logins through Stillo's login screen (greetd, [general] service = "stillo-greeter" in /etc/greetd/config.toml).
+# The same checks as greetd's own /etc/pam.d/greetd, plus GNOME Keyring: the login password unlocks the
+# "login" keyring, so browsers, mail and git find their passwords without a second prompt. Lines starting
+# with "-" are skipped when the module is not installed. Automatic login has no password, so the keyring
+# then asks for it the first time an app needs it, as with GDM.
+auth       requisite    pam_nologin.so
+auth       include      system-local-login
+-auth      optional     pam_gnome_keyring.so
+
+account    include      system-local-login
+
+password   include      system-local-login
+-password  optional     pam_gnome_keyring.so use_authtok
+
+session    include      system-local-login
+-session   optional     pam_gnome_keyring.so auto_start

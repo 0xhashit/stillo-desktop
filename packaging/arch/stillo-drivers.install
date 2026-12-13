@@ -1,0 +1,16 @@
+# Turn on the check at boot and daily, and the notices for whoever signs in. Removing the package turns them off.
+post_install() {
+  systemctl enable stillo-drivers-scan.service stillo-drivers-scan.timer >/dev/null 2>&1
+  systemctl --global enable stillo-drivers-notify.path >/dev/null 2>&1
+  true
+}
+
+post_upgrade() {
+  post_install
+}
+
+pre_remove() {
+  systemctl disable --now stillo-drivers-scan.service stillo-drivers-scan.timer >/dev/null 2>&1
+  systemctl --global disable stillo-drivers-notify.path >/dev/null 2>&1
+  true
+}

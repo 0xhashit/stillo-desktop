@@ -1,0 +1,482 @@
+#!/usr/bin/env python3
+"""Exercise Stillo Settings' Wi-Fi, sound, VPN and Bluetooth controls on the KVM seat.
+
+The guest gets lab fixtures: two mac80211_hwsim radios with a WPA2 access point on the
+second, a null audio sink, WireGuard files, and (when available) a virtual Bluetooth
+controller with an emulated headset. Settings is driven through its accessibility tree
+and QEMU key events. The final state is read back from NetworkManager, PipeWire and BlueZ.
+Fixtures are removed afterwards; installed fixture packages stay.
+
+./vm/check-controls [wifi|sound|vpn|bluetooth ...]
+"""
+from pathlib import Path
+import runpy
+import shlex
+import subprocess
+import sys
+import time
+
+LAB = runpy.run_path(str(Path(__file__).with_name("start")))
+SSH = ["ssh", *LAB["ssh_options"](), LAB["DEST"]]
+SESSION = (LAB["STATE"] / "session").read_text().strip()
+ENV = """P=$(pgrep -u $(id -u) -xo stillo-shell)
+eval "$(tr '\\0' '\\n' < /proc/$P/environ | grep -E '^(DISPLAY|XAUTHORITY|DBUS_SESSION_BUS_ADDRESS|XDG_SESSION_TYPE|WAYLAND_DISPLAY|XDG_RUNTIME_DIR|XDG_CURRENT_DESKTOP|DCONF_PROFILE|GTK_CSD|QT_QPA_PLATFORMTHEME|XDG_CONFIG_DIRS)=' | sed 's/^/export /')"
+"""
+SSID, PASSWORD = "StilloLab", "correct-horse-42"
+LAB_DIR = "/run/fagran-lab"
+
+# Runs in the guest: one accessibility action on Stillo Settings.
+DRIVER = r"""
+import os, sys, time, gi
+gi.require_version("Atspi", "2.0")
+from gi.repository import Atspi
+
+def app():
+    # FG_APP picks another application, such as a portal dialog; the newest instance wins.
+    wanted, found = os.environ.get("FG_APP", "stillo-settings"), None
+    desktop = Atspi.get_desktop(0)
+    for i in range(desktop.get_child_count()):
+        a = desktop.get_child_at_index(i)
+        if a is not None and a.get_name() == wanted:
+            found = a
+    return found
+
+def nodes(node, depth=0):
+    if node is None or depth > 40:
+        return
+    yield node
+    try:
+        count = node.get_child_count()
+    except Exception:
+        return
+    for i in range(count):
+        try:
+            child = node.get_child_at_index(i)
+        except Exception:
+            continue  # a window that just closed; keep walking its siblings
+        yield from nodes(child, depth + 1)
+
+def showing(n):
+    try:
+        return n.get_state_set().contains(Atspi.StateType.SHOWING)
+    except Exception:
+        return False
+
+def named(n, name):
+    # A trailing * matches by prefix, for texts that carry a changing code.
+    text = n.get_name() or ""
+    return text.startswith(name[:-1]) if name.endswith("*") else text == name
+
+def find(name, role=None, within=None, last=False):
+    hit = None
+    for n in nodes(within or app()):
+        try:
+            if named(n, name) and (role is None or n.get_role_name() == role) and showing(n):
+                if not last:
+                    return n
+                hit = n
+        except Exception:
+            pass
+    return hit
+
+def row_button(title, label):
+    # fg_row: row > labels box > title label; the control sits beside the labels box.
+    for n in nodes(app()):
+        try:
+            if n.get_role_name() != "label" or n.get_name() != title or not showing(n):
+                continue
+            row = n.get_parent().get_parent()
+            hit = (find(f"{label} {title}", "push button", row) or find(label, "push button", row)
+                   if label else find("*", "push button", row))
+            if hit is not None:
+                return hit
+        except Exception:
+            pass
+    return None
+
+def wait(fn, what, timeout):
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        hit = fn()
+        if hit is not None:
+            return hit
+        time.sleep(0.25)
+    shown = [n.get_name() for n in nodes(app()) if n.get_role_name() == "push button" and showing(n)]
+    raise SystemExit(f"Timed out waiting for {what}; buttons shown: {shown}")
+
+def act(node):
+    node.get_action_iface().do_action(0)
+
+command, *rest = sys.argv[1:]
+timeout = 20
+if command == "wait":
+    wait(lambda: find(rest[0]), repr(rest[0]), float(rest[1]) if len(rest) > 1 else timeout)
+elif command == "gone":
+    end = time.monotonic() + (float(rest[1]) if len(rest) > 1 else timeout)
+    while find(rest[0]) is not None:
+        if time.monotonic() > end:
+            raise SystemExit(f"{rest[0]!r} is still shown")
+        time.sleep(0.25)
+elif command == "row":
+    act(wait(lambda: row_button(rest[0], rest[1] if len(rest) > 1 else None), f"{rest} button", timeout))
+elif command == "click":
+    # "click LABEL last" picks the newest match, such as a dialog button over a row button.
+    last = len(rest) > 1 and rest[1] == "last"
+    act(wait(lambda: find(rest[0], "push button", last=last), f"button {rest[0]!r}", timeout))
+elif command == "toggle":
+    # A switch, such as a VPN's Connect switch.
+    roles = ("switch", "toggle button", "check box")
+    act(wait(lambda: next((n for n in [find(rest[0])] if n is not None and n.get_role_name() in roles), None),
+             f"switch {rest[0]!r}", timeout))
+elif command == "menu":
+    act(wait(lambda: find(rest[0], "menu item"), f"menu item {rest[0]!r}", timeout))
+elif command == "type":
+    entry = wait(lambda: find(rest[0], "password text") or find(rest[0], "text"), f"entry {rest[0]!r}", timeout)
+    text = entry.get_editable_text_iface()
+    text.delete_text(0, -1)
+    text.insert_text(0, rest[1], len(rest[1]))
+elif command == "choose":
+    combo = wait(lambda: find(rest[0], "combo box"), f"combo {rest[0]!r}", timeout)
+    menu = combo.get_child_at_index(0)
+    for i in range(menu.get_child_count()):
+        item = menu.get_child_at_index(i)
+        if item.get_name().startswith(rest[1]):
+            act(item)
+            break
+    else:
+        raise SystemExit(f"No {rest[1]!r} in {rest[0]!r}")
+elif command == "selected":
+    combo = wait(lambda: find(rest[0], "combo box"), f"combo {rest[0]!r}", timeout)
+    print(combo.get_description())
+elif command == "name":
+    print(wait(lambda: find(rest[0], "push button"), f"button {rest[0]!r}", timeout).get_name())
+elif command == "labels":
+    print("\n".join(n.get_name() for n in nodes(app()) if n.get_role_name() == "label" and showing(n)))
+time.sleep(0.3)
+"""
+
+
+def guest(command, timeout=60, check=True):
+    result = subprocess.run([*SSH, ENV + command], text=True, capture_output=True, timeout=timeout)
+    if check and result.returncode:
+        raise RuntimeError(f"Guest command failed: {command}\n{result.stdout}{result.stderr}")
+    return result.stdout.strip()
+
+
+def drive(*args, check=True, app="stillo-settings"):
+    return guest(f"FG_APP={shlex.quote(app)} python3 - " + shlex.join(args) + " <<'EOF'\n" + DRIVER + "\nEOF", timeout=60,
+                 check=check)
+
+
+# Settings must run inside the seat's login session, as it does when opened from the dock:
+# polkit only lets the active local session control networking and Bluetooth.
+SEAT_SCOPE = ("S=$(loginctl show-user $(id -u) -p Display --value); "
+              "G=/sys/fs/cgroup/user.slice/user-$(id -u).slice/session-$S.scope/cgroup.procs")
+
+
+def settings(page):
+    guest("pkill -u $(id -u) -x stillo-settings || true; sleep 0.3; " + SEAT_SCOPE + "; "
+          "setsid -f sh -c \"echo \\$\\$ | sudo -n tee $G >/dev/null; "
+          f"exec stillo-settings --page {page}\" >/tmp/stillo-settings-check.log 2>&1")
+    time.sleep(2.5)
+
+
+def expect(condition, message):
+    if not condition:
+        raise RuntimeError(message)
+    print("ok -", message, flush=True)
+
+
+def until(fn, timeout=20, step=0.5):
+    end = time.monotonic() + timeout
+    value = fn()
+    while not value and time.monotonic() < end:
+        time.sleep(step)
+        value = fn()
+    return value
+
+
+QCODES = {"/": "slash", ".": "dot", "-": "minus", "_": "shift-minus", " ": "spc", "~": "shift-grave_accent"}
+
+
+def keys(*codes):
+    LAB["qmp"]("send-key", {"keys": [{"type": "qcode", "data": c} for c in codes], "hold-time": 30})
+    time.sleep(0.05)
+
+
+def type_text(text):
+    for ch in text:
+        code = QCODES.get(ch, ch.lower())
+        if "-" in code and code.startswith("shift-"):
+            keys("shift", code[6:])
+        elif ch.isupper():
+            keys("shift", code)
+        else:
+            keys(code)
+
+
+# ---------------------------------------------------------------- Wi-Fi
+
+def wifi_setup():
+    guest("dpkg -s hostapd dnsmasq-base >/dev/null 2>&1 || sudo -n apt-get install -y --no-install-recommends hostapd dnsmasq-base "
+          "wpasupplicant >/dev/null", timeout=300)
+    guest(f"""sudo -n modprobe mac80211_hwsim radios=2; sleep 2
+sudo -n mkdir -p {LAB_DIR}
+for i in $(seq 20); do nmcli -t -f DEVICE dev | grep -qx wlan1 && break; sleep 0.5; done
+nmcli dev set wlan1 managed no
+printf 'interface=wlan1\\ndriver=nl80211\\nssid={SSID}\\nchannel=6\\nhw_mode=g\\nwpa=2\\nwpa_key_mgmt=WPA-PSK\\nrsn_pairwise=CCMP\\nwpa_passphrase={PASSWORD}\\n' | sudo -n tee {LAB_DIR}/hostapd.conf >/dev/null
+[ -f {LAB_DIR}/hostapd.pid ] && sudo -n kill $(cat {LAB_DIR}/hostapd.pid) 2>/dev/null; true
+sudo -n hostapd -B -P {LAB_DIR}/hostapd.pid {LAB_DIR}/hostapd.conf >/dev/null
+# A DHCP server on the access point, so a joined client finishes its IP configuration.
+sudo -n ip addr replace 10.42.99.1/24 dev wlan1
+[ -f {LAB_DIR}/dnsmasq.pid ] && sudo -n kill $(cat {LAB_DIR}/dnsmasq.pid) 2>/dev/null; true
+sudo -n dnsmasq --conf-file=/dev/null --interface=wlan1 --bind-interfaces --except-interface=lo --port=0 \
+    --dhcp-range=10.42.99.10,10.42.99.50,12h --pid-file={LAB_DIR}/dnsmasq.pid --dhcp-leasefile={LAB_DIR}/leases
+nmcli -t -f NAME,TYPE con | grep -q '^{SSID}:' && sudo -n nmcli con delete {SSID} >/dev/null || true""")
+
+
+def wifi_teardown():
+    guest(f"sudo -n nmcli con delete {SSID} >/dev/null 2>&1; [ -f {LAB_DIR}/hostapd.pid ] && sudo -n kill $(cat {LAB_DIR}/hostapd.pid); "
+          f"[ -f {LAB_DIR}/dnsmasq.pid ] && sudo -n kill $(cat {LAB_DIR}/dnsmasq.pid); "
+          "sleep 0.5; sudo -n modprobe -r mac80211_hwsim; true", check=False)
+
+
+def wifi_profiles():
+    return [l for l in guest("nmcli -t -f NAME,TYPE con").splitlines() if l.startswith(SSID + ":")]
+
+
+def wifi_state():
+    return guest("nmcli -t -f DEVICE,STATE,CONNECTION dev | grep '^wlan0:' || true")
+
+
+def check_wifi():
+    wifi_setup()
+    try:
+        settings("wifi")  # the page scans when it opens
+        drive("wait", SSID, "30")
+        # A rejected password: the retry prompt is cancelled, nothing is saved.
+        drive("click", f"{SSID},*")  # the network's row joins it
+        drive("wait", "Join Wi-Fi network")
+        drive("type", "Password", "not-the-password")
+        drive("click", "Connect")
+        drive("wait", "Wi-Fi password", "40")
+        drive("click", "Cancel", "last")
+        drive("wait", f"Could not connect to “{SSID}”. The network did not accept the password, "
+                      "or the request was cancelled.", "30")
+        drive("click", "Close", "last")  # the dialog's button, not the window's close
+        expect(until(lambda: not wifi_profiles(), 10) and "connected" not in wifi_state().split(":")[1:2],
+               f"a rejected password leaves no saved profile and wlan0 disconnected ({wifi_state()})")
+        # The right password joins and is remembered.
+        drive("click", f"{SSID},*")
+        drive("wait", "Join Wi-Fi network")
+        drive("type", "Password", PASSWORD)
+        drive("click", "Connect")
+        expect(until(lambda: wifi_state() == f"wlan0:connected:{SSID}", 40),
+               f"joined the protected network ({wifi_state()})")
+        expect(until(lambda: "Connected · 100% signal" in drive("labels")
+                     or "Connected ·" in drive("labels"), 15),
+               "Settings shows the network as connected")
+        # Forget, in the network's details, removes the profile and disconnects.
+        drive("row", SSID, "Details…")
+        drive("click", "Forget This Network…")
+        drive("click", "Forget", "last")
+        expect(until(lambda: not wifi_profiles(), 15), "Forget removed the saved network")
+        expect(until(lambda: "connected" not in wifi_state().split(":")[1:2], 15),
+               f"Forget disconnected wlan0 ({wifi_state()})")
+    finally:
+        guest("pkill -u $(id -u) -x stillo-settings || true", check=False)
+        wifi_teardown()
+
+
+# ---------------------------------------------------------------- sound
+
+def default_sink():
+    return guest("pactl get-default-sink")
+
+
+def unload_lab_sink():
+    guest("for i in $(seq 10); do m=$(pactl list short modules | awk '/stillo_lab_headphones/ {print $1}'); "
+          "[ -z \"$m\" ] && break; for x in $m; do pactl unload-module $x; done; sleep 0.5; done", check=False)
+
+
+def check_sound():
+    original = default_sink()
+    module = guest("pactl load-module module-null-sink sink_name=stillo_lab_headphones "
+                   "sink_properties=device.description=Lab-Headphones")
+    try:
+        settings("sound")
+        # Outputs are rows to click; the one in use says so in its accessible name.
+        drive("click", "Lab-Headphones*")
+        expect(until(lambda: default_sink() == "stillo_lab_headphones", 10),
+               "choosing an output makes it the default sink")
+        expect(until(lambda: drive("name", "Lab-Headphones*").endswith(", in use"), 10),
+               "the chosen output is marked as in use")
+        guest(f"pactl set-default-sink {shlex.quote(original)}")
+        expect(until(lambda: not drive("name", "Lab-Headphones*").endswith(", in use"), 10),
+               "an output change made elsewhere appears in Settings")
+        # A device that disappears is no longer offered.
+        drive("click", "Lab-Headphones*")
+        until(lambda: default_sink() == "stillo_lab_headphones", 10)
+        unload_lab_sink()
+        module = None
+        expect(until(lambda: default_sink() != "stillo_lab_headphones", 10) and
+               until(lambda: "Lab-Headphones" not in drive("labels"), 10),
+               f"unplugging the chosen output falls back to {default_sink()}")
+    finally:
+        guest("pkill -u $(id -u) -x stillo-settings || true", check=False)
+        if module:
+            unload_lab_sink()
+        guest(f"pactl set-default-sink {shlex.quote(original)}", check=False)
+
+
+# ---------------------------------------------------------------- VPN
+
+WG = """[Interface]
+PrivateKey = {key}
+Address = 10.231.0.2/32
+[Peer]
+PublicKey = {peer}
+AllowedIPs = 10.231.0.0/24
+Endpoint = 192.0.2.10:51820
+"""
+
+
+def vpn_profiles():
+    return [l for l in guest("nmcli -t -f NAME,TYPE con").splitlines() if l.startswith("fglab")]
+
+
+def import_file(path):
+    drive("row", "Import from file", "Import…")
+    drive("wait", "Import VPN")
+    time.sleep(0.6)
+    keys("ctrl", "l")
+    time.sleep(0.3)
+    type_text(path)
+    time.sleep(0.6)
+    keys("ret")
+    # The first Return can be taken by the location entry's completion popup.
+    time.sleep(1.0)
+    if "Import VPN" in drive("labels").splitlines():
+        keys("ret")
+
+
+def check_vpn():
+    key = guest("python3 -c 'import os,base64;print(base64.b64encode(os.urandom(32)).decode())'")
+    peer = guest("python3 -c 'import os,base64;print(base64.b64encode(os.urandom(32)).decode())'")
+    guest("mkdir -p ~/fagran-lab && rm -f ~/fagran-lab/fglab*.conf && "
+          f"printf %s {shlex.quote(WG.format(key=key, peer=peer))} > ~/fagran-lab/fglab0.conf && "
+          "printf '[Interface]\\nPrivateKey = broken\\n' > ~/fagran-lab/fglab1.conf && "
+          "for c in $(nmcli -t -f NAME con | grep '^fglab'); do sudo -n nmcli con delete $c; done; true")
+    home = guest("echo $HOME")
+    try:
+        settings("vpn")
+        import_file(f"{home}/fagran-lab/fglab1.conf")
+        drive("wait", "Could not import fglab1.conf*", "15")
+        drive("click", "Close", "last")
+        expect(not vpn_profiles(), "a malformed file is rejected and adds no profile")
+        import_file(f"{home}/fagran-lab/fglab0.conf")
+        expect(until(lambda: vpn_profiles(), 15), f"the WireGuard file was imported ({vpn_profiles()})")
+        drive("wait", "fglab0", "15")
+        guest("sudo -n nmcli con down fglab0 >/dev/null 2>&1 || true")
+        drive("toggle", "Connect fglab0")
+        expect(until(lambda: "fglab0" in guest("nmcli -t -f NAME con show --active"), 15),
+               "the imported VPN connects from Settings")
+        drive("toggle", "Connect fglab0")
+        expect(until(lambda: "fglab0" not in guest("nmcli -t -f NAME con show --active"), 15),
+               "its switch brings it down")
+        drive("click", "fglab0,*")  # the row opens its details
+        drive("click", "Remove VPN…")
+        drive("click", "Forget", "last")
+        expect(until(lambda: not vpn_profiles(), 15), "Forget removes the VPN profile")
+    finally:
+        guest("pkill -u $(id -u) -x stillo-settings || true; "
+              "for c in $(nmcli -t -f NAME con | grep '^fglab'); do sudo -n nmcli con delete $c; done; "
+              "rm -rf ~/fagran-lab", check=False)
+
+
+# ---------------------------------------------------------------- Bluetooth
+
+BT_NAME, BT_ADDRESS = "Stillo Lab Headset", "F0:F1:F2:F3:F4:F5"
+BUMBLE = "~/bumble-venv/bin/python"
+# Runs as root in the guest: a virtual controller for BlueZ and an emulated headset on one simulated link.
+BT_FIXTURE = (Path(__file__).with_name("lab-bluetooth.py")).read_text()
+
+
+def bt_info(field):
+    out = guest(f"bluetoothctl info {BT_ADDRESS} 2>/dev/null | grep -o '{field}: .*' | cut -d' ' -f2 || true")
+    return out.strip()
+
+
+def bt_log():
+    return guest(f"sudo -n cat {LAB_DIR}/bluetooth.log 2>/dev/null || true")
+
+
+def bt_setup():
+    if guest(f"test -x {BUMBLE} && echo yes || true") != "yes":
+        guest("python3 -m venv ~/bumble-venv && ~/bumble-venv/bin/pip install -q bumble", timeout=600)
+    guest(f"sudo -n mkdir -p {LAB_DIR} && sudo -n modprobe hci_vhci && "
+          f"sudo -n tee {LAB_DIR}/lab-bluetooth.py >/dev/null <<'EOF'\n{BT_FIXTURE}\nEOF")
+    python = guest(f"echo {BUMBLE}")  # the tester's venv; root's shell would expand ~ to /root
+    guest(f"[ -f {LAB_DIR}/bluetooth.pid ] && sudo -n kill $(cat {LAB_DIR}/bluetooth.pid) 2>/dev/null; "
+          f"sudo -n setsid -f sh -c 'echo $$ > {LAB_DIR}/bluetooth.pid; exec {python} {LAB_DIR}/lab-bluetooth.py "
+          f"> {LAB_DIR}/bluetooth.log 2>&1'")
+    if not until(lambda: "READY" in bt_log(), 30):
+        raise RuntimeError(f"the lab headset did not start:\n{bt_log()}")
+    if not until(lambda: "Controller" in guest("bluetoothctl list || true"), 20):
+        raise RuntimeError("BlueZ did not pick up the virtual controller")
+    guest(f"bluetoothctl power on >/dev/null; bluetoothctl remove {BT_ADDRESS} >/dev/null 2>&1; true")
+
+
+def bt_teardown():
+    guest(f"bluetoothctl remove {BT_ADDRESS} >/dev/null 2>&1; "
+          f"[ -f {LAB_DIR}/bluetooth.pid ] && sudo -n kill $(cat {LAB_DIR}/bluetooth.pid); true", check=False)
+
+
+def check_bluetooth():
+    bt_setup()
+    try:
+        settings("bluetooth")
+        # The page searches while it is shown; a nearby device's row pairs it.
+        drive("wait", BT_NAME, "40")
+        drive("click", f"Pair {BT_NAME}")
+        drive("wait", f"Does {BT_NAME} show the code*", "30")
+        drive("click", "Pair", "last")
+        expect(until(lambda: bt_info("Paired") == "yes", 30) and "PAIRED" in bt_log(),
+               f"pairing with numeric comparison went through the Settings agent ({bt_log().split()[-3:]})")
+        expect(until(lambda: bt_info("Connected") == "yes", 30), "the paired headset connects")
+        drive("wait", "My devices", "15")
+        expect(until(lambda: bt_info("Trusted") == "yes", 5), "the paired headset is trusted")
+        drive("click", f"Disconnect {BT_NAME}")  # a connected device's row
+        expect(until(lambda: bt_info("Connected") == "no", 20), "clicking the row closes the link")
+        drive("click", f"Connect {BT_NAME}")
+        expect(until(lambda: bt_info("Connected") == "yes", 30), "clicking it again reopens it")
+        drive("click", f"Options for {BT_NAME}")
+        drive("menu", "Remove…")
+        drive("wait", f"Remove {BT_NAME}?")
+        drive("click", "Remove", "last")
+        expect(until(lambda: bt_info("Paired") in ("", "no"), 20), "Remove forgets the headset")
+    finally:
+        guest("pkill -u $(id -u) -x stillo-settings || true", check=False)
+        bt_teardown()
+
+
+CHECKS = {"wifi": check_wifi, "sound": check_sound, "vpn": check_vpn, "bluetooth": check_bluetooth}
+
+
+def main():
+    if guest("pgrep -u $(id -u) '^(swaylock|i3lock)$' || true"):
+        raise RuntimeError("Unlock the lab first")
+    if SESSION == "x11":
+        guest("xset s reset; xset dpms force on")
+    chosen = sys.argv[1:] or list(CHECKS)
+    for name in chosen:
+        print(f"# {name} on {SESSION}", flush=True)
+        CHECKS[name]()
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except RuntimeError as error:
+        print("FAILED:", error, file=sys.stderr)
+        sys.exit(1)

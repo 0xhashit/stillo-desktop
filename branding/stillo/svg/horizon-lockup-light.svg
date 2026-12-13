@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 100">
+<g transform="translate(4 10) scale(.8)"><path d="M28 61 A22 22 0 0 1 72 61 Z" fill="#007AFF"/>
+<rect x="14" y="61" width="72" height="5" rx="2.5" fill="#1D1D1F"/>
+<rect x="26" y="71" width="48" height="4" rx="2" fill="#1D1D1F" opacity=".45"/>
+<rect x="38" y="80" width="24" height="3.4" rx="1.7" fill="#1D1D1F" opacity=".2"/></g>
+<text x="104" y="67" font-family="Inter, 'Inter Variable', sans-serif" font-weight="600" font-size="52" letter-spacing="-1.6" fill="#1D1D1F">Stillo</text></svg>

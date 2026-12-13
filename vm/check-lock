@@ -1,0 +1,177 @@
+#!/usr/bin/env python3
+"""Exercise Super+L, both scanouts and PAM on the running Stillo lab's active seat."""
+import argparse
+import fcntl
+from pathlib import Path
+import runpy
+import shlex
+import subprocess
+import tempfile
+import time
+
+
+LAB = runpy.run_path(str(Path(__file__).with_name("start")))
+
+
+def guest(command):
+    ssh = ["ssh", *LAB["ssh_options"](), LAB["DEST"], command]
+    return subprocess.run(ssh, capture_output=True, text=True, timeout=8, check=True).stdout.strip()
+
+
+def key(*codes):
+    LAB["qmp"]("send-key", {"keys": [{"type": "qcode", "data": c} for c in codes], "hold-time": 35})
+    time.sleep(.075)
+
+
+def read_frame(path):
+    with path.open("rb") as f:
+        if f.readline().strip() != b"P6":
+            raise ValueError("Unexpected QEMU screenshot format")
+        width, height = map(int, f.readline().split())
+        if f.readline().strip() != b"255":
+            raise ValueError("Unexpected QEMU screenshot depth")
+        data = f.read()
+        if width < 100 or height < 100 or len(data) != width * height * 3:
+            raise ValueError("Virtual monitor is disabled or screenshot is incomplete")
+        return width, height, data
+
+
+def covered(baseline, frame):
+    """A locked head shows the blurred, veiled wallpaper: almost no sampled pixel may still match the desktop."""
+    width, height, data = frame
+    if (width, height) != baseline[:2]:
+        return True
+    before = baseline[2]
+    total = same = 0
+    for y in range(4, height, 23):
+        for x in range(4, width, 27):
+            i = (width * y + x) * 3
+            total += 1
+            same += data[i:i + 3] == before[i:i + 3]
+    return same <= total * 0.02
+
+
+def desktop_sample(frame):
+    width, height, data = frame
+    samples = []
+    for y in range(10, height, 29):
+        for x in range(10, width, 31):
+            offset = 3 * (width * y + x)
+            samples.append(data[offset:offset + 3])
+    return samples
+
+
+def same_desktop(original, frame):
+    now = desktop_sample(frame)
+    return len(now) == len(original) and sum(a == b for a, b in zip(original, now)) > len(now) * .65
+
+
+def wait_for(description, check, timeout=12):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        value = check()
+        if value:
+            return value
+        time.sleep(.2)
+    raise RuntimeError(f"Timed out waiting for {description}")
+
+
+def check_lock(folder):
+    state = LAB["STATE"]
+    mode = (state / "session").read_text().strip()
+    locker = "stillo-lock"
+
+    def locker_pid():
+        return guest(f'pgrep -o -u "$(id -u)" -x {locker} || true')
+
+    def frames():
+        result = []
+        for head in range(2):
+            path = folder / f"head-{head}.ppm"
+            LAB["qmp"]("screendump", {"filename": str(path), "device": "lab-gpu", "head": head, "format": "ppm"})
+            result.append(read_frame(path))
+        return result
+
+    if locker_pid():
+        raise RuntimeError("The guest is already locked. Unlock it before running this check.")
+    password = (state / "login-password").read_text().strip()
+    if not password or any(c not in "0123456789abcdefghijklmnopqrstuvwxyz" for c in password):
+        raise ValueError("The test expects the generated lowercase-and-digit lab password")
+    baseline = frames()
+    desktop = [desktop_sample(frame) for frame in baseline]
+    key("meta_l", "l")
+    pid = wait_for("the locker process", locker_pid)
+
+    def confirmed_lock(after_failure=False):
+        clean_since = None
+        consecutive = 0
+
+        def stable():
+            nonlocal clean_since, consecutive
+            if locker_pid() != pid:
+                raise RuntimeError("The locker exited unexpectedly")
+            clean = True
+            for head, frame in enumerate(frames()):
+                if covered(baseline[head], frame):
+                    continue
+                clean = False
+                if after_failure:
+                    raise RuntimeError(f"The desktop showed through on locked head {head} after a refused password")
+            if not clean:
+                clean_since, consecutive = None, 0
+                return False
+            consecutive += 1
+            if clean_since is None:
+                clean_since = time.monotonic()
+            return consecutive >= 3 and time.monotonic() - clean_since >= 1.0
+
+        wait_for("continuous lock coverage on both virtual monitors", stable, timeout=16)
+
+    confirmed_lock()
+    print(f"{mode} Super+L covered both scanouts.", flush=True)
+    cursor = guest("sudo journalctl -n0 --show-cursor --no-pager -q").removeprefix("-- cursor: ")
+    if not cursor.startswith("s="):
+        raise RuntimeError("Could not mark the PAM journal before checking the wrong password")
+    wrong = "incorrectpass" if password != "incorrectpass" else "incorrectpass2"
+    for char in wrong:
+        key(char)
+    key("ret")
+    query = (f"sudo journalctl -b --after-cursor={shlex.quote(cursor)} -t {locker} -t unix_chkpwd "
+             "--no-pager -o cat -q")
+    def rejected():
+        log = guest(query)
+        return "authentication failure" in log or "password check failed" in log
+
+    wait_for("PAM to reject the wrong password", rejected)
+    confirmed_lock(after_failure=True)
+    print("PAM rejected the wrong password and both monitors stayed covered.", flush=True)
+    for char in password:
+        if locker_pid() != pid:
+            raise RuntimeError("Aborting credential entry because the locker exited")
+        key(char)
+    if locker_pid() != pid:
+        raise RuntimeError("Locker exited before password submission")
+    key("ret")
+    wait_for("the locker to exit after authentication", lambda: not locker_pid())
+    wait_for("the desktop to return on both monitors",
+             lambda: all(same_desktop(before, current) for before, current in zip(desktop, frames())))
+    print(f"Authenticated unlock restored both {mode} monitors.")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__,
+        epilog="Run once per backend on a fresh lab desktop. The check uses the VM keyboard and never prints credentials.")
+    parser.parse_args()
+    if not LAB["running"]():
+        raise RuntimeError("Start the Stillo lab first with ./vm/start")
+    with (LAB["STATE"] / "control.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        with tempfile.TemporaryDirectory(dir=LAB["STATE"]) as folder:
+            check_lock(Path(folder))
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, ValueError, KeyError, RuntimeError, subprocess.SubprocessError) as error:
+        raise SystemExit(f"Lock check failed. {error}") from None

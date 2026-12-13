@@ -1,0 +1,85 @@
+#!/bin/sh
+# Switch the login screen to Stillo's (greetd + stillo-greeter), or back to the display manager used before.
+# Nothing changes until the next boot; the running login screen and sessions are left alone.
+#
+#   sudo stillo-greeter-setup enable     use Stillo's login screen from the next boot
+#   sudo stillo-greeter-setup disable    go back to the previous display manager (gdm if unknown)
+#   stillo-greeter-setup status          show what is set up
+#
+# From a text console (Ctrl+Alt+F3) the same "disable" command undoes everything if the login screen fails.
+set -eu
+config=/etc/greetd/config.toml
+backup=/etc/greetd/config.toml.before-stillo
+previous=/etc/stillo/greeter/previous-display-manager
+template=@DATADIR@/stillo/greeter/greetd.toml
+marker='# Managed by stillo-greeter-setup'
+
+current_dm() {
+    # The unit display-manager.service points at, such as gdm.service.
+    # An empty result is normal (this image has none) and must not fail the script:
+    # it runs under set -e, and a failing command substitution aborts it.
+    link=$(readlink /etc/systemd/system/display-manager.service 2>/dev/null || true)
+    if [ -n "$link" ]; then
+        basename "$link" .service
+    fi
+}
+
+need_root() {
+    [ "$(id -u)" -eq 0 ] || { echo "Run this with sudo." >&2; exit 1; }
+}
+
+status() {
+    dm=$(current_dm)
+    echo "Display manager at next boot: ${dm:-none}"
+    if [ -f "$config" ] && grep -qF "$marker" "$config"; then
+        echo "greetd is set up for Stillo's login screen ($config)."
+    else
+        echo "greetd is not set up for Stillo's login screen."
+    fi
+    [ -f "$previous" ] && echo "Previous display manager: $(cat "$previous")"
+    if [ -f /etc/stillo/greeter/autologin ]; then echo "Automatic login: on"; else echo "Automatic login: off"; fi
+}
+
+enable() {
+    need_root
+    command -v greetd >/dev/null || { echo "greetd is not installed: sudo pacman -S greetd" >&2; exit 1; }
+    getent passwd greeter >/dev/null || { echo "greetd's greeter user is missing; reinstall greetd." >&2; exit 1; }
+    systemd-tmpfiles --create /usr/lib/tmpfiles.d/stillo-greeter.conf
+    dm=$(current_dm)
+    if [ -f "$config" ] && ! grep -qF "$marker" "$config"; then
+        cp -p "$config" "$backup"
+        echo "Saved greetd's previous configuration as $backup"
+    fi
+    install -m 644 "$template" "$config"
+    if [ -n "$dm" ] && [ "$dm" != greetd ]; then
+        echo "$dm" > "$previous"
+        systemctl disable "$dm.service"
+    fi
+    systemctl enable greetd.service
+    echo
+    echo "Stillo's login screen starts at the next boot."
+    echo "To undo it, from any text console (Ctrl+Alt+F3) run:  sudo stillo-greeter-setup disable"
+}
+
+disable() {
+    need_root
+    dm=$(cat "$previous" 2>/dev/null || echo gdm)
+    if [ -f "$config" ] && grep -qF "$marker" "$config"; then
+        if [ -f "$backup" ]; then mv "$backup" "$config"; else rm -f "$config"; fi
+    fi
+    if systemctl is-enabled --quiet greetd.service 2>/dev/null; then systemctl disable greetd.service; fi
+    if systemctl cat "$dm.service" >/dev/null 2>&1; then
+        systemctl enable "$dm.service"
+        echo "$dm starts at the next boot."
+    else
+        echo "Enable your display manager again, for example:  sudo systemctl enable gdm" >&2
+    fi
+    rm -f "$previous"
+}
+
+case "${1:-status}" in
+enable) enable ;;
+disable) disable ;;
+status) status ;;
+*) echo "Usage: stillo-greeter-setup enable|disable|status" >&2; exit 2 ;;
+esac

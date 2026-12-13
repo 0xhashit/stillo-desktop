@@ -1,0 +1,50 @@
+#!/bin/bash
+# Build wlroots 0.20, and the newer libraries it needs, into /opt/wlroots-0.20.
+# Ubuntu 24.04 only ships wlroots 0.17. Nothing else on the guest uses this prefix:
+# stillo-core finds it through its RUNPATH, and the libraries here find each other the same way.
+# Re-running is cheap: the prefix records which recipe built it.
+set -euo pipefail
+prefix=/opt/wlroots-0.20
+cache=/var/cache/fagran-lab/wlroots-src
+# name, URL, SHA-256 and Meson options, built in this order.
+recipe=(
+"wayland-1.24.0|https://gitlab.freedesktop.org/wayland/wayland/-/releases/1.24.0/downloads/wayland-1.24.0.tar.xz|82892487a01ad67b334eca83b54317a7c86a03a89cfadacfef5211f11a5d0536|-Ddocumentation=false -Dtests=false -Ddtd_validation=false"
+"wayland-protocols-1.47|https://gitlab.freedesktop.org/wayland/wayland-protocols/-/releases/1.47/downloads/wayland-protocols-1.47.tar.xz|5fd4349bcbc9bab9a46f8cf77d1f434296a7a052c87440a094f63fcf62a58e20|-Dtests=false"
+"libdrm-2.4.131|https://dri.freedesktop.org/libdrm/libdrm-2.4.131.tar.xz|45ba9983b51c896406a3d654de81d313b953b76e6391e2797073d543c5f617d5|-Dtests=false -Dman-pages=disabled -Dvalgrind=disabled -Dcairo-tests=disabled"
+"xkbcommon-1.11.0|https://github.com/xkbcommon/libxkbcommon/archive/refs/tags/xkbcommon-1.11.0.tar.gz|78a6b14f16e9a55025978c252e53ce9e16a02bfdb929550b9a0db5af87db7e02|-Denable-tools=false -Denable-x11=false -Denable-wayland=false -Denable-docs=false -Denable-xkbregistry=false -Denable-bash-completion=false -Dxkb-config-root=/usr/share/X11/xkb -Dx-locale-root=/usr/share/X11/locale"
+"pixman-0.46.4|https://www.cairographics.org/releases/pixman-0.46.4.tar.gz|d09c44ebc3bd5bee7021c79f922fe8fb2fb57f7320f55e97ff9914d2346a591c|-Dtests=disabled -Ddemos=disabled -Dgtk=disabled -Dlibpng=disabled -Dopenmp=disabled"
+"libdisplay-info-0.3.0|https://gitlab.freedesktop.org/emersion/libdisplay-info/-/releases/0.3.0/downloads/libdisplay-info-0.3.0.tar.xz|6ae77cd937f9cf7d1321d35c116062c4911e8447010a6a713ac4286f7a9d5987|"
+"wlroots-0.20.2|https://gitlab.freedesktop.org/wlroots/wlroots/-/releases/0.20.2/downloads/wlroots-0.20.2.tar.gz|80c567d2ed4efb2cfa6b077f22c7a710d9c78ba4e185a75e8694001114af0733|-Dexamples=false -Drenderers=gles2 -Dbackends=drm,libinput,x11 -Dxwayland=enabled -Dsession=enabled -Dlibliftoff=disabled -Dcolor-management=enabled -Dxcb-errors=disabled"
+)
+stamp=$(printf '%s\n' "${recipe[@]}" | sha256sum | cut -d ' ' -f1)
+if [[ -f "$prefix/.fagran-recipe" && $(cat "$prefix/.fagran-recipe") == "$stamp" &&
+      -f "$prefix/lib/pkgconfig/wlroots-0.20.pc" ]]; then
+    exit 0
+fi
+install -d "$cache"
+rm -rf -- "$prefix"
+install -d "$prefix"
+work=$(mktemp -d /var/tmp/stillo-wlroots.XXXXXX)
+trap 'rm -rf -- "$work"' EXIT
+chown tester:tester "$work"
+export PKG_CONFIG_PATH="$prefix/lib/pkgconfig:$prefix/share/pkgconfig"
+export LDFLAGS="-Wl,-rpath,$prefix/lib"
+export PATH="$prefix/bin:$PATH"
+for entry in "${recipe[@]}"; do
+    IFS='|' read -r name url digest options <<< "$entry"
+    archive="$cache/${url##*/}"
+    if [[ ! -f "$archive" ]] || ! echo "$digest  $archive" | sha256sum -c --quiet; then
+        curl --fail --location --retry 4 --output "$archive.part" "$url"
+        echo "$digest  $archive.part" | sha256sum -c --quiet
+        mv "$archive.part" "$archive"
+    fi
+    install -d -o tester -g tester "$work/$name"
+    runuser -u tester -- tar -xf "$archive" -C "$work/$name" --strip-components=1
+    # Word splitting of $options is intended.
+    # shellcheck disable=SC2086
+    runuser -u tester --preserve-environment -- meson setup "$work/$name/build" "$work/$name" \
+        --prefix="$prefix" --libdir=lib --buildtype=release --wrap-mode=nodownload $options
+    runuser -u tester --preserve-environment -- meson compile -C "$work/$name/build" -j2
+    meson install -C "$work/$name/build" --no-rebuild --quiet
+done
+printf '%s\n' "$stamp" > "$prefix/.fagran-recipe"

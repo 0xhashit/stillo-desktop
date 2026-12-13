@@ -1,0 +1,62 @@
+# The built-in Resource Monitor's settings form. The desktop starts the monitor itself (its ID is
+# reserved), so only the [Setting <key>] groups here are read: Settings > Plugins shows them, and the
+# monitor reads the choices through stillo-plugin.h like any C plugin. The keys follow plugin API v1.
+[Stillo Plugin]
+ApiVersion=1
+Id=org.stillo.ResourceMonitor
+Name=Resource Monitor
+Exec=stillo-resource-monitor
+Provides=top-bar;desktop-widgets
+
+[Setting style]
+Type=choice
+Name=Show
+Description=Icons keep the top bar compact; labels such as CPU and RAM name each value.
+Default=icons
+Choices=icons:Icons and values;labels:Labels and values;both:Icons, labels and values
+
+[Setting show-cpu]
+Type=boolean
+Name=Processor
+Default=true
+
+[Setting show-memory]
+Type=boolean
+Name=Memory
+Default=true
+
+[Setting show-swap]
+Type=boolean
+Name=Swap
+Default=false
+
+[Setting show-upload]
+Type=boolean
+Name=Upload speed
+Default=true
+
+[Setting show-download]
+Type=boolean
+Name=Download speed
+Default=true
+
+[Setting show-temperature]
+Type=boolean
+Name=Processor temperature
+Description=Shown when the computer reports one. Virtual machines usually do not.
+Default=false
+
+[Setting temperature-unit]
+Type=choice
+Name=Temperature unit
+Default=celsius
+Choices=celsius:Celsius;fahrenheit:Fahrenheit
+
+[Setting interval]
+Type=number
+Name=Update every
+Default=2
+Min=1
+Max=10
+Step=1
+Unit=seconds

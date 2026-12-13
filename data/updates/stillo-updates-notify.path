@@ -1,0 +1,8 @@
+[Unit]
+Description=Show Stillo update notices
+
+[Path]
+PathChanged=/run/stillo-updates/notice
+
+[Install]
+WantedBy=default.target

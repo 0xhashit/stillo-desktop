@@ -1,0 +1,282 @@
+#!/usr/bin/env python3
+"""Exercise app interoperability on the KVM seat: screen sharing, file picking, notification
+actions and history, and drag and drop between apps.
+
+Each case starts an ordinary client from vm/lab-interop.py in the live session (a portal client
+like a browser or sandboxed app, a Qt app, a GTK window) and answers the dialogs a person would
+see through their accessibility tree and QEMU input. What the client printed is the result.
+
+./vm/check-interop [share|pick|qt-pick|notify|dnd ...]
+"""
+from pathlib import Path
+import re
+import runpy
+import shlex
+import sys
+import time
+
+CONTROLS = runpy.run_path(str(Path(__file__).with_name("check-controls")), run_name="lab")
+LAB, SESSION = CONTROLS["LAB"], CONTROLS["SESSION"]
+guest, drive, expect, until = CONTROLS["guest"], CONTROLS["drive"], CONTROLS["expect"], CONTROLS["until"]
+keys, type_text = CONTROLS["keys"], CONTROLS["type_text"]
+CLIENT = (Path(__file__).with_name("lab-interop.py")).read_text()
+WORK = "~/stillo-interop"
+# The portal's GTK backend draws the file dialogs; Qt follows the GTK platform theme.
+PORTAL_UI = "xdg-desktop-portal-gtk"
+
+
+LAB_PACKAGES = "gir1.2-gstreamer-1.0 gstreamer1.0-pipewire gstreamer1.0-plugins-base python3-pyqt5 qt5-gtk-platformtheme qtwayland5"
+
+
+def setup():
+    # Test clients only: a GStreamer PipeWire reader and PyQt. Installed packages stay.
+    guest(f"dpkg -s {LAB_PACKAGES} >/dev/null 2>&1 || sudo -n apt-get install -y -q --no-install-recommends "
+          f"{LAB_PACKAGES} >/dev/null", timeout=600)
+    guest(f"mkdir -p {WORK} && cat > {WORK}/client.py <<'EOF'\n{CLIENT}\nEOF\n"
+          f"printf 'lab file\\n' > {WORK}/lab-file.txt")
+
+
+def start(name, *args, env=""):
+    """Runs a client in the session's own scope, as if launched from the dock; output to a log."""
+    log = f"{WORK}/{name}.log"
+    guest(f"rm -f {log}; " + CONTROLS["SEAT_SCOPE"] + "; "
+          f"setsid -f sh -c \"echo \\$\\$ | sudo -n tee $G >/dev/null; exec env {env} python3 {WORK}/client.py "
+          f"{shlex.join((name, *args))}\" >{log} 2>&1")
+    return log
+
+
+def output(log):
+    return guest(f"cat {log} 2>/dev/null || true")
+
+
+def stop(name):
+    guest(f"pkill -u $(id -u) -f 'stillo-interop/client.py {name}' || true", check=False)
+
+
+# ---------------------------------------------------------------- pointer
+
+def layout():
+    boxes = {}
+    for line in guest("stillo-displays --list").splitlines():
+        parts = line.split()
+        if parts and parts[0].isdigit() and "enabled=yes" in line:
+            w, h, x, y = map(int, re.match(r"(\d+)x(\d+)\+(-?\d+)\+(-?\d+)", parts[3]).groups())
+            boxes[parts[1]] = (x, y, w, h)
+    return boxes
+
+
+def pointer(x, y, buttons=()):
+    """Moves the absolute pointer to layout coordinates; the tablet spans the whole layout."""
+    boxes = layout().values()
+    left, top = min(b[0] for b in boxes), min(b[1] for b in boxes)
+    right, bottom = max(b[0] + b[2] for b in boxes), max(b[1] + b[3] for b in boxes)
+    to = lambda v, lo, hi: int((v - lo) * 32767 / max(1, hi - lo))
+    events = [{"type": "abs", "data": {"axis": "x", "value": to(x, left, right)}},
+              {"type": "abs", "data": {"axis": "y", "value": to(y, top, bottom)}}]
+    events += [{"type": "btn", "data": {"down": down, "button": "left"}} for down in buttons]
+    LAB["qmp"]("input-send-event", {"events": events})
+    time.sleep(0.05)
+
+
+def primary():
+    boxes = layout()
+    preferred = guest("gsettings get org.stillo.desktop preferred-display || true").strip("'")
+    return boxes.get(preferred) or min(boxes.values(), key=lambda b: (b[0], b[1]))
+
+
+# ---------------------------------------------------------------- screen sharing
+
+def check_share():
+    if SESSION == "x11":
+        # xdg-desktop-portal-gtk offers no ScreenCast on Xorg; browsers capture X11 directly.
+        print("skip - screen sharing goes through the portal only in the Wayland session", flush=True)
+        return
+    for answer in ("Cancel", "Share"):
+        log = start("share")
+        try:
+            drive("wait", "Cancel", "30", app="stillo-share-picker")
+            drive("click", answer, app="stillo-share-picker")
+            if answer == "Cancel":
+                # xdg-desktop-portal-wlr asks while sources are selected, so that step is refused.
+                expect(until(lambda: re.search(r"CANCELLED|SelectSources refused", output(log)), 20),
+                       f"cancelling the screen chooser refuses the share ({output(log).splitlines()[-1:]})")
+                continue
+            # Frames follow screen damage, so keep the pointer moving while the client records.
+            boxes = list(layout().values())
+            for step in range(60):
+                if "FRAMES" in output(log):
+                    break
+                x, y, w, h = boxes[step % len(boxes)]
+                pointer(x + w // 4 + (step % 10) * w // 20, y + h // 2)
+                time.sleep(0.3)
+            expect(until(lambda: "STOPPED" in output(log), 60), "the shared screen streamed and stopped")
+            text = output(log)
+            size = re.search(r"STREAM \d+ \((\d+), (\d+)\)", text)
+            screens = {(b[2], b[3]) for b in layout().values()}
+            expect(size and (int(size[1]), int(size[2])) in screens,
+                   f"the stream has the size of a chosen screen ({size and size.group(0)})")
+            frames = int(re.search(r"FRAMES (\d+)", text).group(1))
+            expect(frames >= 10, f"the client received {frames} frames while the screen changed")
+            expect("ERROR" not in text, "the stream ended without errors")
+            expect(until(lambda: not guest("pgrep -u $(id -u) -f '[c]lient.py share' || true"), 10),
+                   "the share ended when the client closed its session")
+        finally:
+            stop("share")
+
+
+# ---------------------------------------------------------------- file picking
+
+def answer_file_dialog(app, path):
+    drive("wait", "Open a lab file*", "30", app=app)
+    time.sleep(0.8)
+    keys("ctrl", "l")
+    time.sleep(0.3)
+    type_text(path)
+    time.sleep(0.6)
+    keys("ret")
+    time.sleep(1.0)
+    if "Open a lab file" in drive("labels", app=app, check=False):
+        keys("ret")  # the first Return can be taken by the location completion
+
+
+def check_pick():
+    home = guest("echo $HOME")
+    log = start("pick")
+    try:
+        answer_file_dialog(PORTAL_UI, f"{home}/stillo-interop/lab-file.txt")
+        expect(until(lambda: "PICKED" in output(log), 20), "the portal file chooser returned")
+        picked = output(log)
+        expect(picked.endswith("/lab-file.txt") or "lab-file.txt" in picked,
+               f"the portal returned the chosen file ({picked.splitlines()[-1]})")
+    finally:
+        stop("pick")
+
+
+def check_qt_pick():
+    home = guest("echo $HOME")
+    log = start("qt-pick", env="QT_QPA_PLATFORMTHEME=gtk3")
+    try:
+        answer_file_dialog("python3",  # a PyQt app is named after its interpreter
+                            f"{home}/stillo-interop/lab-file.txt")
+        expect(until(lambda: "PICKED" in output(log), 20), "the Qt file dialog returned")
+        expect(f"PICKED {home}/stillo-interop/lab-file.txt" in output(log),
+               "a Qt app opened the chosen file through the GTK dialog")
+    finally:
+        stop("qt-pick")
+
+
+# ---------------------------------------------------------------- notifications
+
+def notification_point():
+    """The centre of the newest popup: dunstrc puts it at the top right, 14x44 in. On Wayland
+    the offset starts below the top bar's reserved area (36 pixels)."""
+    x, y, w, _ = primary()
+    bar = 36 if SESSION == "wayland" else 0  # Xorg places it from the screen edge
+    return x + w - 14 - 120, y + bar + 44 + 30
+
+
+def check_notify():
+    guest("dunstctl set-paused false; dunstctl close-all; dunstctl history-clear")
+    log = f"{WORK}/notify.log"
+    x, y, w, h = primary()
+    pointer(x + w // 2, y + h // 2)  # dunst follows the pointer to this display
+    # notify-send --wait prints the invoked action's key, as an app's callback would receive it.
+    guest(f"(nohup notify-send --app-name='Stillo lab' --wait --action=default=Open "
+          f"--action=later='Remind me' 'Lab message' 'Click to open' > {log} 2>&1 &)")
+    expect(until(lambda: guest("dunstctl count displayed") == "1", 5), "the notification popup is shown")
+    time.sleep(1.5)
+    point = notification_point()
+    pointer(*point)  # enter the popup first, as a person's pointer does
+    time.sleep(0.5)
+    pointer(*point, buttons=(True,))
+    time.sleep(0.15)
+    pointer(*point, buttons=(False,))
+    expect(until(lambda: output(log).strip() == "default", 10),
+           f"clicking the popup ran its default action ({output(log)!r})")
+    guest("notify-send --app-name='Stillo lab' 'Lab history' 'Kept for later'")
+    time.sleep(1)
+    guest("dunstctl close-all")
+    expect(until(lambda: "Lab history" in guest("dunstctl history"), 5), "a closed notification stays in history")
+    CONTROLS["settings"]("notifications")
+    try:
+        drive("wait", "Lab history", "15")
+        drive("row", "Lab history", "Show")
+        expect(until(lambda: guest("dunstctl count displayed") != "0", 5),
+               "Show in Settings brings the notification back on screen")
+        guest("dunstctl close-all")
+        drive("row", "Lab history", "Remove")
+        expect(until(lambda: "Lab history" not in guest("dunstctl history"), 5),
+               "Remove in Settings deletes it from history")
+    finally:
+        guest("pkill -u $(id -u) -x stillo-settings || true; dunstctl history-clear", check=False)
+
+
+# ---------------------------------------------------------------- drag and drop
+
+def check_dnd():
+    # On Wayland also drag out of an X11 app (Xwayland) into a native one.
+    drag_between("", "")
+    if SESSION == "wayland":
+        # Native-to-X11 drags complete since wlroots 0.20; X11-to-native ones still do not.
+        # Reported, not failed, until the compositor bridges them.
+        for source_env, target_env in (("", "GDK_BACKEND=x11"), ("GDK_BACKEND=x11", "")):
+            try:
+                drag_between(source_env, target_env)
+            except RuntimeError as error:
+                print("gap -", error, flush=True)
+
+
+def drag_between(source_env, target_env):
+    text = "Stillo lab drag"
+    try:
+        # Each window has focus right after it opens: the target snaps left, the source right.
+        target = start("dnd-target", env=target_env)
+        expect(until(lambda: "READY" in output(target), 15), "the drop target opened")
+        time.sleep(1.5)
+        keys("meta_l", "left")
+        time.sleep(0.8)
+        source = start("dnd-source", text, env=source_env)
+        until(lambda: "READY" in output(source), 15)
+        time.sleep(1.5)
+        keys("meta_l", "right")
+        time.sleep(0.8)
+        x, y, w, h = primary()
+        start_x, end_x, mid_y = x + w * 3 // 4, x + w // 4, y + h // 2
+        pointer(start_x, mid_y)
+        pointer(start_x, mid_y, buttons=(True,))
+        for step in range(1, 11):
+            pointer(start_x + (end_x - start_x) * step // 10, mid_y)
+            time.sleep(0.05)
+        time.sleep(0.5)  # hover, as a person does, so the target sees the drag before the drop
+        pointer(end_x, mid_y, buttons=(False,))
+        expect(until(lambda: f"DROPPED {text}" in output(target), 10),
+               f"text dragged from {'an X11' if source_env else 'a native'} app was dropped in "
+               f"{'an X11' if target_env else 'a native'} one "
+               f"({output(target).splitlines()[-1:]})")
+    finally:
+        stop("dnd-source")
+        stop("dnd-target")
+
+
+CHECKS = {"share": check_share, "pick": check_pick, "qt-pick": check_qt_pick, "notify": check_notify,
+          "dnd": check_dnd}
+
+
+def main():
+    if guest("pgrep -u $(id -u) '^(swaylock|i3lock)$' || true"):
+        raise RuntimeError("Unlock the lab first")
+    setup()
+    try:
+        for name in sys.argv[1:] or list(CHECKS):
+            print(f"# {name} on {SESSION}", flush=True)
+            CHECKS[name]()
+    finally:
+        guest(f"rm -rf {WORK}", check=False)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except RuntimeError as error:
+        print("FAILED:", error, file=sys.stderr)
+        sys.exit(1)

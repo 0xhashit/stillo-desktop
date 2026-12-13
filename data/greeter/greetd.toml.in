@@ -1,0 +1,12 @@
+# Managed by stillo-greeter-setup. Undo with:  sudo stillo-greeter-setup disable
+# greetd runs Stillo's login screen as the unprivileged greeter user; PAM (/etc/pam.d/stillo-greeter) checks
+# passwords and unlocks GNOME Keyring.
+[general]
+service = "stillo-greeter"
+
+[terminal]
+vt = 1
+
+[default_session]
+command = "@BINDIR@/stillo-greeter-session"
+user = "greeter"

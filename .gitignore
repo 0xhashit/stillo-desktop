@@ -1,0 +1,30 @@
+# VM disks, build trees and packaging output stay out of git.
+/.vm/
+/build/
+/build-*/
+/packaging/arch/out/
+/packaging/arch/src/
+/packaging/arch/pkg/
+/packaging/arch/=*
+# The app and ISO folders that tools/assemble-tree lays over this checkout belong to their own repositories.
+/src/files/
+/src/monitor/
+/src/agent/
+/src/backup/
+/data/backup/
+/data/drivers/
+/iso/
+/src/terminal/*
+!/src/terminal/clipboard-provider.c
+!/src/terminal/clipboard-provider.h
+__pycache__/
+*.pyc
+*.pkg.tar.zst
+*.iso
+*.qcow2
+.env
+.env.*
+*.pem
+*.key
+id_rsa*
+id_ed25519*

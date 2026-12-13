@@ -1,0 +1,89 @@
+/* Stillo installer. Loaded after settings.css, whose cards, rows, icon tiles, check marks and segmented controls
+ * the pages use as they are. This file adds the frosted frame (the blurred wallpaper is painted by the window,
+ * the sidebar and the content sheet tint it, as the notification center's sheet does), the step list and the
+ * centred page heads. Colours come from the Stillo theme: neutral greys and the blue accent. */
+
+window.fg-installer, window.fg-installer.background { background-color: transparent; background-image: none; }
+
+/* The top strip and the body continue each other: the sidebar half and the sheet half. */
+.fg-installer-bar { min-height: 40px; padding: 0; background: none; border: none; box-shadow: none; }
+.fg-installer-side { background-color: alpha(@stillo_bg, 0.72); border-right: 1px solid alpha(@stillo_ink, 0.08); }
+.fg-installer-sheet { background-color: alpha(@stillo_bg, 0.90); }
+.fg-installer-bar .fg-installer-sheet { box-shadow: inset 0 1px alpha(white, 0.05); }
+.fg-installer-bar .fg-installer-side { box-shadow: inset 0 1px alpha(white, 0.08); }
+.fg-installer-scroll, .fg-installer-scroll viewport { background: transparent; border: none; }
+.fg-installer-scroll undershoot.top, .fg-installer-scroll undershoot.bottom { background: none; }
+
+.fg-installer-brand { padding: 4px 18px 18px; }
+.fg-installer-name { font-weight: 700; font-size: 12pt; }
+.fg-installer-note { color: alpha(@stillo_ink, 0.55); font-size: 0.88em; padding: 16px 20px 18px; }
+
+/* Steps: a numbered badge that turns into a check. The current step reads in full, later ones wait. */
+list.fg-steps { background: transparent; padding: 0 10px; }
+list.fg-steps row.fg-step { border-radius: 8px; padding: 7px 10px; margin: 1px 0; background: transparent;
+  outline: none; }
+list.fg-steps row.fg-step:hover { background: alpha(@stillo_ink, 0.06); }
+list.fg-steps row.fg-step-current { background: alpha(@stillo_ink, 0.10); }
+list.fg-steps row.fg-step-current .fg-step-title { font-weight: 600; }
+list.fg-steps row.fg-step-later .fg-step-title { color: alpha(@stillo_ink, 0.55); }
+list.fg-steps row:disabled { background: transparent; }
+.fg-step-badge { min-width: 22px; min-height: 22px; border-radius: 11px; background: alpha(@stillo_ink, 0.10);
+  font-size: 0.85em; font-weight: 700; color: alpha(@stillo_ink, 0.65); }
+.fg-step-current .fg-step-badge { background: @stillo_accent; color: @stillo_on_accent;
+  box-shadow: 0 1px 4px alpha(@stillo_accent, 0.45); }
+.fg-step-done .fg-step-badge { background: alpha(@stillo_accent, 0.22); }
+.fg-step-done .fg-step-badge image { color: @stillo_accent; }
+list.fg-steps row:disabled .fg-step-badge label, list.fg-steps row:disabled .fg-step-title { color: alpha(@stillo_ink, 0.45); }
+list.fg-steps row.fg-step-current:disabled .fg-step-title { color: @stillo_ink; }
+list.fg-steps row.fg-step-current:disabled .fg-step-badge label { color: @stillo_on_accent; }
+
+/* Pages: a centred column with an icon tile, a large title and one sentence. */
+.fg-installer-page { padding: 34px 0 28px; }
+.fg-hero-head { margin-bottom: 4px; }
+.fg-hero-head .fg-page-title { font-size: 21pt; font-weight: 700; letter-spacing: -0.3px; }
+.fg-hero-detail { color: alpha(@stillo_ink, 0.70); }
+.fg-icon-tile.fg-large { box-shadow: 0 4px 14px alpha(black, 0.28); }
+.fg-installer .fg-card { background-color: alpha(@stillo_view, 0.92); border-color: alpha(@stillo_ink, 0.10);
+  box-shadow: 0 1px 2px alpha(black, 0.12); }
+.fg-installer .fg-group-title { margin-top: 2px; }
+.fg-installer .fg-group-hint { padding: 0 4px; }
+
+/* Choice lists inside a card: rows with a check mark, a search bar above them. */
+.fg-choice-scroll, .fg-choice-scroll viewport { background: transparent; border: none; }
+list.fg-choice-list { background: transparent; }
+list.fg-choice-list row { padding: 8px 15px; outline: none; background: transparent; }
+list.fg-choice-list row:hover { background: alpha(@stillo_ink, 0.05); }
+list.fg-choice-list row:focus { box-shadow: inset 3px 0 @stillo_accent; }
+.fg-list-tools { padding: 8px 10px; }
+.fg-list-tools entry { border-radius: 8px; }
+
+/* Fields: hints under the entry, red only when something must change. */
+.fg-field-hint { font-size: 0.88em; color: alpha(@stillo_ink, 0.55); }
+.fg-field-hint.fg-problem { color: @stillo_danger; }
+.fg-installer .fg-row entry { border-radius: 7px; min-width: 220px; }
+
+/* Location: the map and a large clock under it. */
+.fg-map-card { padding: 0; }
+.fg-clock { font-size: 26pt; font-weight: 300; letter-spacing: -0.5px; font-feature-settings: 'tnum'; }
+
+/* Disk: the partition bars. */
+.fg-bars { margin: 14px 15px 14px; color: @stillo_ink; }
+
+/* Review: the erase confirmation. */
+.fg-erase-card { border-color: alpha(@stillo_danger, 0.45); background-color: alpha(mix(@stillo_view, @stillo_danger, 0.06), 0.95); }
+button.fg-link { padding: 0 6px; min-height: 0; color: @stillo_accent; background: none; border: none; box-shadow: none; }
+button.fg-link:hover { text-decoration: underline; }
+
+/* Install: a thin accent bar. */
+.fg-progress-row { padding: 16px 15px; }
+progressbar.fg-install-bar trough { min-height: 6px; border-radius: 3px; background: alpha(@stillo_ink, 0.12); border: none; }
+progressbar.fg-install-bar progress { min-height: 6px; border-radius: 3px; background: @stillo_accent; border: none; }
+
+/* Footer: Back on the left, the hint and the main button on the right. */
+.fg-installer-footer { padding: 14px 22px; border-top: 1px solid alpha(@stillo_ink, 0.08); background: transparent; }
+.fg-installer-footer button { min-width: 92px; padding: 5px 18px; border-radius: 8px; font-weight: 600; }
+.fg-footer-hint { color: alpha(@stillo_ink, 0.55); font-size: 0.92em; margin-right: 6px; }
+
+/* Apps: full-colour app icons in the rows, and the download summary under the list. */
+.fg-app-icon { min-width: 32px; min-height: 32px; -gtk-icon-shadow: 0 1px 2px alpha(black, 0.25); }
+.fg-apps-summary { color: alpha(@stillo_ink, 0.65); font-size: 0.92em; margin-top: 4px; }

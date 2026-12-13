@@ -1,0 +1,15 @@
+[Unit]
+Description=Stillo software updates: check, and install automatically when Settings says so
+Wants=network-online.target
+After=network-online.target
+# The live image never updates itself.
+ConditionPathExists=!/etc/stillo-live
+
+[Service]
+Type=oneshot
+ExecStart=@LIBEXEC@/stillo-updates run
+Nice=10
+IOSchedulingClass=idle
+# A slow mirror must not hold the machine forever; pacman finishes the package it is on when stopped.
+TimeoutStartSec=2h
+KillMode=mixed

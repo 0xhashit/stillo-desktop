@@ -1,0 +1,30 @@
+[Stillo Plugin]
+ApiVersion=1
+Id=org.stillo.example-weather
+Name=Weather
+Description=The temperature and a three-day forecast for a city you choose, in the top bar or as a desktop widget. Uses Open-Meteo and never looks up your location.
+Icon=weather-few-clouds-symbolic
+Exec=./weather.py
+TryExec=python3
+Provides=search;top-bar;desktop-widgets
+
+[Setting city]
+Type=text
+Name=City
+Description=Only this name, and later its rounded coordinates, are sent to Open-Meteo.
+Default=
+
+[Setting units]
+Type=choice
+Name=Units
+Choices=metric:Celsius and km/h;imperial:Fahrenheit and mph
+Default=metric
+
+[Setting refresh]
+Type=number
+Name=Update every
+Default=30
+Min=15
+Max=180
+Step=15
+Unit=minutes

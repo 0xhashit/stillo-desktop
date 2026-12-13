@@ -1,0 +1,7 @@
+[Fagran Plugin]
+ApiVersion=1
+Id=org.fagran.compat-js
+Name=Compatibility fixture (JavaScript)
+Description=Frozen v1 test publisher for the optional GJS runtime
+Exec=./fixture.js "literal argument" "$HOME"
+TryExec=gjs

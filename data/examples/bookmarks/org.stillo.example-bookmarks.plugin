@@ -1,0 +1,27 @@
+[Stillo Plugin]
+ApiVersion=1
+Id=org.stillo.example-bookmarks
+Name=Bookmarks & SSH
+Description=Find browser bookmarks and SSH hosts in the overview search. Reads them locally and sends nothing anywhere.
+Icon=user-bookmarks-symbolic
+Exec=./bookmarks.py
+TryExec=python3
+Provides=search
+
+[Setting firefox]
+Type=boolean
+Name=Firefox bookmarks
+Description=Also LibreWolf and Floorp, and the Snap and Flatpak versions of Firefox.
+Default=true
+
+[Setting chromium]
+Type=boolean
+Name=Chromium bookmarks
+Description=Chromium, Chrome, Brave, Edge and Vivaldi.
+Default=true
+
+[Setting ssh]
+Type=boolean
+Name=SSH hosts
+Description=Hosts named in ~/.ssh/config. Type "ssh" first to see only these.
+Default=true

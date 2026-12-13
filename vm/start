@@ -1,0 +1,284 @@
+#!/usr/bin/env python3
+"""Boot or reconnect to the Stillo KVM desktop with ./vm/start."""
+import argparse
+import fcntl
+import hashlib
+import json
+import os
+from pathlib import Path
+import shlex
+import shutil
+import socket
+import secrets
+import string
+import subprocess
+import sys
+import tarfile
+import tempfile
+import time
+
+VM = Path(__file__).resolve().parent
+ROOT = VM.parent
+STATE = ROOT / ".vm"
+BASE = STATE / "ubuntu-base.img"
+DISK = STATE / "desktop.qcow2"
+QMP = STATE / "monitor.sock"
+SPICE = STATE / "display.sock"
+KEY = STATE / "guest-key"
+PORT = 22252
+URL = ("https://cloud-images.ubuntu.com/releases/noble/release-20261017/"
+       "ubuntu-24.04-server-cloudimg-amd64.img")
+DIGEST = "04e8f2461a16a44e78a370284471f29616cdd9baf1893df25807b71f985b6c94"
+
+GUEST_FILES = (
+    ("select-session", "/usr/local/sbin/fagran-select-session", "0755"),
+    ("fagran-lab-display.service", "/etc/systemd/system/fagran-lab-display.service", "0644"),
+    ("provision", "/usr/local/sbin/fagran-provision", "0755"),
+    ("install-build", "/usr/local/sbin/fagran-install-build", "0755"),
+    ("wlroots", "/usr/local/sbin/fagran-build-wlroots", "0755"),
+    ("check", "/usr/local/bin/fagran-lab-check", "0755"),
+    ("packages", "/usr/local/share/fagran-packages", "0644"),
+    ("login", "/usr/local/bin/fagran-lab-login", "0755"),
+)
+
+
+def run(*args, **kwargs):
+    return subprocess.run(args, check=True, **kwargs)
+
+
+def qmp(command, arguments=None):
+    with socket.socket(socket.AF_UNIX) as sock:
+        sock.settimeout(4)
+        sock.connect(str(QMP))
+        with sock.makefile("rwb") as stream:
+            if "QMP" not in json.loads(stream.readline()):
+                raise RuntimeError("Unexpected QEMU monitor greeting")
+            for request in ({"execute": "qmp_capabilities"},
+                            {"execute": command, "arguments": arguments or {}}):
+                stream.write(json.dumps(request).encode() + b"\n")
+                stream.flush()
+                while True:
+                    reply = json.loads(stream.readline())
+                    if "error" in reply:
+                        raise RuntimeError(str(reply["error"]))
+                    if "return" in reply:
+                        break
+            return reply["return"]
+
+
+def running():
+    try:
+        return qmp("query-status")["status"] in ("running", "paused", "prelaunch", "shutdown")
+    except (FileNotFoundError, ConnectionRefusedError):
+        return False
+
+
+def make_seed():
+    if not KEY.exists():
+        run("ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "fagran-lab", "-f", KEY)
+    password = STATE / "login-password"
+    if not password.exists():
+        password.write_text("".join(secrets.choice(string.ascii_lowercase + string.digits) for _ in range(18)) + "\n")
+    hashed = subprocess.check_output(["openssl", "passwd", "-6", "-stdin"],
+                                     input=password.read_bytes()).decode().strip()
+    files = [dict(path=dest, permissions=mode, content=(VM / "guest" / source).read_text())
+             for source, dest, mode in GUEST_FILES]
+    config = dict(hostname="fagran-lab", ssh_pwauth=False, disable_root=True,
+                  users=[dict(name="tester", groups=["sudo", "audio", "video"],
+                              shell="/bin/bash", lock_passwd=False, hashed_passwd=hashed,
+                              sudo="ALL=(ALL) NOPASSWD:ALL",
+                              ssh_authorized_keys=[KEY.with_suffix(".pub").read_text().strip()])],
+                  write_files=files, runcmd=[["/usr/local/sbin/fagran-provision"]])
+    localtime = Path("/etc/localtime").resolve()
+    zoneinfo = Path("/usr/share/zoneinfo")
+    if localtime.is_relative_to(zoneinfo):
+        config["timezone"] = str(localtime.relative_to(zoneinfo))
+    with tempfile.TemporaryDirectory(dir=STATE) as folder:
+        tmp = Path(folder)
+        (tmp / "user-data").write_text("#cloud-config\n" + json.dumps(config))
+        (tmp / "meta-data").write_text("instance-id: fagran-lab-1\nlocal-hostname: fagran-lab\n")
+        shutil.copyfile(VM / "guest" / "packages", tmp / "packages")
+        services = tmp / "guest"
+        services.mkdir()
+        for source, _, _ in GUEST_FILES:
+            shutil.copyfile(VM / "guest" / source, services / source)
+        (services / "manifest").write_text("".join(
+            f"{source} {dest} {mode}\n" for source, dest, mode in GUEST_FILES))
+        # Send only the build inputs. VM keys, disk images and developer state stay on the host.
+        with tarfile.open(tmp / "source.tar", "w") as archive:
+            for name in ("meson.build", "src", "tests", "data"):
+                archive.add(ROOT / name, arcname=name)
+        seed = tmp / "seed.iso"
+        run("genisoimage", "-quiet", "-output", seed, "-volid", "cidata",
+            "-joliet", "-rock", "-graft-points", "user-data", "meta-data", "source.tar",
+            "packages", "guest=guest", cwd=tmp)
+        seed.replace(STATE / "seed.iso")
+
+
+def prepare():
+    if not BASE.exists():
+        part = STATE / "ubuntu-base.part"
+        print("Preparing the verified Ubuntu base image …", flush=True)
+        run("curl", "--fail", "--location", "--retry", "3", "--continue-at", "-",
+            "--output", part, URL)
+        with part.open("rb") as image:
+            digest = hashlib.file_digest(image, "sha256").hexdigest()
+        if digest != DIGEST:
+            bad = STATE / f"ubuntu-base-rejected-{time.time_ns()}.img"
+            part.rename(bad)
+            raise RuntimeError(f"Image checksum mismatch. Preserved download in {bad}")
+        part.chmod(0o444)
+        part.rename(BASE)
+    if not DISK.exists():
+        # A relative backing path allows moving the checkout while the VM is off.
+        with tempfile.TemporaryDirectory(dir=STATE) as folder:
+            overlay = Path(folder) / "new.qcow2"
+            run("qemu-img", "create", "-q", "-f", "qcow2", "-F", "qcow2",
+                "-b", BASE, overlay, "24G")
+            run("qemu-img", "rebase", "-u", "-f", "qcow2", "-F", "qcow2",
+                "-b", BASE.name, overlay)
+            overlay.rename(DISK)
+    make_seed()
+
+
+def boot(mode):
+    with open("/dev/kvm", "rb+", buffering=0) as device:
+        if fcntl.ioctl(device, 0xAE00) != 12:
+            raise RuntimeError("Host KVM API is unavailable")
+    prepare()
+    gpu = {"driver": "virtio-vga", "id": "lab-gpu", "max_outputs": 2, "outputs": [
+        {"name": "Fagran Main", "xres": 1440, "yres": 900},
+        {"name": "Fagran Side", "xres": 1280, "yres": 800}]}
+    run("qemu-system-x86_64", "-name", "Fagran Desktop Lab", "-machine", "q35,accel=kvm",
+        "-cpu", "host", "-smp", "2", "-m", "2560", "-boot", "order=c",
+        "-drive", f"file={DISK},if=virtio,format=qcow2,discard=unmap",
+        "-drive", f"file={STATE}/seed.iso,media=cdrom,format=raw,readonly=on",
+        "-smbios", f"type=1,manufacturer=Fagran,product=Desktop Lab,version={mode}",
+        "-nic", f"user,model=virtio-net-pci,mac=52:54:00:fa:67:01,hostfwd=tcp:127.0.0.1:{PORT}-:22",
+        "-vga", "none", "-device", json.dumps(gpu),
+        "-display", "none", "-spice", f"unix=on,addr={SPICE},disable-ticketing=on,disable-copy-paste=on",
+        "-device", "virtio-serial", "-chardev", "spicevmc,id=agent,name=vdagent",
+        "-device", "virtserialport,chardev=agent,name=com.redhat.spice.0",
+        "-device", "qemu-xhci", "-device", "usb-tablet", "-device", "virtio-rng-pci",
+        "-audiodev", "spice,id=sound", "-device", "ich9-intel-hda",
+        "-device", "hda-duplex,audiodev=sound",
+        "-qmp", f"unix:{QMP},server=on,wait=off", "-serial", f"file:{STATE}/serial.log",
+        "-D", STATE / "qemu.log", "-daemonize")
+    (STATE / "session").write_text(mode + "\n")
+
+
+def ssh_options():
+    return ["-i", str(KEY), "-p", str(PORT), "-o", "IdentitiesOnly=yes", "-o", "BatchMode=yes",
+            "-o", "ConnectTimeout=3", "-o", "StrictHostKeyChecking=accept-new",
+            "-o", f"UserKnownHostsFile={STATE}/known_hosts", "-o", "LogLevel=ERROR"]
+
+
+DEST = "tester@127.0.0.1"
+
+
+def wait_desktop():
+    print("Waiting for desktop login. Guest boot output is in .vm/serial.log.", flush=True)
+    deadline = time.monotonic() + 1800
+    while time.monotonic() < deadline:
+        if not running():
+            raise RuntimeError(f"VM stopped. Inspect {STATE}/serial.log")
+        try:
+            probe = subprocess.run(["ssh", *ssh_options(), DEST,
+                "if /usr/local/bin/fagran-lab-check 2>/dev/null; then exit 0; fi; "
+                "if systemctl is-failed --quiet fagran-lab-display.service; then "
+                "sudo journalctl -b -u fagran-lab-display --no-pager -n 25; exit 42; fi; "
+                "if test -f /var/lib/cloud/instance/boot-finished && "
+                "! test -f /var/lib/cloud/fagran-provisioned; then "
+                "sudo tail -20 /var/log/fagran-provision.log; exit 42; fi; exit 1"],
+                capture_output=True, text=True, timeout=12)
+            if probe.returncode == 0:
+                print(probe.stdout.strip(), flush=True)
+                return
+            if probe.returncode == 42:
+                raise RuntimeError("Guest setup failed.\n" + probe.stdout)
+        except subprocess.TimeoutExpired:
+            pass
+        time.sleep(3)
+    raise RuntimeError(f"Desktop login timed out. Inspect {STATE}/serial.log or use ./vm/start --ssh")
+
+
+def viewer_cmd():
+    for program in ("remote-viewer", "spicy"):
+        if shutil.which(program):
+            uri = "spice+unix://" + str(SPICE)
+            return [program, uri] if program == "remote-viewer" else [program, "--uri=" + uri]
+    raise RuntimeError("Install virt-viewer (remote-viewer) or spice-gtk (spicy) to open the desktop")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("session", nargs="?", choices=["wayland", "x11"])
+    commands = parser.add_mutually_exclusive_group()
+    commands.add_argument("--headless", action="store_true", help="boot and verify automatic desktop login without a viewer")
+    commands.add_argument("--status", action="store_true", help="show QEMU and hardware acceleration status")
+    commands.add_argument("--password", action="store_true", help="show the local VM user's screen-unlock password")
+    commands.add_argument("--stop", action="store_true", help="request a clean guest shutdown and wait")
+    commands.add_argument("--sync", action="store_true", help="copy project sources into ~/src/fagran in the guest")
+    commands.add_argument("--capture", action="store_true", help="save a PNG of each virtual monitor under .vm/captures")
+    commands.add_argument("--ssh", nargs=argparse.REMAINDER, help="open a guest shell or run a command")
+    args = parser.parse_args()
+    os.umask(0o077)
+    STATE.mkdir(mode=0o700, exist_ok=True)
+    with (STATE / "control.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        active = running()
+        if args.password:
+            print((STATE / "login-password").read_text().strip())
+            return
+        if args.status:
+            status = {"status": "stopped"}
+            if active:
+                status = {"status": qmp("query-status")["status"], "kvm": qmp("query-kvm")["enabled"],
+                          "session": (STATE / "session").read_text().strip()}
+            print(json.dumps(status))
+            return
+        if args.stop or args.sync or args.capture or args.ssh is not None:
+            if not active:
+                if args.stop:
+                    print("VM is stopped.")
+                    return
+                raise RuntimeError("Start the VM first with ./vm/start")
+            if args.stop:
+                run("ssh", *ssh_options(), DEST, "sudo -n systemctl poweroff --no-block")
+                for _ in range(90):
+                    if not running():
+                        print("VM stopped.")
+                        return
+                    time.sleep(1)
+                raise RuntimeError("Guest shutdown timed out")
+            if args.capture:
+                captures = STATE / "captures" / str(time.time_ns())
+                captures.mkdir(parents=True)
+                for head in range(2):
+                    target = captures / f"head-{head}.png"
+                    qmp("screendump", {"filename": str(target), "device": "lab-gpu", "head": head, "format": "png"})
+                    print(target)
+            elif args.sync:
+                run("ssh", *ssh_options(), DEST, "mkdir -p ~/src/fagran")
+                run("rsync", "-rltp", "--exclude=.*", "--exclude=/build/",
+                    "-e", shlex.join(["ssh", *ssh_options()]), str(ROOT) + "/", DEST + ":src/fagran/")
+            else:
+                lock.close()
+                os.execvp("ssh", ["ssh", *ssh_options(), DEST, *args.ssh])
+            return
+        viewer = None if args.headless else viewer_cmd()
+        if active:
+            if args.session and args.session != (STATE / "session").read_text().strip():
+                raise RuntimeError("Save your guest work, run ./vm/start --stop, then select the other session")
+        else:
+            boot(args.session or "wayland")
+    wait_desktop()
+    if viewer:
+        os.execvp(viewer[0], viewer)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+        sys.exit(f"stillo VM: {error}")

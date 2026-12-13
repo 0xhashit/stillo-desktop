@@ -1,0 +1,9 @@
+[Stillo Plugin]
+ApiVersion=1
+Id=org.stillo.GitHubAccounts
+Name=GitHub Accounts
+Icon=system-users-symbolic
+Description=Switch GitHub accounts from a top-bar GitHub icon in each account's colour, and see review requests, pull requests, issues and checks in a desktop widget. Switches gh, Git's name and email, HTTPS credentials and the SSH key.
+Exec=./github-accounts.py
+TryExec=gh
+Provides=top-bar;desktop-widgets

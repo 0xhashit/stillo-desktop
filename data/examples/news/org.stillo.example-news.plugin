@@ -1,0 +1,33 @@
+[Stillo Plugin]
+ApiVersion=1
+Id=org.stillo.example-news
+Name=News
+Description=Headlines from the news feeds you choose, as a widget on the desktop. Only the feed addresses you enter are contacted, with a generic user agent and no cookies.
+Icon=application-rss+xml-symbolic
+Exec=./news.py
+TryExec=python3
+Provides=desktop-widgets
+
+[Setting feeds]
+Type=text
+Name=Feeds
+Description=Addresses of RSS or Atom feeds, separated by spaces.
+Default=https://feeds.bbci.co.uk/news/world/rss.xml
+
+[Setting count]
+Type=number
+Name=Headlines
+Description=A medium widget shows about three, a large one about six.
+Default=6
+Min=1
+Max=12
+Step=1
+
+[Setting refresh]
+Type=number
+Name=Update every
+Default=30
+Min=10
+Max=240
+Step=10
+Unit=minutes

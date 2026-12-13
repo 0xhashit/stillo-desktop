@@ -1,0 +1,44 @@
+#!/bin/sh
+# Starts what the person chose on Stillo's login screen. greetd runs it as that person, after PAM accepted
+# them, in their own logind session (greetd has already read /etc/profile and ~/.profile).
+#   stillo-greeter-run wayland "EXEC"   a Wayland session's Exec line
+#   stillo-greeter-run x11 "EXEC"       an X11 session's Exec line, under a rootless Xorg
+#   stillo-greeter-run autologin        the session named in /etc/stillo/greeter/autologin
+#   stillo-greeter-run                  the person's login shell (the text login's fallback)
+kind=${1:-shell}
+# The Exec line. greetd (with source_profile, its default) joins the command with spaces and runs it through
+# sh -c, so "stillo-core --backend wayland" arrives as three arguments: put them back together.
+[ $# -gt 0 ] && shift
+line="$*"
+
+session_exec() {
+    for dir in /usr/local/share/$1 /usr/share/$1; do
+        file=$dir/$2.desktop
+        [ -r "$file" ] && { sed -n 's/^Exec=//p' "$file" | head -n 1; return; }
+    done
+}
+
+case $kind in
+wayland)
+    exec /bin/sh -c "exec $line" ;;
+x11)
+    exec @LIBEXEC@/stillo-greeter-x11 "$line" ;;
+autologin)
+    id=$(sed -n 's/^session=\([A-Za-z0-9_.-]*\)$/\1/p' /etc/stillo/greeter/autologin 2>/dev/null | head -n 1)
+    [ -n "$id" ] || id=stillo-wayland
+    cmd=$(session_exec wayland-sessions "$id")
+    if [ -n "$cmd" ]; then
+        export XDG_SESSION_TYPE=wayland XDG_SESSION_DESKTOP="$id"
+        exec /bin/sh -c "exec $cmd"
+    fi
+    cmd=$(session_exec xsessions "$id")
+    if [ -n "$cmd" ]; then
+        export XDG_SESSION_TYPE=x11 XDG_SESSION_DESKTOP="$id"
+        exec @LIBEXEC@/stillo-greeter-x11 "$cmd"
+    fi
+    echo "stillo-greeter-run: no session named $id" >&2
+    exit 1 ;;
+*)
+    shell=$(getent passwd "$(id -un)" | cut -d: -f7)
+    exec "${shell:-/bin/sh}" -l ;;
+esac

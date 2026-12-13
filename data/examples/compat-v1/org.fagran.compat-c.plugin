@@ -1,0 +1,6 @@
+[Fagran Plugin]
+ApiVersion=1
+Id=org.fagran.compat-c
+Name=Compatibility fixture (C)
+Description=Frozen v1 test publisher built from C
+Exec=./fagran-plugin-compat-c "literal argument" "$HOME"

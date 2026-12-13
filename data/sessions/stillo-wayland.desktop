@@ -1,0 +1,7 @@
+[Desktop Entry]
+Name=Stillo
+Comment=Stillo desktop on Wayland
+Exec=stillo-core --backend wayland
+TryExec=stillo-core
+Type=Application
+DesktopNames=Stillo

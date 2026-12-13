@@ -1,0 +1,21 @@
+[Default Applications]
+inode/directory=org.stillo.Files.desktop;thunar.desktop;
+text/calendar=org.xfce.orage.desktop;
+text/plain=org.xfce.mousepad.desktop;
+application/pdf=atril.desktop;
+image/png=org.xfce.ristretto.desktop;
+image/jpeg=org.xfce.ristretto.desktop;
+image/gif=org.xfce.ristretto.desktop;
+image/webp=org.xfce.ristretto.desktop;
+image/tiff=org.xfce.ristretto.desktop;
+application/zip=xarchiver.desktop;
+application/x-7z-compressed=xarchiver.desktop;
+application/x-compressed-tar=xarchiver.desktop;
+application/x-tar=xarchiver.desktop;
+text/html=org.gnome.Epiphany.desktop;
+x-scheme-handler/http=org.gnome.Epiphany.desktop;
+x-scheme-handler/https=org.gnome.Epiphany.desktop;
+video/mp4=org.xfce.Parole.desktop;
+video/webm=org.xfce.Parole.desktop;
+audio/mpeg=org.xfce.Parole.desktop;
+audio/ogg=org.xfce.Parole.desktop;

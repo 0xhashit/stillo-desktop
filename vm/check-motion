@@ -1,0 +1,147 @@
+#!/usr/bin/env python3
+"""Measure intermediate overview and minimize frames on the active, unlocked KVM seat."""
+import argparse
+from contextlib import contextmanager
+from pathlib import Path
+import runpy
+import shlex
+import subprocess
+import tempfile
+import time
+
+# The window lives in the guest and closes when its controlling SSH pipe reaches EOF.
+WINDOW = """
+import os, subprocess, sys
+from pathlib import Path
+pid = subprocess.check_output(['pgrep', '-u', str(os.getuid()), '-xo', 'stillo-shell'], text=True).strip()
+for item in Path('/proc', pid, 'environ').read_bytes().split(b'\\0'):
+    name, sep, value = item.partition(b'=')
+    if name in (b'DISPLAY', b'WAYLAND_DISPLAY', b'XAUTHORITY', b'XDG_RUNTIME_DIR',
+                b'DBUS_SESSION_BUS_ADDRESS', b'XDG_CURRENT_DESKTOP', b'DCONF_PROFILE'):
+        os.environ[os.fsdecode(name)] = os.fsdecode(value)
+import gi
+gi.require_version('Gtk', '3.0')
+from gi.repository import Gtk, GLib
+win = Gtk.Window(title='Stillo motion test')
+area = Gtk.DrawingArea()
+area.set_size_request(620, 360)
+def paint(widget, cr):
+    cr.set_source_rgb(173/255, 49/255, 107/255)
+    cr.paint()
+area.connect('draw', paint)
+win.add(area)
+win.show_all()
+def stop(*args):
+    Gtk.main_quit()
+    return False
+GLib.io_add_watch(sys.stdin, GLib.IO_HUP | GLib.IO_IN, stop)
+win.connect('destroy', stop)
+Gtk.main()
+"""
+PREFERENCE_ENV = "env DCONF_PROFILE=/usr/share/stillo/dconf-profile XDG_CURRENT_DESKTOP=Stillo"
+INTERFACE = "org.gnome.desktop.interface"
+
+
+@contextmanager
+def test_window(ssh):
+    process = subprocess.Popen([*ssh, shlex.join(['python3', '-c', WINDOW])], stdin=subprocess.PIPE)
+    try:
+        yield process
+    finally:
+        process.stdin.close()
+        process.wait(timeout=10)
+
+
+def run():
+    from PIL import Image, ImageChops, ImageStat
+    lab = runpy.run_path(str(Path(__file__).with_name("start")))
+    ssh = ["ssh", *lab["ssh_options"](), lab["DEST"]]
+
+    def guest(command):
+        return subprocess.check_output([*ssh, command], text=True, timeout=10).strip()
+
+    def preference(value):
+        args = ["gsettings", "reset" if value == "default" else "set", INTERFACE, "enable-animations"]
+        if value != "default":
+            args.append(value)
+        guest(PREFERENCE_ENV + " " + shlex.join(args))
+
+    def capture(head):
+        path = folder / "frame.ppm"
+        lab["qmp"]("screendump", {"filename": str(path), "device": "lab-gpu", "head": head})
+        with Image.open(path) as frame:
+            return frame.resize((128, 80), Image.Resampling.BOX)
+
+    def has_window(frame):
+        return frame.tobytes().count(bytes((173, 49, 107))) > 100
+
+    def distance(a, b):
+        return sum(ImageStat.Stat(ImageChops.difference(a, b)).mean) / 3
+
+    def key(*codes):
+        lab["qmp"]("send-key", {"keys": [{"type": "qcode", "data": c} for c in codes], "hold-time": 30})
+
+    def action(head, *codes):
+        start = capture(head)
+        key(*codes)
+        frames = []
+        until = time.monotonic() + 0.8
+        while time.monotonic() < until:
+            frames.append(capture(head))
+        end = capture(head)
+        previous = start
+        intermediate = 0
+        for frame in frames:
+            if min(distance(start, frame), distance(end, frame), distance(previous, frame)) > 1.0:
+                intermediate += 1
+                previous = frame
+        return start, end, intermediate
+
+    if guest("pgrep -u $(id -u) '^(swaylock|i3lock)$' || true"):
+        raise RuntimeError("Unlock the lab before measuring motion")
+    query = ("from gi.repository import Gio; "
+             "v=Gio.Settings.new('org.gnome.desktop.interface').get_user_value('enable-animations'); "
+             "print(v.print_(False) if v is not None else 'default')")
+    original = guest(PREFERENCE_ENV + " " + shlex.join(["python3", "-c", query]))
+    try:
+        with tempfile.TemporaryDirectory(dir=lab["STATE"]) as temp:
+            folder = Path(temp)
+            for mode in ("true", "false"):
+                preference(mode)
+                with test_window(ssh) as app:
+                    head = None
+                    until = time.monotonic() + 8
+                    while head is None and app.poll() is None and time.monotonic() < until:
+                        for i in range(2):
+                            if has_window(capture(i)):
+                                head = i
+                                break
+                    if head is None:
+                        raise RuntimeError("Test window did not appear on either monitor")
+                    time.sleep(.45)
+                    before, overview, opened = action(head, "meta_l")
+                    _, desktop, closed = action(head, "esc")
+                    _, minimized, hidden = action(head, "meta_l", "h")
+                    if distance(before, overview) < 3 or not has_window(desktop) or has_window(minimized):
+                        raise RuntimeError("Overview, focus restoration or minimization failed")
+                    key("meta_l")
+                    time.sleep(.55)
+                    if (lab["STATE"] / "session").read_text().strip() == "wayland":
+                        key("f6")
+                        time.sleep(.1)
+                    _, restored, restored_count = action(head, "ret")
+                    counts = (opened, closed, hidden, restored_count)
+                    print(f"Animations {mode}: intermediate frames for overview in/out and minimize/restore: {counts}", flush=True)
+                    if not has_window(restored) or distance(before, restored) > 3:
+                        raise RuntimeError("Selecting the minimized preview did not restore the test window")
+                    if mode == "true" and min(counts) < 2:
+                        raise RuntimeError("Expected multiple distinct intermediate frames for each transition")
+                    if mode == "false" and max(counts) > 1:
+                        raise RuntimeError("Reduced motion still produced a sequence of intermediate frames")
+    finally:
+        preference(original)
+
+
+if __name__ == "__main__":
+    argparse.ArgumentParser(description=__doc__).parse_args()
+    run()

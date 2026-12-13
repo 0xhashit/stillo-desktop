@@ -1,0 +1,160 @@
+#!/usr/bin/env python3
+"""Measure the idle cost and overview latency of the running, unlocked KVM session against Stillo's budgets.
+
+Counts the guest user's desktop login session and the user's systemd services (PipeWire, portals, D-Bus).
+SSH logins, including this probe and any nested test lab started over SSH, are left out. Reports whole-session PSS, idle CPU, wakeups
+(context switches) per second, and how long the overview takes to open and to settle after Super.
+Close test apps first: the budgets describe the desktop on its own."""
+import argparse
+import json
+from pathlib import Path
+import runpy
+import statistics
+import subprocess
+import tempfile
+import time
+
+# Budgets for the default session on the lab guest (two heads), about 1.5x the measured baseline.
+# Baseline, 9 December 2026, with the Keep Awake example enabled:
+#   Wayland: 120 MiB, 0.0 % CPU, 2 wakeups/s, overview 47 ms / 231 ms.
+#   Xorg:    225 MiB (74 MiB of it the X server), 0.0 % CPU, 1.4 wakeups/s, overview 81 ms / 254 ms.
+# Raise one only with a reason.
+PSS_BUDGET = {"wayland": 180, "x11": 330}  # login session plus the user's systemd services
+BUDGETS = {
+    "pss_mib": None,
+    "idle_cpu_percent": 1.0,   # of one core, averaged over the idle window
+    "wakeups_per_second": 25,  # voluntary and involuntary context switches, summed
+    "overview_first_ms": 100,  # Super to the first changed frame
+    "overview_settled_ms": 400,
+}
+
+PROBE = r"""
+import json, os, subprocess
+uid = os.getuid()
+# Keep the login scope of the oldest stillo-core and the user's systemd manager. Everything else, such as
+# SSH logins and nested test labs, lives in other scopes.
+core = subprocess.check_output(['pgrep', '-u', str(uid), '-xo', 'stillo-core'], text=True).strip()
+scope = open(f'/proc/{core}/cgroup').read().strip().split('::', 1)[1]
+manager = f'/user@{uid}.service/'
+def ours(pid):
+    group = open(f'/proc/{pid}/cgroup').read().strip().split('::', 1)[1]
+    return group == scope or manager in group
+out = {}
+for pid in filter(str.isdigit, os.listdir('/proc')):
+    try:
+        if os.stat('/proc/' + pid).st_uid != uid or not ours(pid):
+            continue
+        comm = open(f'/proc/{pid}/comm').read().strip()
+        fields = open(f'/proc/{pid}/stat').read().rsplit(')', 1)[1].split()
+        ticks = int(fields[11]) + int(fields[12])
+        pss = switches = 0
+        for line in open(f'/proc/{pid}/smaps_rollup'):
+            if line.startswith('Pss:'):
+                pss = int(line.split()[1])
+        for line in open(f'/proc/{pid}/status'):
+            if line.startswith(('voluntary_ctxt_switches', 'nonvoluntary_ctxt_switches')):
+                switches += int(line.split()[1])
+        out[pid] = [comm, pss, ticks, switches]
+    except (OSError, ValueError, IndexError):
+        pass
+print(json.dumps({'hz': os.sysconf('SC_CLK_TCK'), 'procs': out}))
+"""
+
+
+def run(idle_seconds, enforce):
+    from PIL import Image, ImageChops, ImageStat
+    lab = runpy.run_path(str(Path(__file__).with_name("start")))
+    ssh = ["ssh", *lab["ssh_options"](), lab["DEST"]]
+
+    def guest(command, timeout=20):
+        return subprocess.check_output([*ssh, command], text=True, timeout=timeout).strip()
+
+    def snapshot():
+        return json.loads(guest("python3 - <<'EOF'\n" + PROBE + "\nEOF"))
+
+    if guest("pgrep -u $(id -u) '^(swaylock|i3lock)$' || true"):
+        raise RuntimeError("Unlock the lab before measuring")
+    if not guest("pgrep -u $(id -u) -x stillo-shell || true"):
+        raise RuntimeError("No Stillo session is running in the guest")
+    session = (lab["STATE"] / "session").read_text().strip()
+    BUDGETS["pss_mib"] = PSS_BUDGET[session]
+
+    time.sleep(3)  # let the probe's own login settle
+    first = snapshot()
+    start = time.monotonic()
+    time.sleep(idle_seconds)
+    second = snapshot()
+    elapsed = time.monotonic() - start
+    hz = second["hz"]
+    rows = []
+    for pid, (comm, pss, ticks, switches) in second["procs"].items():
+        before = first["procs"].get(pid)
+        cpu = (ticks - before[2]) / hz / elapsed * 100 if before else 0.0
+        wake = (switches - before[3]) / elapsed if before else 0.0
+        rows.append((comm, pss / 1024, cpu, wake))
+    rows.sort(key=lambda r: -r[1])
+    total_pss = sum(r[1] for r in rows)
+    total_cpu = sum(r[2] for r in rows)
+    total_wake = sum(r[3] for r in rows)
+
+    # Overview latency, measured from screen dumps of the head with the top bar.
+    def capture(path):
+        lab["qmp"]("screendump", {"filename": str(path), "device": "lab-gpu", "head": 0})
+        with Image.open(path) as frame:
+            return frame.resize((160, 100), Image.Resampling.BOX)
+
+    def distance(a, b):
+        return sum(ImageStat.Stat(ImageChops.difference(a, b)).mean) / 3
+
+    def key(*codes):
+        lab["qmp"]("send-key", {"keys": [{"type": "qcode", "data": c} for c in codes], "hold-time": 30})
+
+    firsts, settles = [], []
+    with tempfile.TemporaryDirectory(dir=lab["STATE"]) as temp:
+        path = Path(temp) / "frame.ppm"
+        for _ in range(5):
+            base = capture(path)
+            sent = time.monotonic()
+            key("meta_l")
+            frames = []
+            while time.monotonic() - sent < 1.5:
+                frames.append((time.monotonic() - sent, capture(path)))
+            final = frames[-1][1]
+            changed = next((t for t, f in frames if distance(base, f) > 1.0), None)
+            settled = next((t for t, f in frames if distance(final, f) < 0.4), None)
+            if changed is None or distance(base, final) < 3:
+                raise RuntimeError("The overview did not open after Super")
+            firsts.append(changed * 1000)
+            settles.append(settled * 1000)
+            key("esc")
+            time.sleep(1.0)
+
+    results = {
+        "pss_mib": total_pss,
+        "idle_cpu_percent": total_cpu,
+        "wakeups_per_second": total_wake,
+        "overview_first_ms": statistics.median(firsts),
+        "overview_settled_ms": statistics.median(settles),
+    }
+    print(f"Stillo {session} session, {len(rows)} processes, idle window {elapsed:.0f} s")
+    print(f"{'process':<28}{'PSS MiB':>9}{'CPU %':>8}{'wake/s':>9}")
+    for comm, pss, cpu, wake in rows[:15]:
+        print(f"{comm:<28}{pss:>9.1f}{cpu:>8.2f}{wake:>9.1f}")
+    print()
+    failed = []
+    for name, value in results.items():
+        verdict = "ok" if value <= BUDGETS[name] else "OVER"
+        if verdict == "OVER":
+            failed.append(name)
+        print(f"{name:<22}{value:>10.1f}  budget {BUDGETS[name]:>6}  {verdict}")
+    print("Overview samples are screen dumps, so latency includes up to one dump interval (about 15-40 ms).")
+    if failed and enforce:
+        raise SystemExit("Over budget: " + ", ".join(failed))
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--idle", type=float, default=30, help="idle window in seconds (default 30)")
+    parser.add_argument("--report-only", action="store_true", help="print the numbers without failing")
+    args = parser.parse_args()
+    run(args.idle, not args.report_only)

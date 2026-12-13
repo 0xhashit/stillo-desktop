@@ -1,0 +1,38 @@
+#!/bin/bash
+# Check an actual logged-in desktop, including its display socket and guest GPU.
+set -eu
+test -f /var/lib/cloud/fagran-provisioned
+backend=$(cat /run/fagran-lab/backend)
+desktop=$(cat /run/fagran-lab/desktop)
+sid=""
+for candidate in $(loginctl show-user tester -p Sessions --value); do
+    if [[ $(loginctl show-session "$candidate" -p Seat --value) == seat0 &&
+          $(loginctl show-session "$candidate" -p Active --value) == yes ]]; then
+        sid=$candidate
+        break
+    fi
+done
+test -n "$sid"
+process=stillo-core
+pgrep -u "$(id -u)" -x stillo-shell >/dev/null
+pid=$(pgrep -u "$(id -u)" -x "$process" | head -1)
+test -n "$pid"
+tr '\000' ' ' < "/proc/$pid/cmdline" | grep -q -- "--backend $backend"
+export XDG_RUNTIME_DIR="/run/user/$(id -u)"
+export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
+if [[ "$backend" == wayland ]]; then
+    for socket in "$XDG_RUNTIME_DIR"/wayland-*; do
+        if [[ -S "$socket" ]]; then export WAYLAND_DISPLAY="${socket##*/}"; break; fi
+    done
+    wayland-info > /dev/null 2>&1
+else
+    while IFS= read -r -d '' variable; do
+        case "$variable" in DISPLAY=*|XAUTHORITY=*) export "$variable" ;; esac
+    done < "/proc/$pid/environ"
+    xprop -root _NET_SUPPORTING_WM_CHECK | grep -q 'window id'
+fi
+test -c /dev/dri/card0 || test -c /dev/dri/card1
+printf 'Desktop=%s Backend=%s User=%s Session=%s Process=%s\n' "$desktop" "$backend" "$USER" "$sid" "$process"
+for status in /sys/class/drm/card*-*/status; do
+    if [[ -f "$status" ]]; then printf '%s %s\n' "$(basename "$(dirname "$status")")" "$(cat "$status")"; fi
+done
