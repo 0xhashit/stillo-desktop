@@ -2,7 +2,7 @@
 Name=Install Stillo
 Comment=Install Stillo on this computer
 Exec=stillo-installer
-Icon=stillo
+Icon=org.stillo.Installer
 Terminal=false
 Type=Application
 Categories=System;

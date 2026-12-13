@@ -20,3 +20,4 @@ executable('stillo-settings', ['settings.c', 'network.c', 'network-details.c', '
   install: true)
 install_data('settings.css', install_dir: settings_data)
 install_data('org.stillo.Settings.desktop', install_dir: get_option('datadir') / 'applications')
+install_data('org.stillo.Settings.svg', install_dir: get_option('datadir') / 'icons/hicolor/scalable/apps')

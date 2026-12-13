@@ -16,4 +16,5 @@ executable('stillo-screenshot', ['main.c', 'capture.c', 'overlay.c', 'output.c',
                  meson.get_compiler('c').find_library('m', required: false)],
   install: true)
 install_data('org.stillo.Screenshot.desktop', install_dir: get_option('datadir') / 'applications')
+install_data('org.stillo.Screenshot.svg', install_dir: get_option('datadir') / 'icons/hicolor/scalable/apps')
 install_data('org.stillo.screenshot.gschema.xml', install_dir: get_option('datadir') / 'glib-2.0/schemas')

@@ -12,3 +12,4 @@ executable(
 )
 install_data('installer.css', 'world.map', install_dir: installer_share)
 install_data('org.stillo.Installer.desktop', install_dir: get_option('datadir') / 'applications')
+install_data('org.stillo.Installer.svg', install_dir: get_option('datadir') / 'icons/hicolor/scalable/apps')

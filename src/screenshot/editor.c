@@ -720,7 +720,7 @@ void shot_editor_open(GApplication *app, const char *path) {
 
     e->window = gtk_application_window_new(GTK_APPLICATION(app));
     gtk_style_context_add_class(gtk_widget_get_style_context(e->window), "fg-shot-editor");
-    gtk_window_set_icon_name(GTK_WINDOW(e->window), "applets-screenshooter");
+    gtk_window_set_icon_name(GTK_WINDOW(e->window), "org.stillo.Screenshot");
     GtkWidget *header = gtk_header_bar_new();
     gtk_header_bar_set_show_close_button(GTK_HEADER_BAR(header), TRUE);
     gtk_header_bar_set_title(GTK_HEADER_BAR(header), "Markup");

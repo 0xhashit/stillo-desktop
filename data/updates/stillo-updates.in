@@ -703,7 +703,7 @@ cmd_notify() {
     local answer
     case $kind in
         restart)
-            answer=$(notify-send --app-name="Software Update" --icon=system-software-update --urgency=low \
+            answer=$(notify-send --app-name="Software Update" --icon=org.stillo.Updates --urgency=low \
                 --hint=string:desktop-entry:org.stillo.Settings --wait \
                 --action=default="Open Software Update" --action=restart="Restart Now" --action=later="Later" \
                 "$title" "$body")
@@ -711,7 +711,7 @@ cmd_notify() {
             [[ $answer == default ]] && exec stillo-settings --page software-update
             ;;
         *)
-            answer=$(notify-send --app-name="Software Update" --icon=system-software-update --urgency=low \
+            answer=$(notify-send --app-name="Software Update" --icon=org.stillo.Updates --urgency=low \
                 --hint=string:desktop-entry:org.stillo.Settings --wait \
                 --action=default="Open Software Update" --action=open="Open Software Update" "$title" "$body")
             [[ $answer == open || $answer == default ]] && exec stillo-settings --page software-update

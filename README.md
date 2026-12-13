@@ -1,3 +1,5 @@
+<img src="docs/readme/icon.svg" width="96" height="96" alt="">
+
 # Stillo
 
 Stillo is a lightweight Linux desktop written in C17: a native Xorg window manager, a native Wayland compositor (wlroots 0.20) and a GTK shell, with a Mission Control style Super overview, smooth optional motion, a dock, quick settings and plugins that survive upgrades.

@@ -17,7 +17,7 @@ pkgbase=stillo
 # stillo-apps installs the desktop with every Stillo app at once (it holds no files of its own); Stillo Linux has it.
 pkgname=(stillo stillo-terminal stillo-files stillo-greeter stillo-calendar stillo-updates stillo-agent stillo-drivers stillo-monitor stillo-backup
          stillo-apps)
-pkgver=0.1.0.r20261213.113856
+pkgver=0.1.0.r20261213.121225
 pkgrel=1
 pkgdesc='Lightweight desktop with a native Xorg window manager, a Wayland compositor and a GTK shell'
 arch=('x86_64')
@@ -118,16 +118,19 @@ _greeter_files=(
 _terminal_files=(
   usr/bin/stillo-terminal usr/share/applications/org.stillo.Terminal.desktop
   usr/share/glib-2.0/schemas/org.stillo.terminal.gschema.xml usr/share/stillo-terminal
+  usr/share/icons/hicolor/scalable/apps/org.stillo.Terminal.svg
 )
 # What belongs to the file manager.
 _files_files=(
   usr/bin/stillo-files usr/share/applications/org.stillo.Files.desktop
   usr/share/glib-2.0/schemas/org.stillo.files.gschema.xml usr/share/stillo-files
+  usr/share/icons/hicolor/scalable/apps/org.stillo.Files.svg
 )
 # What belongs to the System Monitor.
 _monitor_files=(
   usr/bin/stillo-monitor usr/share/applications/org.stillo.Monitor.desktop
   usr/share/glib-2.0/schemas/org.stillo.monitor.gschema.xml
+  usr/share/icons/hicolor/scalable/apps/org.stillo.Monitor.svg
 )
 # What belongs to calendar sync.
 _calendar_files=(
@@ -142,17 +145,18 @@ _drivers_files=(
   usr/lib/systemd/user/stillo-drivers-notify.service usr/lib/systemd/user/stillo-drivers-notify.path
   usr/share/libalpm/hooks/97-stillo-drivers.hook usr/share/polkit-1/actions/org.stillo.drivers.policy
   usr/share/applications/org.stillo.Drivers.desktop etc/stillo/drivers.conf
+  usr/share/icons/hicolor/scalable/apps/org.stillo.Drivers.svg
 )
 _agent_files=(
   usr/bin/stillo-agent usr/lib/stillo/stillo-agent-vosk
   usr/share/applications/org.stillo.Agent.desktop usr/share/dbus-1/services/org.stillo.Agent.service
   usr/share/glib-2.0/schemas/org.stillo.agent.gschema.xml
-  usr/share/icons/hicolor/scalable/apps/stillo-agent.svg usr/share/icons/hicolor/scalable/status/stillo-agent-symbolic.svg
+  usr/share/icons/hicolor/scalable/apps/org.stillo.Agent.svg usr/share/icons/hicolor/scalable/status/stillo-agent-symbolic.svg
 )
 # What belongs to Backups (file backups with restic, and system restore points before updates).
 _backup_files=(
   usr/bin/stillo-backup usr/lib/stillo/stillo-backup-helper
-  usr/share/applications/org.stillo.Backup.desktop usr/share/icons/hicolor/scalable/apps/stillo-backup.svg
+  usr/share/applications/org.stillo.Backup.desktop usr/share/icons/hicolor/scalable/apps/org.stillo.Backup.svg
   usr/share/stillo/backup.css usr/share/polkit-1/actions/org.stillo.backup.policy
   usr/share/libalpm/hooks/05-stillo-restore-point.hook
   usr/share/libalpm/hooks/05-stillo-restore-point-remove.hook usr/lib/systemd/system/stillo-backup-rollback.service
@@ -166,6 +170,7 @@ _updates_files=(
   usr/lib/systemd/user/stillo-updates-notify.path usr/lib/systemd/user/stillo-updates-notify.timer
   usr/share/libalpm/hooks/95-stillo-boot-entries.hook usr/share/libalpm/hooks/96-stillo-restart-check.hook
   usr/share/polkit-1/actions/org.stillo.updates.policy etc/stillo/updates.conf
+  usr/share/icons/hicolor/scalable/apps/org.stillo.Updates.svg
 )
 
 package_stillo() {

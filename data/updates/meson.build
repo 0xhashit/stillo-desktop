@@ -23,3 +23,4 @@ endforeach
 configure_file(input: 'org.stillo.updates.policy.in', output: 'org.stillo.updates.policy', configuration: updates_conf,
                install: true, install_dir: get_option('datadir') / 'polkit-1/actions')
 install_data('updates.conf', install_dir: get_option('sysconfdir') / 'stillo')
+install_data('org.stillo.Updates.svg', install_dir: get_option('datadir') / 'icons/hicolor/scalable/apps')

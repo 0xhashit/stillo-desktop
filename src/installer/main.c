@@ -2128,7 +2128,7 @@ static void build_window(GtkWidget *win, gboolean use_titlebar) {
     window = win;
     gtk_window_set_title(GTK_WINDOW(win), "Install Stillo");
     gtk_window_set_default_size(GTK_WINDOW(win), 1080, 760);
-    gtk_window_set_icon_name(GTK_WINDOW(win), "stillo");
+    gtk_window_set_icon_name(GTK_WINDOW(win), "org.stillo.Installer");
     style(win, "fg-installer");
     g_signal_connect(win, "draw", G_CALLBACK(draw_backdrop), NULL);
     g_signal_connect(win, "delete-event", G_CALLBACK(on_delete), NULL);

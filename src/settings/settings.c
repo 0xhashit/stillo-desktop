@@ -1045,7 +1045,7 @@ static void create_window(GtkApplication *app) {
     int lab_w = 0, lab_h = 0;
     if (g_getenv("STILLO_SETTINGS_SIZE") && sscanf(g_getenv("STILLO_SETTINGS_SIZE"), "%dx%d", &lab_w, &lab_h) == 2)
         gtk_window_set_default_size(fg_settings_window, lab_w, lab_h);
-    gtk_window_set_icon_name(fg_settings_window, "preferences-system");
+    gtk_window_set_icon_name(fg_settings_window, "org.stillo.Settings");
     g_signal_connect(fg_settings_window, "destroy", G_CALLBACK(closed), NULL);
     GtkWidget *bar = gtk_header_bar_new();
     gtk_header_bar_set_show_close_button(GTK_HEADER_BAR(bar), TRUE);

@@ -174,7 +174,7 @@ void shot_notify(const char *summary, const char *body) {
     g_variant_builder_add(&hints, "{sv}", "desktop-entry", g_variant_new_string("org.stillo.Screenshot"));
     g_dbus_connection_call(bus, "org.freedesktop.Notifications", "/org/freedesktop/Notifications",
         "org.freedesktop.Notifications", "Notify",
-        g_variant_new("(susss@asa{sv}i)", "Screenshot", 0u, "applets-screenshooter", summary, body ? body : "",
+        g_variant_new("(susss@asa{sv}i)", "Screenshot", 0u, "org.stillo.Screenshot", summary, body ? body : "",
                       g_variant_new_strv(NULL, 0), &hints, -1),
         NULL, G_DBUS_CALL_FLAGS_NONE, -1, NULL, NULL, NULL);
     /* The tool often exits right after a failure: send the message before it goes. */
