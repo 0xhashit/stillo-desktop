@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+# Create the key that signs Stillo's pacman repository. Run it once, by hand.
+#
+#   packaging/repo/make-key "Stillo Package Signing <packages@stillo.org>"
+#
+# The secret key lives only in its own GnuPG folder, $STILLO_REPO_GNUPGHOME (default
+# ~/.local/share/stillo-repo/gnupg, mode 700), not in your everyday keyring. gpg asks for a passphrase.
+# GnuPG also writes a revocation certificate to $STILLO_REPO_GNUPGHOME/openpgp-revocs.d/.
+# Back up that whole folder somewhere offline: losing it means a new key and every user re-importing.
+#
+# The public half is written into packaging/repo/keyring/ (stillo.gpg, stillo-trusted, stillo-revoked),
+# which the stillo-keyring package installs for pacman-key --populate stillo. Those files are public.
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+uid=${1:?usage: make-key \"Name <email>\"}
+export GNUPGHOME=${STILLO_REPO_GNUPGHOME:-$HOME/.local/share/stillo-repo/gnupg}
+if [[ -e $GNUPGHOME/pubring.kbx ]] && gpg --list-secret-keys --with-colons 2>/dev/null | grep -q '^sec'; then
+    echo "A signing key already exists in $GNUPGHOME:" >&2
+    gpg --list-secret-keys >&2
+    exit 1
+fi
+mkdir -p "$GNUPGHOME"; chmod 700 "$GNUPGHOME"
+# Signing only, ed25519, valid 3 years (extend it with gpg --quick-set-expire before it runs out).
+gpg --quick-generate-key "$uid" ed25519 sign 3y
+fpr=$(gpg --list-secret-keys --with-colons | awk -F: '/^fpr/ {print $10; exit}')
+gpg --export "$fpr" > "$here/keyring/stillo.gpg"
+gpg --armor --export "$fpr" > "$here/keyring/stillo.asc"
+printf '%s:4:\n' "$fpr" > "$here/keyring/stillo-trusted"
+: > "$here/keyring/stillo-revoked"
+echo
+echo "Signing key $fpr"
+echo "  secret key and revocation certificate: $GNUPGHOME  (back it up offline)"
+echo "  public key: $here/keyring/stillo.gpg and stillo.asc"
+echo "Set STILLO_REPO_KEY=$fpr for build-repo (or leave it unset: build-repo uses the only key there)."

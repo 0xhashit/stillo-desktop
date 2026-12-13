@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+# Get the AUR package folders ready to commit: fill in the license and maintainer, set each -git package's
+# pkgver to the newest commit of its repository and write .SRCINFO. Pushes nothing.
+#
+#   packaging/aur/refresh                                   # pkgver + .SRCINFO only
+#   packaging/aur/refresh --license GPL-3.0-or-later --email you@example.org
+#
+# pkgver comes from the checkouts in $STILLO_REPOS_DIR (default ~/source/stillo-repos), which must match what is
+# pushed to GitHub. Run it after every push, before committing to the AUR.
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+repos=${STILLO_REPOS_DIR:-$HOME/source/stillo-repos}
+license= email=
+while (($#)); do
+  case $1 in
+    --license) license=$2; shift 2 ;;
+    --email) email=$2; shift 2 ;;
+    *) echo "unknown option $1" >&2; exit 2 ;;
+  esac
+done
+
+for dir in "$here"/*/; do
+  dir=${dir%/}; pb="$dir/PKGBUILD"
+  [[ -n $license ]] && sed -i "s/STILLO_LICENSE/$license/" "$pb"
+  [[ -n $email ]] && sed -i "s/<MAINTAINER_EMAIL>/<$email>/" "$pb"
+  repo=$(sed -n 's/^_repo=//p' "$pb")
+  if [[ -n $repo ]]; then
+    co="$repos/$repo"
+    base=$(sed -n "s/^project('[^']*', *'c', *version: *'\([^']*\)'.*/\1/p" "$co/meson.build")
+    ver=$(printf '%s.r%s.g%s' "${base:-0}" "$(git -C "$co" rev-list --count HEAD)" "$(git -C "$co" rev-parse --short=7 HEAD)")
+    sed -i "s/^pkgver=.*/pkgver=$ver/" "$pb"
+  fi
+  (cd "$dir" && makepkg --printsrcinfo > .SRCINFO)
+  left=$(grep -lE 'STILLO_LICENSE|MAINTAINER_EMAIL' "$pb" || true)
+  printf '%-22s %s%s\n' "$(basename "$dir")" "$(sed -n 's/^pkgver=//p' "$pb")" "${left:+   (license or email still a placeholder)}"
+done

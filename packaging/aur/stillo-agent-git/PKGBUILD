@@ -1,0 +1,44 @@
+# Maintainer: Mathias Enzensberger <MAINTAINER_EMAIL>
+# Builds the latest commit of https://github.com/0xhashit/stillo-agent
+
+pkgname=stillo-agent-git
+_repo=stillo-agent
+pkgver=0.1.0.r4.gab21af3
+pkgrel=1
+pkgdesc='Stillo Agent: an AI agent overlay (double tap of Shift) with Claude, ChatGPT and other models, approved local commands, sub-agents and projects'
+arch=('x86_64')
+url='https://stillo.org'
+license=('Apache-2.0')
+depends=(stillo gtk3 cairo pango gdk-pixbuf2 gtk-layer-shell webkit2gtk-4.1 libsoup3 json-glib libsecret glib2 wayland)
+makedepends=(git meson ninja pkgconf)
+optdepends=(
+  'claude-code: the Claude Code provider, which uses your own Claude sign-in'
+  'grim: screenshots of your screen as context, on Wayland'
+  'imagemagick: screenshots of your screen as context, on Xorg'
+  'xdotool: desktop control on Xorg (off unless you turn it on)'
+  'python: voice input with Vosk'
+  'libpulse: voice input (parecord records the microphone)'
+  'curl: downloading the Vosk voice model'
+  'gnome-keyring: keeps API keys (any Secret Service provider works)'
+)
+provides=("$_repo")
+conflicts=("$_repo")
+source=("$_repo::git+https://github.com/0xhashit/$_repo.git")
+sha256sums=('SKIP')
+
+pkgver() {
+  cd "$_repo"
+  local base
+  base=$(sed -n "s/^project('[^']*', *'c', *version: *'\([^']*\)'.*/\1/p" meson.build)
+  printf '%s.r%s.g%s' "${base:-0}" "$(git rev-list --count HEAD)" "$(git rev-parse --short=7 HEAD)"
+}
+
+build() {
+  arch-meson "$_repo" build
+  meson compile -C build
+}
+
+package() {
+  meson install -C build --destdir "$pkgdir" --no-rebuild
+  install -Dm644 "$_repo/NOTICE" "$pkgdir/usr/share/licenses/$pkgname/NOTICE"
+}

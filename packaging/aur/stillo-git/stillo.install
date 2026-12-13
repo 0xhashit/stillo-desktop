@@ -1,0 +1,3 @@
+post_install() {
+  echo ">> Stillo is installed. Choose Stillo or Stillo on Xorg on your login screen."
+}

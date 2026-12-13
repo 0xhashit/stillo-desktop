@@ -1,0 +1,18 @@
+post_install() {
+  systemd-tmpfiles --create /usr/lib/tmpfiles.d/stillo-greeter.conf >/dev/null 2>&1 || true
+  echo ">> Stillo's login screen is installed but not turned on. Your current login screen is unchanged."
+  echo ">> To use it from the next boot:   sudo stillo-greeter-setup enable"
+  echo ">> To go back (also from a text console, Ctrl+Alt+F3):   sudo stillo-greeter-setup disable"
+}
+
+post_upgrade() {
+  systemd-tmpfiles --create /usr/lib/tmpfiles.d/stillo-greeter.conf >/dev/null 2>&1 || true
+}
+
+pre_remove() {
+  # Removing the package while greetd still runs it would leave no login screen: switch back first.
+  if grep -qF 'stillo-greeter-session' /etc/greetd/config.toml 2>/dev/null; then
+    echo ">> Stillo's login screen is in use; switching back to the previous display manager first."
+    /usr/bin/stillo-greeter-setup disable || echo ">> Could not switch back: run  sudo systemctl enable gdm  before rebooting."
+  fi
+}

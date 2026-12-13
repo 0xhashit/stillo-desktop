@@ -1,0 +1,38 @@
+# Maintainer: Mathias Enzensberger <MAINTAINER_EMAIL>
+# Builds the latest commit of https://github.com/0xhashit/stillo-terminal
+
+pkgname=stillo-terminal-git
+_repo=stillo-terminal
+pkgver=0.1.0.r2.gddb8a17
+pkgrel=1
+pkgdesc='Stillo Terminal: tabs, splits, layouts, an overview of tabs and panes, a command palette and session restore'
+arch=('x86_64')
+url='https://stillo.org'
+license=('Apache-2.0')
+depends=(gtk3 'vte3>=0.78' glib2 cairo pango at-spi2-core wayland)
+makedepends=(git meson ninja pkgconf)
+optdepends=(
+  'stillo: Settings > Terminal, and the clipboard history button'
+  'inter-font: the font of the window around the text'
+)
+provides=("$_repo")
+conflicts=("$_repo")
+source=("$_repo::git+https://github.com/0xhashit/$_repo.git")
+sha256sums=('SKIP')
+
+pkgver() {
+  cd "$_repo"
+  local base
+  base=$(sed -n "s/^project('[^']*', *'c', *version: *'\([^']*\)'.*/\1/p" meson.build)
+  printf '%s.r%s.g%s' "${base:-0}" "$(git rev-list --count HEAD)" "$(git rev-parse --short=7 HEAD)"
+}
+
+build() {
+  arch-meson "$_repo" build
+  meson compile -C build
+}
+
+package() {
+  meson install -C build --destdir "$pkgdir" --no-rebuild
+  install -Dm644 "$_repo/NOTICE" "$pkgdir/usr/share/licenses/$pkgname/NOTICE"
+}

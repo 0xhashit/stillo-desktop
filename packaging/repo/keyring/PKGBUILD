@@ -1,0 +1,17 @@
+# Maintainer: Mathias Enzensberger <MAINTAINER_EMAIL>
+# The public key that signs the [stillo] pacman repository. Built by packaging/repo/build-repo.
+
+pkgname=stillo-keyring
+pkgver=20261213
+pkgrel=1
+pkgdesc='Key that signs the Stillo pacman repository'
+arch=('any')
+url='https://stillo.org'
+license=('CC0-1.0')
+install=stillo-keyring.install
+source=(stillo.gpg stillo-trusted stillo-revoked)
+sha256sums=('SKIP' 'SKIP' 'SKIP')
+
+package() {
+  install -Dm644 -t "$pkgdir/usr/share/pacman/keyrings" stillo.gpg stillo-trusted stillo-revoked
+}

@@ -1,0 +1,18 @@
+pkgbase = stillo-desktop
+	pkgdesc = The Stillo desktop with all its apps: Terminal, Files, System Monitor, Backups, Drivers, Calendar sync and Agent
+	pkgver = 0.1.0
+	pkgrel = 1
+	url = https://stillo.org
+	arch = any
+	license = Apache-2.0
+	depends = stillo
+	depends = stillo-terminal
+	depends = stillo-files
+	depends = stillo-monitor
+	depends = stillo-backup
+	depends = stillo-drivers
+	depends = stillo-calendar
+	depends = stillo-agent
+	optdepends = stillo-greeter: the Stillo login screen (turned on with stillo-greeter-setup enable)
+
+pkgname = stillo-desktop

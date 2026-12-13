@@ -1,0 +1,154 @@
+# Maintainer: Mathias Enzensberger <MAINTAINER_EMAIL>
+# Builds the latest commit of https://github.com/0xhashit/stillo-desktop
+
+pkgbase=stillo-git
+_repo=stillo-desktop
+# stillo-greeter-git (the login screen) and stillo-calendar-git (calendar sync) are optional and come out of
+# the same build. Stillo Linux's updater (stillo-updates) is left out: it belongs to the Stillo Linux image.
+pkgname=(stillo-git stillo-greeter-git stillo-calendar-git)
+pkgver=0.1.0.r7.g6ba724c
+pkgrel=1
+pkgdesc='Lightweight desktop with a native Xorg window manager, a Wayland compositor and a GTK shell'
+arch=('x86_64')
+url='https://stillo.org'
+license=('Apache-2.0')
+depends=(
+  # compositor and window manager
+  wlroots0.20 wayland libinput libxkbcommon libxcb xcb-util-keysyms xcb-util-wm
+  cairo pango pixman glib2 gdk-pixbuf2 librsvg xorg-xwayland
+  libx11 libxrandr libxcomposite libxrender libxdamage libxtst libxext libxfixes
+  # shell, settings and tray
+  gtk3 at-spi2-core gtk-layer-shell libnm libayatana-appindicator libdbusmenu-glib libdbusmenu-gtk3 json-glib
+  # macOS .heic dynamic wallpapers
+  libheif
+  # Settings > Users
+  accountsservice libxcrypt gstreamer gst-plugins-base-libs
+  # session services
+  dbus dconf gsettings-desktop-schemas dunst networkmanager libpulse
+  xdg-desktop-portal xdg-desktop-portal-gtk 'xdg-desktop-portal-wlr>=0.8' polkit-gnome
+  # Settings > Displays
+  wlr-randr xorg-xrandr
+  wl-clipboard
+  # saved passwords and SSH keys
+  gnome-keyring gcr-4 libsecret
+  # locking
+  pam libxkbcommon-x11 swaylock i3lock
+  # fonts and icons
+  inter-font ttf-dejavu papirus-icon-theme
+)
+# The login screen and calendar sync build only when their libraries are there, so they are all listed here.
+makedepends=(git meson ninja pkgconf wayland-protocols python
+             gnome-online-accounts libgoa gtk4 libadwaita libsoup3 libxml2 libical)
+source=("$_repo::git+https://github.com/0xhashit/$_repo.git")
+sha256sums=('SKIP')
+
+pkgver() {
+  cd "$_repo"
+  local base
+  base=$(sed -n "s/^project('[^']*', *'c', *version: *'\([^']*\)'.*/\1/p" meson.build)
+  printf '%s.r%s.g%s' "${base:-0}" "$(git rev-list --count HEAD)" "$(git rev-parse --short=7 HEAD)"
+}
+
+build() {
+  arch-meson "$_repo" build
+  meson compile -C build
+}
+
+# What belongs to the login screen, to calendar sync and to Stillo Linux's updater; everything else is the desktop.
+_greeter_files=(
+  usr/lib/stillo/stillo-greeter usr/lib/stillo/stillo-greeter-compositor usr/lib/stillo/stillo-greeter-config
+  usr/lib/stillo/stillo-greeter-run usr/lib/stillo/stillo-greeter-x11
+  usr/bin/stillo-greeter-session usr/bin/stillo-greeter-setup
+  usr/share/stillo/greeter usr/share/polkit-1/actions/org.stillo.greeter.policy
+  usr/lib/tmpfiles.d/stillo-greeter.conf etc/stillo/greeter.conf etc/pam.d/stillo-greeter
+)
+_calendar_files=(
+  usr/lib/stillo/stillo-calendar usr/lib/stillo/stillo-online-accounts
+  usr/share/dbus-1/services/org.stillo.Calendar.service
+)
+_updates_files=(
+  usr/lib/stillo/stillo-updates usr/lib/systemd/system/stillo-updates.service usr/lib/systemd/system/stillo-updates.timer
+  usr/lib/systemd/system/stillo-updates-mark.service usr/lib/systemd/user/stillo-updates-notify.service
+  usr/lib/systemd/user/stillo-updates-notify.path usr/lib/systemd/user/stillo-updates-notify.timer
+  usr/share/libalpm/hooks/95-stillo-boot-entries.hook usr/share/libalpm/hooks/96-stillo-restart-check.hook
+  usr/share/polkit-1/actions/org.stillo.updates.policy etc/stillo/updates.conf
+  usr/share/icons/hicolor/scalable/apps/org.stillo.Updates.svg
+)
+
+# Installs everything once, then copies one part's files into its package.
+_notice() {
+  install -Dm644 "$srcdir/$_repo/NOTICE" "$pkgdir/usr/share/licenses/$1/NOTICE"
+}
+
+_install_part() {
+  local root="$srcdir/root" f
+  [[ -d $root ]] || meson install -C "$srcdir/build" --destdir "$root" --no-rebuild >/dev/null
+  for f in "$@"; do
+    install -d "$pkgdir/$(dirname "$f")"
+    cp -a "$root/$f" "$pkgdir/$f"
+  done
+}
+
+package_stillo-git() {
+  _notice stillo-git
+  depends+=(stillo-terminal)
+  optdepends=(
+    'stillo-files: the file manager'
+    'stillo-monitor: System Monitor, opened from the Resource Monitor in the top bar'
+    'gst-plugins-good: taking a profile picture with the camera in Settings > Users'
+    'gjs: plugins written in JavaScript, such as Calculator, Focus Timer, Emoji and World Clock'
+    'python-gobject: plugins written in Python, such as Clipboard History, Media Controls, Weather and Keep Awake'
+    'wf-recorder: screen recordings on Wayland'
+    'ffmpeg: screen recordings on Xorg, and the first frame shown for a recording'
+    'libcanberra: the shutter sound of screenshots'
+    'xclip: copying from plugins on Xorg'
+    'github-cli: account switching in the GitHub Accounts plugin'
+    'grim: screenshots on Wayland when stillo-screenshot is missing'
+    'xcompmgr: on Xorg, a see-through dock with magnification, and translucent panels'
+    'valent: phone integration (KDE Connect protocol): notifications, clipboard sync, files, battery'
+  )
+  license=('Apache-2.0' 'LGPL-2.1-or-later')
+  provides=(stillo)
+  conflicts=(stillo)
+  backup=('etc/xdg/xdg-desktop-portal-wlr/Stillo' 'etc/pam.d/stillo-lock')
+  install=stillo.install
+  meson install -C "$srcdir/build" --destdir "$pkgdir" --no-rebuild
+  local f
+  for f in "${_greeter_files[@]}" "${_calendar_files[@]}" "${_updates_files[@]}"; do rm -rf "${pkgdir:?}/$f"; done
+  rmdir "$pkgdir/usr/share/dbus-1/services" "$pkgdir/usr/share/dbus-1" 2>/dev/null || true
+  rmdir "$pkgdir/usr/share/polkit-1/actions" "$pkgdir/usr/share/polkit-1" "$pkgdir/usr/lib/tmpfiles.d" 2>/dev/null || true
+  rmdir "$pkgdir/usr/lib/systemd/system" "$pkgdir/usr/lib/systemd/user" "$pkgdir/usr/lib/systemd" \
+        "$pkgdir/usr/share/libalpm/hooks" "$pkgdir/usr/share/libalpm" 2>/dev/null || true
+}
+
+package_stillo-greeter-git() {
+  _notice stillo-greeter-git
+  pkgdesc='Stillo login screen: a greetd greeter with a small kiosk compositor (optional; does not replace your display manager by itself)'
+  depends=(stillo greetd greetd-agreety wlroots0.20 wayland libinput libxkbcommon gtk3 at-spi2-core gtk-layer-shell json-glib
+           glib2 cairo pango gdk-pixbuf2 dbus polkit inter-font papirus-icon-theme)
+  optdepends=(
+    'accountsservice: names and pictures in the list of people'
+    'xorg-server: X11 sessions (Stillo on Xorg and others) from the login screen'
+    'xorg-xinit: X11 sessions from the login screen'
+    'xorg-xauth: X11 sessions from the login screen'
+    'orca: screen reader at the login screen'
+    'wvkbd: on-screen keyboard at the login screen'
+    'fprintd: fingerprint login (add pam_fprintd to /etc/pam.d/stillo-greeter)'
+    'gnome-keyring: unlocks saved passwords with the login password'
+  )
+  provides=(stillo-greeter)
+  conflicts=(stillo-greeter)
+  backup=('etc/stillo/greeter.conf' 'etc/pam.d/stillo-greeter')
+  install=stillo-greeter.install
+  _install_part "${_greeter_files[@]}"
+}
+
+package_stillo-calendar-git() {
+  _notice stillo-calendar-git
+  pkgdesc='Stillo calendar sync: events of Google and Microsoft 365 accounts (signed in through GNOME Online Accounts) in the top bar, with reminders'
+  depends=(stillo gnome-online-accounts libgoa gtk4 libadwaita glib2 libsoup3 json-glib libxml2 libical)
+  optdepends=('gnome-keyring: keeps the account sign-ins (any Secret Service provider works)')
+  provides=(stillo-calendar)
+  conflicts=(stillo-calendar)
+  _install_part "${_calendar_files[@]}"
+}

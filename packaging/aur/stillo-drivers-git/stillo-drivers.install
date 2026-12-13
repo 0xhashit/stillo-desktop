@@ -1,0 +1,11 @@
+# Arch packages do not turn services on by themselves; these lines say how to.
+post_install() {
+  echo ">> Hardware check at boot and daily:  sudo systemctl enable --now stillo-drivers-scan.timer"
+  echo ">> Driver notices when you sign in:   sudo systemctl --global enable stillo-drivers-notify.path"
+}
+
+pre_remove() {
+  systemctl disable --now stillo-drivers-scan.service stillo-drivers-scan.timer >/dev/null 2>&1
+  systemctl --global disable stillo-drivers-notify.path >/dev/null 2>&1
+  true
+}

@@ -1,0 +1,26 @@
+pkgbase = stillo-terminal-git
+	pkgdesc = Stillo Terminal: tabs, splits, layouts, an overview of tabs and panes, a command palette and session restore
+	pkgver = 0.1.0.r2.gddb8a17
+	pkgrel = 1
+	url = https://stillo.org
+	arch = x86_64
+	license = Apache-2.0
+	makedepends = git
+	makedepends = meson
+	makedepends = ninja
+	makedepends = pkgconf
+	depends = gtk3
+	depends = vte3>=0.78
+	depends = glib2
+	depends = cairo
+	depends = pango
+	depends = at-spi2-core
+	depends = wayland
+	optdepends = stillo: Settings > Terminal, and the clipboard history button
+	optdepends = inter-font: the font of the window around the text
+	provides = stillo-terminal
+	conflicts = stillo-terminal
+	source = stillo-terminal::git+https://github.com/0xhashit/stillo-terminal.git
+	sha256sums = SKIP
+
+pkgname = stillo-terminal-git

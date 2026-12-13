@@ -1,0 +1,26 @@
+#!/bin/sh
+# Stillo puts this directory first in the session PATH. Each name linked to this script is a
+# password manager that hides its memory from other processes (prctl PR_SET_DUMPABLE 0, e.g.
+# Bitwarden's libprocess_isolation.so). xdg-desktop-portal then cannot read /proc/PID/root and
+# refuses every portal call from it with AccessDenied, so "Choose File" silently does nothing.
+# Asking Electron for an impossible FileChooser portal version makes it open GTK's own file
+# dialog in-process instead. The app's memory protection stays on.
+name=${0##*/}
+self_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+real=
+old_ifs=$IFS
+IFS=:
+for dir in $PATH; do
+    [ -n "$dir" ] || continue
+    [ "$(CDPATH= cd -- "$dir" 2>/dev/null && pwd)" = "$self_dir" ] && continue
+    if [ -x "$dir/$name" ] && [ ! -d "$dir/$name" ]; then
+        real=$dir/$name
+        break
+    fi
+done
+IFS=$old_ifs
+if [ -z "$real" ]; then
+    echo "$name: not installed" >&2
+    exit 127
+fi
+exec "$real" --xdg-portal-required-version=999 "$@"

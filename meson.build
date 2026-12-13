@@ -94,6 +94,7 @@ endif
 subdir('data/themes')
 subdir('data/examples')
 subdir('data/defaults')
+subdir('data/app-launchers')
 subdir('data/browser-policies')
 subdir('data/updates')
 if fs.is_file('data/drivers/meson.build')

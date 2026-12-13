@@ -507,6 +507,14 @@ int main(int argc, char **argv) {
     g_autofree char *config_dirs = g_strconcat(banners, ":", wayland ? STILLO_CONFIG_DIR "-wayland:" : "",
         STILLO_CONFIG_DIR, ":", system_config && *system_config ? system_config : "/etc/xdg", NULL);
     g_setenv("XDG_CONFIG_DIRS", config_dirs, TRUE);
+    /* Launchers that fix apps the desktop cannot fix from outside come first in PATH (see
+     * data/app-launchers): password managers that hide their memory lose the file chooser portal. */
+    const char *launchers = STILLO_LIBDIR "/stillo/app-launchers";
+    const char *path = g_getenv("PATH");
+    if (g_file_test(launchers, G_FILE_TEST_IS_DIR) && (!path || !strstr(path, launchers))) {
+        g_autofree char *with = g_strconcat(launchers, ":", path && *path ? path : "/usr/local/bin:/usr/bin", NULL);
+        g_setenv("PATH", with, TRUE);
+    }
     g_setenv("DCONF_PROFILE", STILLO_DCONF_PROFILE, TRUE);
     /* "GNOME" second: Chromium, Electron (VS Code, Slack, Signal...) and other apps only use the Secret Service
      * (GNOME Keyring) on desktops they recognise, and otherwise keep passwords in plain text. Budgie and Pantheon

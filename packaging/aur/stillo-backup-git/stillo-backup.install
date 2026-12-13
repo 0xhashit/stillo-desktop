@@ -1,0 +1,11 @@
+# Arch packages do not turn services on by themselves; these lines say how to.
+post_install() {
+  echo ">> Scheduled file backups: systemctl --global enable stillo-backup.timer"
+  echo ">>   (it does nothing until a backup disk is chosen in Settings > Backup)"
+}
+
+pre_remove() {
+  systemctl --global disable stillo-backup.timer >/dev/null 2>&1
+  systemctl disable stillo-backup-rollback.service >/dev/null 2>&1
+  true
+}

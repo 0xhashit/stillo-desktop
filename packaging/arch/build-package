@@ -44,7 +44,7 @@ calendar=$(ls -t "$PKGDEST"/stillo-calendar-[0-9]*.pkg.tar.zst | head -n1)
 agent=$(ls -t "$PKGDEST"/stillo-agent-[0-9]*.pkg.tar.zst | head -n1)
 drivers=$(ls -t "$PKGDEST"/stillo-drivers-[0-9]*.pkg.tar.zst | head -n1)
 backup=$(ls -t "$PKGDEST"/stillo-backup-[0-9]*.pkg.tar.zst | head -n1)
-apps=$(ls -t "$PKGDEST"/stillo-apps-[0-9]*.pkg.tar.zst | head -n1)
+apps=$(ls -t "$PKGDEST"/stillo-desktop-[0-9]*.pkg.tar.zst | head -n1)
 if command -v namcap >/dev/null; then
   echo "== namcap PKGBUILD"; namcap PKGBUILD || true
   echo "== namcap $(basename "$pkg")"; namcap "$pkg" || true
@@ -67,7 +67,7 @@ ls -t "$PKGDEST"/stillo-calendar-[0-9]*.pkg.tar.zst | tail -n +4 | xargs -r rm -
 ls -t "$PKGDEST"/stillo-agent-[0-9]*.pkg.tar.zst | tail -n +4 | xargs -r rm -f
 ls -t "$PKGDEST"/stillo-drivers-[0-9]*.pkg.tar.zst | tail -n +4 | xargs -r rm -f
 ls -t "$PKGDEST"/stillo-backup-[0-9]*.pkg.tar.zst | tail -n +4 | xargs -r rm -f
-ls -t "$PKGDEST"/stillo-apps-[0-9]*.pkg.tar.zst | tail -n +4 | xargs -r rm -f
+ls -t "$PKGDEST"/stillo-desktop-[0-9]*.pkg.tar.zst | tail -n +4 | xargs -r rm -f
 echo
 echo "Built $pkg"
 echo "  and $terminal (the terminal; the desktop needs it)"

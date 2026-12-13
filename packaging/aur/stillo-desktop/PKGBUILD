@@ -1,0 +1,12 @@
+# Maintainer: Mathias Enzensberger <MAINTAINER_EMAIL>
+
+pkgname=stillo-desktop
+pkgver=0.1.0
+pkgrel=1
+pkgdesc='The Stillo desktop with all its apps: Terminal, Files, System Monitor, Backups, Drivers, Calendar sync and Agent'
+arch=('any')
+url='https://stillo.org'
+license=('Apache-2.0')
+# Unversioned on purpose: each app updates on its own, and the -git packages provide these names.
+depends=(stillo stillo-terminal stillo-files stillo-monitor stillo-backup stillo-drivers stillo-calendar stillo-agent)
+optdepends=('stillo-greeter: the Stillo login screen (turned on with stillo-greeter-setup enable)')

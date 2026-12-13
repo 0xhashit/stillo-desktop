@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# Upload the repository build-repo made to stillo.org. Only from beast, with your own SSH key: there is no
+# CI token, deploy account or upload API, so nobody else can publish.
+#
+#   packaging/repo/publish            # shows what would change (rsync --dry-run)
+#   packaging/repo/publish --yes      # uploads
+#
+# Needs packaging/repo/publish.conf (not exported to any repository) with
+#   STILLO_REPO_DEST=<user>@<server>:/data/stillo-repo/      # the folder Coolify mounts at /srv/stillo-repo
+# Packages and signatures go first and the database last, so a client never sees a database that names a
+# package that is not there yet. Old files are deleted only after the new database is up.
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+out=${STILLO_REPO_OUT:-$HOME/.cache/stillo-repo/www}
+[[ -f $here/publish.conf ]] || { echo "Write $here/publish.conf first (see the top of this script)." >&2; exit 1; }
+# shellcheck source=/dev/null
+source "$here/publish.conf"
+: "${STILLO_REPO_DEST:?publish.conf must set STILLO_REPO_DEST}"
+src="$out/repo/"
+[[ -e $src/stillo/os/x86_64/stillo.db.tar.zst.sig ]] || { echo "No signed repository in $src; run build-repo." >&2; exit 1; }
+dry=(--dry-run); [[ ${1:-} == --yes ]] && dry=()
+rsync -av --chown=root:root --chmod=a+rX,go-w "${dry[@]}" --exclude='stillo.db*' --exclude='stillo.files*' "$src" "$STILLO_REPO_DEST"
+rsync -av --chown=root:root --chmod=a+rX,go-w "${dry[@]}" --links "$src" "$STILLO_REPO_DEST"
+rsync -av --chown=root:root --chmod=a+rX,go-w "${dry[@]}" --delete-after "$src" "$STILLO_REPO_DEST"
+[[ ${#dry[@]} -eq 0 ]] || echo "That was a dry run. Run with --yes to upload."

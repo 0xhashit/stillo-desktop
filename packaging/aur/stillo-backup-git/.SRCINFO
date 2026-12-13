@@ -1,0 +1,34 @@
+pkgbase = stillo-backup-git
+	pkgdesc = Stillo Backups: encrypted file backups on a schedule (restic) with a timeline to restore from, and system restore points before every update with rollback
+	pkgver = 0.1.0.r2.gfaaf225
+	pkgrel = 1
+	url = https://stillo.org
+	install = stillo-backup.install
+	arch = x86_64
+	license = Apache-2.0
+	makedepends = git
+	makedepends = meson
+	makedepends = ninja
+	makedepends = pkgconf
+	depends = stillo
+	depends = restic>=0.17
+	depends = rsync
+	depends = gtk3
+	depends = glib2
+	depends = json-glib
+	depends = libsecret
+	depends = polkit
+	depends = pacman
+	depends = systemd
+	depends = util-linux
+	optdepends = btrfs-progs: restore points as Btrfs snapshots when the system disk is Btrfs
+	optdepends = udisks2: mounting the backup disk by itself when it is plugged in
+	optdepends = gnome-keyring: keeps the backup password (any Secret Service provider works)
+	optdepends = libnotify: a notification when a scheduled backup fails
+	provides = stillo-backup
+	conflicts = stillo-backup
+	backup = etc/stillo/backup.conf
+	source = stillo-backup::git+https://github.com/0xhashit/stillo-backup.git
+	sha256sums = SKIP
+
+pkgname = stillo-backup-git

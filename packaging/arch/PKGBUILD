@@ -14,15 +14,17 @@ pkgbase=stillo
 # stillo-monitor, the System Monitor (processes, CPU, memory, GPU, disks and network), is its own package too.
 # stillo-backup, Backups (file backups and system restore points before updates), is optional; Settings shows
 # its Backup page only with it.
-# stillo-apps installs the desktop with every Stillo app at once (it holds no files of its own); Stillo Linux has it.
+# stillo-desktop installs the desktop with every Stillo app at once (it holds no files of its own); Stillo Linux has it.
+# It took over from stillo-apps (2026-12-13), which pacman swaps for it by itself.
 pkgname=(stillo stillo-terminal stillo-files stillo-greeter stillo-calendar stillo-updates stillo-agent stillo-drivers stillo-monitor stillo-backup
-         stillo-apps)
-pkgver=0.1.0.r20261213.160007
+         stillo-desktop)
+pkgver=0.1.0.r20261213.193641
 pkgrel=1
 pkgdesc='Lightweight desktop with a native Xorg window manager, a Wayland compositor and a GTK shell'
 arch=('x86_64')
 url='https://stillo.org'
-license=('custom:unknown')
+# Apache-2.0; NOTICE lists the few files under other licenses. The Apache text itself is in the licenses package.
+license=('Apache-2.0')
 # Stillo was called Fagran. It takes the fagran package's place; settings and plugins move over at the
 # first login (src/core/migrate.c), and plugins written for Fagran keep working.
 provides=('fagran')
@@ -173,7 +175,15 @@ _updates_files=(
   usr/share/icons/hicolor/scalable/apps/org.stillo.Updates.svg
 )
 
+# Every package ships NOTICE, as Apache-2.0 asks.
+_notice() {
+  install -Dm644 "$srcdir/stillo/NOTICE" "$pkgdir/usr/share/licenses/${FUNCNAME[1]#package_}/NOTICE"
+}
+
 package_stillo() {
+  # The generated Adwaita stylesheets stay under GTK's license.
+  license=('Apache-2.0' 'LGPL-2.1-or-later')
+  _notice
   # Installs programs, sessions, data, schemas and example plugins. Tests and
   # fixtures are build_by_default: false, so they are neither built nor installed.
   # The terminal is built here too but ships as stillo-terminal; it is not in the shared depends because
@@ -189,6 +199,7 @@ package_stillo() {
 }
 
 package_stillo-terminal() {
+  _notice
   pkgdesc='Stillo Terminal: tabs, splits, layouts, an overview of tabs and panes, a command palette and session restore'
   depends=(gtk3 'vte3>=0.78' glib2)
   optdepends=('stillo: Settings > Terminal, and the clipboard history button'
@@ -209,10 +220,11 @@ package_stillo-terminal() {
 }
 
 package_stillo-files() {
+  _notice
   pkgdesc='Stillo Files: a Finder-like file manager with a sidebar, tabs, grid, list and column views, Quick Look and network places'
-  depends=(gtk3 glib2 libarchive gvfs)
-  optdepends=('poppler-glib: the first page of PDFs in Quick Look'
-              'gvfs-smb: Windows shares (smb://) in Connect to Server and Network'
+  # stillo-files links poppler-glib directly, so it cannot start without it.
+  depends=(gtk3 glib2 libarchive poppler-glib gvfs)
+  optdepends=('gvfs-smb: Windows shares (smb://) in Connect to Server and Network'
               'gvfs-mtp: phones and cameras over USB'
               'gvfs-gphoto2: cameras over PTP'
               'gvfs-nfs: NFS shares'
@@ -234,19 +246,22 @@ package_stillo-files() {
   rm -rf "$root"
 }
 
-package_stillo-apps() {
+package_stillo-desktop() {
+  _notice
   pkgdesc='The Stillo desktop with all its apps: Terminal, Files, System Monitor, Backups, Drivers, Calendar sync and Agent'
   # Unversioned on purpose: one app can then be updated on its own without breaking this metapackage.
+  # A new app added here is installed by the next pacman -Syu.
   depends=(stillo stillo-terminal stillo-files stillo-monitor stillo-backup stillo-drivers stillo-calendar stillo-agent)
-  optdepends=()
-  provides=()
-  conflicts=()
-  replaces=()
+  optdepends=('stillo-greeter: the Stillo login screen (turned on with stillo-greeter-setup enable)')
+  provides=(stillo-apps)
+  conflicts=(stillo-apps)
+  replaces=(stillo-apps)
   backup=()
   install=
 }
 
 package_stillo-monitor() {
+  _notice
   pkgdesc='Stillo System Monitor: processes with search and end task, and live graphs of the processor, memory, graphics card, disks and network'
   depends=(gtk3 glib2 cairo pango)
   optdepends=('nvidia-utils: NVIDIA graphics card load, video memory, temperature and per-process use (NVML)'
@@ -269,6 +284,7 @@ package_stillo-monitor() {
 }
 
 package_stillo-greeter() {
+  _notice
   pkgdesc='Stillo login screen: a greetd greeter with a small kiosk compositor (optional; does not replace your display manager by itself)'
   depends=(stillo greetd greetd-agreety wlroots0.20 wayland libinput libxkbcommon gtk3 gtk-layer-shell json-glib
            glib2 cairo pango gdk-pixbuf2 dbus polkit inter-font papirus-icon-theme)
@@ -298,6 +314,7 @@ package_stillo-greeter() {
 }
 
 package_stillo-calendar() {
+  _notice
   pkgdesc='Stillo calendar sync: events of Google and Microsoft 365 accounts (signed in through GNOME Online Accounts) in the top bar, with reminders'
   depends=(stillo gnome-online-accounts libgoa gtk4 libadwaita glib2 libsoup3 json-glib libxml2 libical)
   optdepends=('gnome-keyring: keeps the account sign-ins (any Secret Service provider works)')
@@ -317,6 +334,7 @@ package_stillo-calendar() {
 }
 
 package_stillo-updates() {
+  _notice
   pkgdesc='Stillo Linux software updates: automatic security updates, the Software Update page, the kernel choice and quiet restart prompts'
   depends=(stillo pacman pacman-contrib arch-audit kernel-modules-hook kexec-tools libnotify polkit python curl systemd)
   optdepends=('flatpak: Flatpak apps are updated too'
@@ -339,6 +357,7 @@ package_stillo-updates() {
 }
 
 package_stillo-agent() {
+  _notice
   pkgdesc='Stillo Agent: an AI agent overlay (double tap of Shift) with Claude, ChatGPT and other models, approved local commands, its own FlintVM computer, sub-agents and projects'
   depends=(stillo gtk3 gtk-layer-shell webkit2gtk-4.1 libsoup3 json-glib libsecret glib2 wayland)
   optdepends=(
@@ -367,6 +386,7 @@ package_stillo-agent() {
 }
 
 package_stillo-drivers() {
+  _notice
   pkgdesc='Stillo Drivers: finds the hardware, installs the drivers it needs and keeps them in step with every kernel (Settings > Drivers)'
   depends=(stillo python pacman pciutils usbutils polkit libnotify systemd)
   optdepends=('mhwd: Manjaro'"'"'s hardware database, used for graphics and network drivers on Manjaro'
@@ -388,6 +408,7 @@ package_stillo-drivers() {
 }
 
 package_stillo-backup() {
+  _notice
   pkgdesc='Stillo Backups: encrypted, compressed file backups on a schedule (restic) with a timeline to restore from, and system restore points before every update (Btrfs snapshots or rsync copies) with rollback'
   depends=(stillo 'restic>=0.17' rsync gtk3 glib2 json-glib libsecret polkit pacman systemd util-linux)
   optdepends=('btrfs-progs: restore points as Btrfs snapshots when the system disk is Btrfs'
