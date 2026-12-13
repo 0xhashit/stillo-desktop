@@ -21,7 +21,8 @@ executable('stillo-core', ['src/core/main.c', 'src/core/layout.c', 'src/core/bin
            dependencies: core_deps, c_args: ['-DWLR_USE_UNSTABLE',
              '-DSTILLO_CONFIG_DIR="' + (get_option('prefix') / get_option('datadir') / 'stillo/xdg') + '"',
              '-DSTILLO_DCONF_PROFILE="' + (get_option('prefix') / get_option('datadir') / 'stillo/dconf-profile') + '"',
-             '-DSTILLO_BINDIR="' + (get_option('prefix') / get_option('bindir')) + '"'],
+             '-DSTILLO_BINDIR="' + (get_option('prefix') / get_option('bindir')) + '"',
+             '-DSTILLO_LIBDIR="' + (get_option('prefix') / get_option('libdir')) + '"'],
            include_directories: include_directories('src/wayland'), install_rpath: core_rpath, install: true)
 # macOS .heic dynamic wallpapers are read when libheif is there.
 heif_dep = dependency('libheif', required: false)

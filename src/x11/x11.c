@@ -1737,6 +1737,7 @@ static void run_action(struct WM *wm, int action, uint32_t time)
     switch (action) {
     case FG_ACT_OVERVIEW: fg_toggle_overview(); return;
     case FG_ACT_TERMINAL: fg_launch_terminal(); return;
+    case FG_ACT_AGENT_TRANSLATE: fg_agent_translate(); return;
     case FG_ACT_LOCK: advance_motions(wm, true); fg_lock_session(); return;
     case FG_ACT_SCREENSHOT_UI: fg_launch_screenshot("--ui"); return;
     case FG_ACT_SCREENSHOT_SCREEN: fg_launch_screenshot("--screen"); return;

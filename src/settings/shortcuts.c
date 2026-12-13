@@ -21,7 +21,7 @@ static const struct {
     const char *title;
     int first, last;
 } groups[] = {
-    {"System", FG_ACT_OVERVIEW, FG_ACT_LOCK},
+    {"System", FG_ACT_OVERVIEW, FG_ACT_AGENT_TRANSLATE},
     {"Screenshots", FG_ACT_SCREENSHOT_UI, FG_ACT_SCREEN_RECORD},
     {"Windows", FG_ACT_SWITCH_WINDOWS, FG_ACT_PIP},
     {"Tiling", FG_ACT_TILE_TOP_LEFT, FG_ACT_TILE_RIGHT_TWO_THIRDS},

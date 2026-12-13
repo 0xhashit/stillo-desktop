@@ -888,6 +888,107 @@ static void voice_section(GtkWidget *body) {
     }
 }
 
+static void quick_section(GtkWidget *body) {
+    GtkWidget *g = fg_group(body, "Quick Bar and Selected Text");
+    static const char *const style_ids[] = {"compact", "full", NULL};
+    static const char *const style_labels[] = {"Compact bar", "Full chat", NULL};
+    fg_row(g, "Double Shift opens", "The compact bar grows into the full chat once you send something",
+           bound_combo("overlay-style", style_ids, style_labels));
+    fg_row(g, "Actions for selected text", "Offers Explain, Rewrite, Translate and Summarize for the text selected in the "
+           "app you came from. The text is sent only when you pick one.", bound_switch(prefs(), "selection-actions"));
+}
+
+static const char *const language_names[] = {
+    "Arabic", "Bulgarian", "Catalan", "Chinese", "Croatian", "Czech", "Danish", "Dutch", "English", "Estonian", "Finnish",
+    "French", "German", "Greek", "Hebrew", "Hindi", "Hungarian", "Indonesian", "Italian", "Japanese", "Korean", "Latvian",
+    "Lithuanian", "Norwegian", "Persian", "Polish", "Portuguese", "Romanian", "Russian", "Serbian", "Slovak", "Slovenian",
+    "Spanish", "Swedish", "Thai", "Turkish", "Ukrainian", "Vietnamese", NULL};
+
+static GtkWidget *language_combo(const char *key, const char *first_id, const char *first_label) {
+    GtkWidget *w = gtk_combo_box_text_new();
+    if (first_id) gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(w), first_id, first_label);
+    for (int i = 0; language_names[i]; i++)
+        gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(w), language_names[i], language_names[i]);
+    g_settings_bind(prefs(), key, w, "active-id", G_SETTINGS_BIND_DEFAULT);
+    return w;
+}
+
+static void translate_section(GtkWidget *body) {
+    GtkWidget *g = fg_group(body, "Translate");
+    const char *now = str(status(), "translate_to");
+    g_autofree char *system = now ? g_strdup_printf("System language (%s)", now) : g_strdup("System language");
+    g_autofree char *current = g_settings_get_string(prefs(), "translate-language");
+    fg_row(g, "Translate into", NULL, language_combo("translate-language", "", *current || !now ? "System language" : system));
+    fg_row(g, "Text already in that language", "Is translated into this one instead", language_combo("translate-fallback", NULL, NULL));
+    fg_row(g, "Translate in right-click menus", "Adds Translate for selected text in GTK 3 apps. Takes effect in apps "
+           "started after you next sign in.", bound_switch(prefs(), "context-menu-translate"));
+    g_autofree char *accel = NULL;
+    GSettingsSchema *keys = schema("org.stillo.desktop.keybindings");
+    if (keys && g_settings_schema_has_key(keys, "agent-translate")) {
+        g_autoptr(GSettings) kb = g_settings_new("org.stillo.desktop.keybindings");
+        g_auto(GStrv) v = g_settings_get_strv(kb, "agent-translate");
+        guint k = 0;
+        GdkModifierType mods = 0;
+        if (v[0]) gtk_accelerator_parse(v[0], &k, &mods);
+        if (k) accel = gtk_accelerator_get_label(k, mods);
+    }
+    if (keys) g_settings_schema_unref(keys);
+    fg_row(g, "Translate shortcut", accel ? accel : "Off. Set one in Keyboard settings.", NULL);
+}
+
+static void image_models_got(JsonObject *reply, const char *error, gpointer combo) {
+    if (!GTK_IS_COMBO_BOX_TEXT(combo)) return;
+    JsonArray *list = arr(reply, "models");
+    if (error || str(reply, "message")) fg_error(error ? error : str(reply, "message"));
+    for (guint i = 0; list && i < json_array_get_length(list); i++)
+        gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(combo), json_array_get_string_element(list, i));
+    if (list && json_array_get_length(list)) gtk_combo_box_popup(GTK_COMBO_BOX(combo));
+    g_object_unref(combo);
+}
+
+static void image_models_fetch(GtkButton *b, gpointer combo) {
+    (void)b;
+    g_autofree char *provider = g_settings_get_string(prefs(), "image-provider");
+    if (!*provider) return;
+    JsonObject *r = request("image_models");
+    json_object_set_string_member(r, "provider", provider);
+    call(r, 60000, image_models_got, g_object_ref(combo));
+}
+
+static void images_section(GtkWidget *body) {
+    GtkWidget *g = fg_group(body, "Images");
+    GtkWidget *provider = gtk_combo_box_text_new();
+    gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(provider), "", "Off");
+    JsonArray *list = arr(obj(status(), "providers"), "providers");
+    for (guint i = 0; list && i < json_array_get_length(list); i++) {
+        JsonObject *p = json_array_get_object_element(list, i);
+        if (g_strcmp0(str(p, "kind"), "openai-chat") == 0 && flag(p, "enabled"))
+            gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(provider), str(p, "id"), str(p, "name"));
+    }
+    g_settings_bind(prefs(), "image-provider", provider, "active-id", G_SETTINGS_BIND_DEFAULT);
+    fg_row(g, "Create images with", "Uses that provider's key. OpenAI and Venice offer image models; turn the "
+           "provider on above first.", provider);
+    g_autofree char *chosen = g_settings_get_string(prefs(), "image-provider");
+    if (!*chosen) return;
+    GtkWidget *model = gtk_combo_box_text_new_with_entry();
+    static const char *const suggestions[] = {"gpt-image-2", "gpt-image-1", "flux-dev", "hidream", "qwen-image", NULL};
+    for (int i = 0; suggestions[i]; i++) gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(model), suggestions[i]);
+    g_settings_bind(prefs(), "image-model", gtk_bin_get_child(GTK_BIN(model)), "text", G_SETTINGS_BIND_DEFAULT);
+    GtkWidget *box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+    gtk_box_pack_start(GTK_BOX(box), model, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(box), button("List Models", G_CALLBACK(image_models_fetch), model, FALSE), FALSE, FALSE, 0);
+    fg_row(g, "Image model", "Pick one or type its name", box);
+    GtkWidget *size = gtk_combo_box_text_new_with_entry();
+    static const char *const sizes[] = {"1024x1024", "1536x1024", "1024x1536", "512x512", NULL};
+    for (int i = 0; sizes[i]; i++) gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(size), sizes[i]);
+    g_settings_bind(prefs(), "image-size", gtk_bin_get_child(GTK_BIN(size)), "text", G_SETTINGS_BIND_DEFAULT);
+    fg_row(g, "Size", "Width x height. Some models choose their own size.", size);
+    JsonObject *img = obj(status(), "images");
+    if (img) fg_row(g, flag(img, "ready") ? "Ready" : "Not ready yet",
+                    flag(img, "ready") ? "The image button in the chat and the agent's generate_image tool work."
+                                       : str(img, "why"), NULL);
+}
+
 static void privacy_section(GtkWidget *body) {
     GtkWidget *g = fg_group(body, "Privacy");
     fg_row(g, "Action log", "Every command, site and screen action the agent took or asked for",
@@ -916,6 +1017,9 @@ void fg_agent_page(GtkWidget *body) {
     setup_section(body);
     providers_section(body);
     behavior_section(body);
+    quick_section(body);
+    translate_section(body);
+    images_section(body);
     commands_section(body);
     access_section(body);
     voice_section(body);

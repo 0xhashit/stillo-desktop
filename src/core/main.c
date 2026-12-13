@@ -462,6 +462,17 @@ void fg_launch_screenshot(const char *mode) {
     }
 }
 
+void fg_agent_translate(void) {
+    g_autofree char *path = g_find_program_in_path("stillo-agent");
+    if (!path) return; /* the optional stillo-agent package is not installed */
+    char *args[] = {path, "--translate", NULL};
+    GError *error = NULL;
+    if (!g_spawn_async(NULL, args, NULL, G_SPAWN_DEFAULT, spawned_child, NULL, NULL, &error)) {
+        g_warning("Could not start stillo-agent: %s", error->message);
+        g_error_free(error);
+    }
+}
+
 void fg_toggle_agent(void) {
     GSettings *prefs = desktop_settings();
     if (!g_settings_get_boolean(prefs, "agent-double-shift")) return;
@@ -505,6 +516,15 @@ int main(int argc, char **argv) {
     g_setenv("GTK_CSD", "1", TRUE);
     /* Qt apps use the GTK file dialogs and colours (qt5-gtk-platformtheme), unless the person chose otherwise. */
     g_setenv("QT_QPA_PLATFORMTHEME", "gtk3", FALSE);
+    /* With stillo-agent installed, GTK 3 apps get "Translate" in their right-click menu for selected text. */
+    if (g_file_test(STILLO_LIBDIR "/gtk-3.0/modules/libstillo-agent-translate.so", G_FILE_TEST_EXISTS)) {
+        const char *modules = g_getenv("GTK_MODULES");
+        if (!modules || !strstr(modules, "stillo-agent-translate")) {
+            g_autofree char *with = modules && *modules ? g_strconcat(modules, ":stillo-agent-translate", NULL)
+                                                        : g_strdup("stillo-agent-translate");
+            g_setenv("GTK_MODULES", with, TRUE);
+        }
+    }
     g_setenv("XDG_SESSION_TYPE", argv[2], TRUE);
     export_proxy();
     g_autofree char *core_pid = g_strdup_printf("%d", (int)getpid());

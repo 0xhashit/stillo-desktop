@@ -181,6 +181,7 @@
     <key name="toggle-overview" type="as"><default>@as []</default></key>
     <key name="terminal" type="as"><default>['&lt;Super&gt;Return']</default></key>
     <key name="lock-screen" type="as"><default>['&lt;Super&gt;l']</default></key>
+    <key name="agent-translate" type="as"><default>['&lt;Super&gt;&lt;Shift&gt;t']</default><summary>Translate the selected text</summary><description>Opens Stillo Agent's compact bar with a translation of the text selected in the focused app, into the language set in Settings &gt; Agent. Needs the stillo-agent package.</description></key>
     <key name="screenshot-ui" type="as"><default>['Print', '&lt;Super&gt;&lt;Shift&gt;s', '&lt;Super&gt;&lt;Shift&gt;5']</default></key>
     <key name="screenshot-screen" type="as"><default>['&lt;Shift&gt;Print', '&lt;Super&gt;&lt;Shift&gt;3']</default></key>
     <key name="screenshot-window" type="as"><default>['&lt;Alt&gt;Print']</default></key>

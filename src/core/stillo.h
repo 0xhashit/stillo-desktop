@@ -58,7 +58,7 @@ bool fg_workspace_count_store(unsigned count);
 
 /* Rebindable shortcuts. Accelerators use the GTK text form, for example "<Super><Shift>Page_Down". */
 typedef enum {
-    FG_ACT_OVERVIEW, FG_ACT_TERMINAL, FG_ACT_LOCK,
+    FG_ACT_OVERVIEW, FG_ACT_TERMINAL, FG_ACT_LOCK, FG_ACT_AGENT_TRANSLATE,
     FG_ACT_SCREENSHOT_UI, FG_ACT_SCREENSHOT_SCREEN, FG_ACT_SCREENSHOT_WINDOW, FG_ACT_SCREENSHOT_AREA, FG_ACT_SCREEN_RECORD,
     FG_ACT_SWITCH_WINDOWS, FG_ACT_SWITCH_GROUP, FG_ACT_CLOSE, FG_ACT_MINIMIZE,
     FG_ACT_SNAP_LEFT, FG_ACT_SNAP_RIGHT, FG_ACT_MAXIMIZE, FG_ACT_RESTORE, FG_ACT_PIP,
@@ -130,6 +130,7 @@ void fg_lock_session(void);
 void fg_launch_screenshot(const char *mode);
 /* A double tap of Shift: shows or hides the agent overlay when stillo-agent is installed and the shortcut is on. */
 void fg_toggle_agent(void);
+void fg_agent_translate(void); /* Translate shortcut: stillo-agent --translate */
 bool fg_motion_enabled(void);
 int fg_x11_run(void);
 int fg_wayland_run(void);

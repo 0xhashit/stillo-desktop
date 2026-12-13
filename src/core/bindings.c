@@ -11,6 +11,7 @@ static const struct {
     [FG_ACT_OVERVIEW] = {"toggle-overview", "Open overview (in addition to Super)"},
     [FG_ACT_TERMINAL] = {"terminal", "Open terminal"},
     [FG_ACT_LOCK] = {"lock-screen", "Lock session"},
+    [FG_ACT_AGENT_TRANSLATE] = {"agent-translate", "Translate the selected text (Stillo Agent)"},
     [FG_ACT_SCREENSHOT_UI] = {"screenshot-ui", "Screenshot and recording bar"},
     [FG_ACT_SCREENSHOT_SCREEN] = {"screenshot-screen", "Capture the screen"},
     [FG_ACT_SCREENSHOT_WINDOW] = {"screenshot-window", "Capture the active window"},

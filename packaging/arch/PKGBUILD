@@ -17,7 +17,7 @@ pkgbase=stillo
 # stillo-apps installs the desktop with every Stillo app at once (it holds no files of its own); Stillo Linux has it.
 pkgname=(stillo stillo-terminal stillo-files stillo-greeter stillo-calendar stillo-updates stillo-agent stillo-drivers stillo-monitor stillo-backup
          stillo-apps)
-pkgver=0.1.0.r20261213.133832
+pkgver=0.1.0.r20261213.160007
 pkgrel=1
 pkgdesc='Lightweight desktop with a native Xorg window manager, a Wayland compositor and a GTK shell'
 arch=('x86_64')
@@ -148,7 +148,7 @@ _drivers_files=(
   usr/share/icons/hicolor/scalable/apps/org.stillo.Drivers.svg
 )
 _agent_files=(
-  usr/bin/stillo-agent usr/lib/stillo/stillo-agent-vosk
+  usr/bin/stillo-agent usr/lib/stillo/stillo-agent-vosk usr/lib/gtk-3.0/modules/libstillo-agent-translate.so
   usr/share/applications/org.stillo.Agent.desktop usr/share/dbus-1/services/org.stillo.Agent.service
   usr/share/glib-2.0/schemas/org.stillo.agent.gschema.xml
   usr/share/icons/hicolor/scalable/apps/org.stillo.Agent.svg usr/share/icons/hicolor/scalable/status/stillo-agent-symbolic.svg

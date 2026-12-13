@@ -448,6 +448,7 @@ static void run_action(struct Desktop *d, int action) {
     switch (action) {
     case FG_ACT_OVERVIEW: fg_wl_overview_toggle(d); return;
     case FG_ACT_TERMINAL: fg_launch_terminal(); return;
+    case FG_ACT_AGENT_TRANSLATE: fg_agent_translate(); return;
     case FG_ACT_LOCK: fg_lock_session(); return;
     case FG_ACT_SCREENSHOT_UI: fg_launch_screenshot("--ui"); return;
     case FG_ACT_SCREENSHOT_SCREEN: fg_launch_screenshot("--screen"); return;
