@@ -168,7 +168,7 @@ cmd_boot_entries() {
             if [[ -f $esp/loader/loader.conf ]] && grep -q '^default ' "$esp/loader/loader.conf"; then
                 sed -i "s/^default .*/default $default/" "$esp/loader/loader.conf"
             else
-                printf 'default %s\ntimeout 3\nconsole-mode max\n' "$default" >>"$esp/loader/loader.conf"
+                printf 'default %s\ntimeout 0\nconsole-mode max\n' "$default" >>"$esp/loader/loader.conf"
             fi
         fi
     fi

@@ -518,7 +518,8 @@ static gboolean build_initramfs(const InstallPlan *plan, GError **error) {
         if (!g_strv_contains((const char *const *)words, "kms"))
             nvidia = TRUE;
     }
-    g_autofree char *hooks = g_strdup_printf("HOOKS=(base systemd autodetect microcode modconf %skeyboard sd-vconsole "
+    /* plymouth shows the Stillo splash, and asks for the disk passphrase there, so it comes before sd-encrypt. */
+    g_autofree char *hooks = g_strdup_printf("HOOKS=(base systemd plymouth autodetect microcode modconf %skeyboard sd-vconsole "
                                              "block %sfilesystems fsck)",
                                              nvidia ? "" : "kms ", plan->encrypt ? "sd-encrypt " : "");
     g_autofree char *new_conf = conf && g_regex_match(hooks_line, conf, 0, NULL)
@@ -549,23 +550,40 @@ static gboolean build_initramfs(const InstallPlan *plan, GError **error) {
     return run_cmd(error, "Build the initramfs", mk);
 }
 
+#define QUIET_BOOT "quiet splash loglevel=3 rd.udev.log_level=3"
+
 static gboolean install_boot_loader(const InstallPlan *plan, const char *root, const char *mapper, GError **error) {
     g_autofree char *root_uuid = blkid_uuid(root);
     g_autofree char *fs_uuid = blkid_uuid(mapper);
     if (!root_uuid || !fs_uuid)
         return fail(error, "Could not read the new partition's UUID.");
+    /* quiet splash: the Stillo splash (Plymouth) instead of boot messages, from the boot loader to the login. */
     g_autofree char *options = plan->encrypt
-                                   ? g_strdup_printf("rd.luks.name=%s=stillo root=/dev/mapper/stillo rw", root_uuid)
-                                   : g_strdup_printf("root=UUID=%s rw", fs_uuid);
+                                   ? g_strdup_printf("rd.luks.name=%s=stillo root=/dev/mapper/stillo rw %s", root_uuid,
+                                                     QUIET_BOOT)
+                                   : g_strdup_printf("root=UUID=%s rw %s", fs_uuid, QUIET_BOOT);
     gboolean efi = g_file_test("/sys/firmware/efi", G_FILE_TEST_IS_DIR);
     if (g_strcmp0(plan->bootloader, "grub") == 0 || !efi) {
-        g_autofree char *line = g_strdup_printf("\n# Written by the Stillo installer.\nGRUB_CMDLINE_LINUX=\"%s\"\n"
-                                                "GRUB_DISTRIBUTOR=\"Stillo\"\n", plan->encrypt ? options : "");
+        /* Stillo's GRUB theme goes on /boot, which GRUB can always read (unlike an encrypted root). Large screens get
+         * 1920x1080 or 1280x800 when the firmware offers it, so the menu is not tiny on Retina or 4K panels. */
+        g_autofree char *cryptdisk = g_strdup_printf("rd.luks.name=%s=stillo root=/dev/mapper/stillo rw", root_uuid);
+        g_autofree char *line = g_strdup_printf(
+            "\n# Written by the Stillo installer.\nGRUB_CMDLINE_LINUX=\"%s\"\nGRUB_CMDLINE_LINUX_DEFAULT=\"%s\"\n"
+            "GRUB_DISTRIBUTOR=\"Stillo\"\nGRUB_TERMINAL_OUTPUT=gfxterm\nGRUB_GFXMODE=1920x1080,1280x800,auto\n"
+            "GRUB_GFXPAYLOAD_LINUX=keep\nGRUB_DISABLE_BOOTNEXT=true\nGRUB_THEME=\"/boot/grub/themes/stillo/theme.txt\"\n",
+            plan->encrypt ? cryptdisk : "", QUIET_BOOT);
         /* Comment out the stock lines, so the file holds one setting of each. */
-        const char *tidy[] = {"sed", "-i", "-E", "s/^(GRUB_CMDLINE_LINUX|GRUB_DISTRIBUTOR)=/#&/", "/mnt/etc/default/grub",
-                              NULL};
+        const char *tidy[] = {"sed", "-i", "-E",
+                              "s/^(GRUB_CMDLINE_LINUX|GRUB_CMDLINE_LINUX_DEFAULT|GRUB_DISTRIBUTOR|GRUB_TERMINAL_OUTPUT|"
+                              "GRUB_GFXMODE|GRUB_GFXPAYLOAD_LINUX|GRUB_THEME)=/#&/",
+                              "/mnt/etc/default/grub", NULL};
+        const char *theme[] = {"sh", "-c", "mkdir -p /mnt/boot/grub/themes && rm -rf /mnt/boot/grub/themes/stillo && "
+                               "cp -r /mnt/usr/share/grub/themes/stillo /mnt/boot/grub/themes/", NULL};
         if (!run_cmd(error, "Edit the GRUB settings", tidy) || !append_file("/mnt/etc/default/grub", line, error))
             return FALSE;
+        if (g_file_test("/mnt/usr/share/grub/themes/stillo/theme.txt", G_FILE_TEST_EXISTS) &&
+            !run_cmd(NULL, "Add the Stillo GRUB theme", theme))
+            warn("The Stillo GRUB theme could not be copied, so the boot menu uses GRUB's plain look.");
         const char *grub[] = {"arch-chroot", "/mnt", "grub-install", "--target=x86_64-efi", "--efi-directory=/boot",
                               "--bootloader-id=Stillo", NULL};
         const char *bios[] = {"arch-chroot", "/mnt", "grub-install", "--target=i386-pc", plan->disk, NULL};
@@ -582,7 +600,9 @@ static gboolean install_boot_loader(const InstallPlan *plan, const char *root, c
                                              kernel_pkg, options);
     g_autofree char *fallback = g_strdup_printf(
         "title Stillo (fallback)\nlinux /vmlinuz-%1$s\ninitrd /initramfs-%1$s-fallback.img\noptions %2$s\n", kernel_pkg, options);
-    g_autofree char *loader = g_strdup_printf("default stillo-%s.conf\ntimeout 3\nconsole-mode max\n", kernel_pkg);
+    /* systemd-boot has no themes. Like a Mac, it starts Stillo straight away and shows its menu only while a key is
+     * held (Space), so the Stillo splash is the first thing on screen after the firmware. */
+    g_autofree char *loader = g_strdup_printf("default stillo-%s.conf\ntimeout 0\nconsole-mode max\n", kernel_pkg);
     g_autofree char *entry_path = g_strdup_printf("/mnt/boot/loader/entries/stillo-%s.conf", kernel_pkg);
     g_autofree char *fallback_path = g_strdup_printf("/mnt/boot/loader/entries/stillo-%s-fallback.conf", kernel_pkg);
     return write_file("/mnt/etc/kernel/cmdline", cmdline, 0644, error) &&
