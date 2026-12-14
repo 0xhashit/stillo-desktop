@@ -9,6 +9,7 @@ pkgbase = stillo-git
 	makedepends = meson
 	makedepends = ninja
 	makedepends = pkgconf
+	makedepends = glib2-devel
 	makedepends = wayland-protocols
 	makedepends = python
 	makedepends = gnome-online-accounts

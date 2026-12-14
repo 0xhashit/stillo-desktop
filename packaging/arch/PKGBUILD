@@ -56,7 +56,7 @@ depends=(
   # fonts and icons
   inter-font ttf-dejavu papirus-icon-theme
 )
-makedepends=(meson ninja pkgconf wayland-protocols python json-glib gtk-layer-shell vte3
+makedepends=(meson ninja pkgconf glib2-devel wayland-protocols python json-glib gtk-layer-shell vte3
              gnome-online-accounts libgoa gtk4 libadwaita libsoup3 libxml2 libical webkit2gtk-4.1
              libarchive poppler-glib)
 optdepends=(

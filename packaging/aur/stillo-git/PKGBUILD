@@ -37,7 +37,7 @@ depends=(
   inter-font ttf-dejavu papirus-icon-theme
 )
 # The login screen and calendar sync build only when their libraries are there, so they are all listed here.
-makedepends=(git meson ninja pkgconf wayland-protocols python
+makedepends=(git meson ninja pkgconf glib2-devel wayland-protocols python
              gnome-online-accounts libgoa gtk4 libadwaita libsoup3 libxml2 libical)
 source=("$_repo::git+https://github.com/0xhashit/$_repo.git")
 sha256sums=('SKIP')
