@@ -8,16 +8,18 @@ writes cookies, saved passwords or any other browser data.
 The Stillo package installs the extension here and a small helper (a native messaging host) that tells it
 which account is active. The extension does nothing while the GitHub Accounts plugin is off.
 
-## Add it once
+## Add it
 
-**Chromium or Chrome:** open `chrome://extensions`, turn on **Developer mode**, click **Load unpacked** and
-choose `/usr/share/stillo/browser/github-accounts`.
+**Chromium, Chrome, Brave and Edge:** turn on **Switch github.com too** in Settings → Accounts (or Settings →
+Plugins → GitHub Accounts) and enter your password. Stillo then adds the extension through a browser policy
+file of its own (`/etc/<browser>/policies/managed/stillo-github-accounts.json`), from the packed
+`github-accounts.crx` here; the browser shows it as installed by your administrator. Turning the switch off
+removes the policy file and the browser removes the extension. Your browser profiles are never edited.
 
-**Firefox:** release Firefox only installs signed extensions. Firefox Developer Edition, Nightly and ESR can
-install it unsigned once `xpinstall.signatures.required` is false in `about:config`: zip the folder's files
-and choose **Install Add-on From File** in `about:addons`. In any Firefox, `about:debugging` → **This Firefox**
-→ **Load Temporary Add-on** (pick `manifest.json`) loads it until the browser restarts. Firefox asks before
-an extension may run on a site: allow it on github.com (extensions menu, or the add-on's **Permissions** tab).
+**Firefox:** release Firefox only installs extensions signed by Mozilla, and this one is not signed yet. Until it
+is, `about:debugging` → **This Firefox** → **Load Temporary Add-on** (pick `manifest.json`) loads it until the
+browser restarts; Firefox Developer Edition, Nightly and ESR can install it unsigned once
+`xpinstall.signatures.required` is false in `about:config`. Allow it on github.com when Firefox asks.
 
 ## How it behaves
 

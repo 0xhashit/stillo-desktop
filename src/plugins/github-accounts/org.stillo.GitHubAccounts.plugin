@@ -11,5 +11,5 @@ Provides=top-bar;desktop-widgets
 [Setting browser-switch]
 Type=boolean
 Name=Switch github.com too
-Description=With the Stillo GitHub Accounts extension in Chromium, Chrome or Firefox, github.com follows the account you pick, through GitHub's own account switcher. Add the extension once from /usr/share/stillo/browser/github-accounts.
-Default=true
+Description=Adds the GitHub Accounts extension to Chromium, Chrome, Brave and Edge (asks for your password), so github.com follows the account you pick, through GitHub's own account switcher. Turn off to remove it again.
+Default=false

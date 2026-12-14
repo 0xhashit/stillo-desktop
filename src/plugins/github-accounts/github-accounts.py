@@ -78,7 +78,15 @@ OVERVIEW_QUERY = ("query($reviews: String!, $mine: String!, $issues: String!) { 
                   "... on Issue { title url number repository { nameWithOwner } } } } }") % (PR_FIELDS, PR_FIELDS)
 TINTS = {"blue": "#0A84FF", "indigo": "#5E5CE6", "purple": "#BF5AF2", "pink": "#FF375F", "red": "#FF453A",
          "orange": "#FF9F0A", "yellow": "#FFD60A", "green": "#30D158", "teal": "#40C8E0", "graphite": "#8E8E93"}
-ICON = "stillo-github-symbolic"  # icons/ in the source, installed to the hicolor theme
+ICON = "stillo-github-symbolic"
+# The browser extension is installed through machine policy in Chromium-based browsers; a pkexec helper
+# writes or removes one policy file per browser. Labs and tests replace the helper and the policy root.
+EXTENSION_HELPER = os.environ.get("STILLO_GITHUB_ACCOUNTS_EXTENSION_HELPER",
+                                  "pkexec /usr/lib/stillo/stillo-github-browser-extension")
+POLICY_ROOT = os.environ.get("STILLO_POLICY_ROOT", "/etc")
+POLICY_DIRS = ("chromium/policies/managed", "opt/chrome/policies/managed", "brave/policies/managed",
+               "opt/edge/policies/managed")
+POLICY_NAME = "stillo-github-accounts.json"  # icons/ in the source, installed to the hicolor theme
 
 COLORS = ["#0A84FF", "#FF9F0A", "#30D158", "#BF5AF2", "#FF375F", "#40C8E0", "#FFD60A", "#FF453A", "#8E8E93"]
 COLOR_RE = re.compile(r"^#[0-9A-Fa-f]{6}$")
@@ -180,6 +188,7 @@ class Accounts:
         self.overview = None        # {"login", "at", "data", "error"} of what the widget shows
         self.overview_busy = None   # the login being fetched
         self.overview_urls = {}
+        self.extension_busy = False
 
     # ---- State --------------------------------------------------------------------------------
     @property
@@ -554,12 +563,50 @@ class Accounts:
     # ---- Refresh and notifications ------------------------------------------------------------
     @property
     def browser_switch(self):
-        """Whether github.com in the browser follows a switch (Settings → Plugins or Settings → Accounts)."""
-        return bool(self.plugin.settings.get("browser-switch", True)) if self.plugin else True
+        """Whether the browser extension is wanted (Settings → Plugins or Settings → Accounts): it is then
+        installed through browser policy, and github.com follows a switch."""
+        return bool(self.plugin.settings.get("browser-switch", False)) if self.plugin else False
+
+    @staticmethod
+    def extension_installed():
+        return any(os.path.exists(os.path.join(POLICY_ROOT, d, POLICY_NAME)) for d in POLICY_DIRS)
 
     def settings_changed(self, keys):
         if "browser-switch" in keys:
+            self.sync_extension()
             self.changed()  # the browser host asks again
+
+    def sync_extension(self):
+        """Add or remove the extension's browser policy to match the setting, through the pkexec helper."""
+        want = self.browser_switch
+        if want == self.extension_installed() or self.extension_busy:
+            return
+        argv = shlex.split(EXTENSION_HELPER) + ["install" if want else "remove"]
+        try:
+            process = Gio.Subprocess.new(argv, Gio.SubprocessFlags.STDERR_PIPE)
+        except GLib.Error as error:
+            self.extension_done(None, None, want, error.message)
+            return
+        self.extension_busy = True
+        process.communicate_utf8_async(None, None, self.extension_done, want)
+
+    def extension_done(self, process, result, want, problem=None):
+        self.extension_busy = False
+        if process is not None:
+            try:
+                _, _, err = process.communicate_utf8_finish(result)
+                if not process.get_successful():
+                    problem = "Not allowed." if process.get_exit_status() in (126, 127) else (err or "").strip()
+            except GLib.Error as error:
+                problem = error.message
+        if problem is not None and want:
+            self.plugin.settings.set("browser-switch", False)  # the switch shows what is really there
+            self.changed()
+            self.notify("The GitHub extension was not added", problem or "The browser policy could not be written.")
+        elif problem is not None:
+            self.notify("The GitHub extension is still in your browsers", problem or "Try turning it off again.")
+        elif self.browser_switch != self.extension_installed():
+            self.sync_extension()  # the switch moved again while the helper ran
 
     def refresh(self):
         self.read_gh()
@@ -927,6 +974,7 @@ class Accounts:
             self.cancel_login()
         elif method == "SetBrowserSwitch":
             self.plugin.settings.set("browser-switch", bool(args[0]))
+            self.sync_extension()
             self.changed()
         elif method == "SetManaged":
             self.set_managed(args[0])

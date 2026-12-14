@@ -60,7 +60,15 @@ async function applyToOpenTab() {
       await chrome.tabs.sendMessage(tab.id, { type: "switch", login: pending });
       return;
     } catch (error) {
-      // that tab has no content script yet (still loading, or opened before the extension); try another
+      // No content script there: the tab was open before the extension was installed or updated.
+    }
+    try {
+      await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ["page.js"], world: "MAIN" });
+      await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ["content.js"] });
+      await chrome.tabs.sendMessage(tab.id, { type: "switch", login: pending });
+      return;
+    } catch (error) {
+      // still loading or not reachable; try another tab
     }
   }
 }
@@ -81,7 +89,7 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
     if (message.type === "result") {
       // One attempt per desktop switch, so a failing switch never repeats on every page.
       if (message.login === pending) await chrome.storage.local.remove("pending");
-      toHost({ type: "result", ok: !!message.ok, login: message.login, reason: message.reason || "" });
+      toHost({ type: "result", ok: !!message.ok, login: message.login, reason: message.reason || "", detail: message.detail || "" });
       return reply({});
     }
     reply({});

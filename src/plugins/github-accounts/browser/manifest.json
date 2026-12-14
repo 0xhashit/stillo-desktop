@@ -1,12 +1,13 @@
 {
   "manifest_version": 3,
   "name": "Stillo GitHub Accounts",
-  "version": "1.0.0",
+  "version": "1.0.3",
   "description": "When you switch GitHub accounts in the Stillo top bar, switches github.com too, with GitHub's own account switcher.",
-  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEArD21AGYorU275NRzVv6HOhRX462hWLg2GzQ5YBf7XGFWgvNXrtmgH6/7w/4bh+JcGD2A0mW5TqduDtlGsM1a51Gfr1kj0XW3+wDojpwtYs5zoH1/G5SUHXTr7pzSp2hSgG23wwHSkhT+jALb7CeXYlK+fuSlyIE10rq3HiWRllOcsUewgyV57Fm1T5VdfR5kONX4H9MkapjkAq5mTjHgvLhWsjvHExQgCGgGC6hmPj9J1nRphtVYkzhRXlALMbT1U/GH73opN2NP24dz+h+lWenee7LyxxOenZPYoiIdTnEXGjL1KWOTgDBrwaO8uyJoRKzmxX/lBOdq6Pj4jcWcrQIDAQAB",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAs5/S9ZZ2EQudeQaRh9UVS8NiKn5+ARcObVebf/qjc6x83cK2IyvdRYwAfVvsvSStSOiZfJXc4F0XlWSrZX8zXJqpsJLKDl7LhfzWhO4GzQbPPsdcVRGuzrLLeaDYPhY23Ua6pKkDXeBV8M7pqqNogTegAjTRXT4dt+59SnqF73zM3ALU89qWdv+fAu922klwm8a4xHyapjSDbBSVGRLFcLdiezntBPLRumhZ2AQGzwRBSNgOJjWpSSBNdT0WDR478RU8Fv7PDTGUDGAIj/vTCYuDXejckmi84hpp52hisRS4OF7SSbMul+IQBHEQYTJKeA5wkxpr/70CHE7vIyku6wIDAQAB",
   "permissions": [
     "nativeMessaging",
-    "storage"
+    "storage",
+    "scripting"
   ],
   "host_permissions": [
     "https://github.com/*"

@@ -1,0 +1,24 @@
+#!/bin/sh
+# Adds or removes the Stillo GitHub Accounts extension in Chromium, Chrome, Brave and Edge through their
+# machine policy (ExtensionSettings, force-installed from the CRX in @DATADIR@). Settings runs this through
+# pkexec when "Switch github.com too" is turned on or off. It writes only its own policy file in each browser's
+# managed policy folder and never touches browser profiles, saved passwords or the keyring.
+#   stillo-github-browser-extension install | remove
+set -eu
+NAME=stillo-github-accounts.json
+POLICY='{"ExtensionSettings": {"@ID@": {"installation_mode": "force_installed", "update_url": "file://@DATADIR@/github-accounts-updates.xml"}}}'
+ROOT=${STILLO_POLICY_ROOT:-/etc}  # a lab points this at a private folder
+DIRS="chromium/policies/managed opt/chrome/policies/managed brave/policies/managed opt/edge/policies/managed"
+case "${1:-}" in
+  install)
+    for dir in $DIRS; do
+      mkdir -p "$ROOT/$dir"
+      printf '%s\n' "$POLICY" > "$ROOT/$dir/$NAME.tmp"
+      chmod 644 "$ROOT/$dir/$NAME.tmp"
+      mv -f "$ROOT/$dir/$NAME.tmp" "$ROOT/$dir/$NAME"
+    done ;;
+  remove)
+    for dir in $DIRS; do rm -f "$ROOT/$dir/$NAME"; done ;;
+  *)
+    echo "usage: $0 install|remove" >&2; exit 2 ;;
+esac

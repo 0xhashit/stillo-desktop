@@ -78,6 +78,16 @@ with open(fixture, "w") as f:
         "issues": {"issueCount": 1, "nodes": [{"title": "Crash on start", "url": "https://github.com/acme/app/issues/4",
                                                "number": 4, "repository": {"nameWithOwner": "acme/app"}}]}}},
         "notifications": [{"id": str(n)} for n in range(5)]}, f)
+# The extension helper runs without pkexec into a private policy root; a "deny" file makes it fail like a
+# cancelled password prompt.
+EXTENSION_ID = "lpbnpdipfdakcnogafbalgjhklhkdgpf"
+policy_root, deny = os.path.join(home, "etc"), os.path.join(home, "deny")
+helper = os.path.join(home, "extension-helper")
+with open(os.path.join(os.path.dirname(PLUGIN), "stillo-github-browser-extension.in")) as f:
+    script = f.read().replace("@ID@", EXTENSION_ID).replace("@DATADIR@", "/usr/share/stillo/browser/github-accounts")
+with open(helper, "w") as f:
+    f.write(script.replace("set -eu\n", f"set -eu\ntest -e {deny} && exit 126\n", 1))
+env.update(STILLO_GITHUB_ACCOUNTS_EXTENSION_HELPER="sh " + helper, STILLO_POLICY_ROOT=policy_root)
 env.update(STILLO_PLUGIN_MANIFEST=os.path.join(os.path.dirname(PLUGIN), "org.stillo.GitHubAccounts.plugin"),
            STILLO_PLUGIN_SETTINGS=os.path.join(config, "stillo", "plugins", "org.stillo.GitHubAccounts.ini"))
 env.update(GSETTINGS_SCHEMA_DIR=schemas, GSETTINGS_BACKEND="keyfile", STILLO_GITHUB_ACCOUNTS_OVERVIEW=fixture)
@@ -175,6 +185,21 @@ def gh_active():
             if line.startswith("    user:")][0]
 
 
+def crx_is_current():
+    """The packed CRX (installed by policy) must hold exactly the extension's current files: run pack-crx."""
+    import io
+    import struct
+    import zipfile
+    folder = os.path.join(os.path.dirname(PLUGIN), "browser")
+    data = open(os.path.join(folder, "github-accounts.crx"), "rb").read()
+    if data[:4] != b"Cr24":
+        return "not a CRX"
+    packed = zipfile.ZipFile(io.BytesIO(data[12 + struct.unpack("<I", data[8:12])[0]:]))
+    stale = [n for n in packed.namelist() if packed.read(n) != open(os.path.join(folder, n), "rb").read()]
+    return not stale or f"stale in the CRX: {stale}; run browser/pack-crx"
+
+
+expect("the packed CRX matches the extension's files", crx_is_current, timeout=0)
 plugin = subprocess.Popen([PLUGIN], env=env)
 try:
     expect("the plugin owns its bus name", lambda: "octo-work" in call("GetAccounts") or call("GetAccounts"))
@@ -241,21 +266,45 @@ try:
         length = struct.unpack("=I", host.stdout.read(4))[0]
         return json.loads(host.stdout.read(length))
 
-    expect("the browser host tells the extension the active account", lambda: host_message() == {"active": "octo-home"} or "other")
+    def policies():
+        found = []
+        for d in ("chromium/policies/managed", "opt/chrome/policies/managed", "brave/policies/managed",
+                  "opt/edge/policies/managed"):
+            path = os.path.join(policy_root, d, "stillo-github-accounts.json")
+            if os.path.exists(path):
+                found.append(json.load(open(path)))
+        return found
+
+    expect("Switch github.com too is off until the user turns it on", lambda: "false" in call("GetBrowserSwitch") or call("GetBrowserSwitch"))
+    expect("while it is off, the browser hears nothing", lambda: host_message(2) is None or "sent")
+    expect("and no browser policy is written", lambda: policies() == [] or policies())
+    call("SetBrowserSwitch", "true")
+    expect("turning it on force-installs the extension in Chromium, Chrome, Brave and Edge",
+           lambda: len(policies()) == 4 and all(p["ExtensionSettings"][EXTENSION_ID]["installation_mode"] == "force_installed"
+                                               for p in policies()) or policies())
+    expect("from the packaged CRX's update manifest",
+           lambda: policies()[0]["ExtensionSettings"][EXTENSION_ID]["update_url"].endswith("/github-accounts-updates.xml") or policies())
+    expect("turning it on is saved with the plugin's settings",
+           lambda: "browser-switch=true" in open(env["STILLO_PLUGIN_SETTINGS"]).read() or "not saved")
+    expect("the browser host then tells the extension the active account", lambda: host_message() == {"active": "octo-home"} or "other")
     click("octo-work")
     expect("and tells it again after a switch", lambda: host_message() == {"active": "octo-work"} or "other")
-    expect("Switch github.com too is on by default", lambda: "true" in call("GetBrowserSwitch") or call("GetBrowserSwitch"))
     call("SetBrowserSwitch", "false")
-    expect("turning it off is saved with the plugin's settings",
-           lambda: "browser-switch=false" in open(env["STILLO_PLUGIN_SETTINGS"]).read() or "not saved")
+    expect("turning it off removes the extension's policy again", lambda: policies() == [] or policies())
     click("octo-home")
     expect("while it is off, a switch is not sent to the browser", lambda: host_message(2) is None or "sent")
+    open(deny, "w").close()
+    call("SetBrowserSwitch", "true")
+    expect("a cancelled password prompt turns the switch back off", lambda: "false" in call("GetBrowserSwitch") or call("GetBrowserSwitch"))
+    expect("and nothing is installed", lambda: policies() == [] or policies())
+    os.remove(deny)
     call("SetBrowserSwitch", "true")
     expect("turning it on sends the account switched to meanwhile", lambda: host_message() == {"active": "octo-home"} or "other")
     click("octo-work")
     host_message()
     host.stdin.close()
     expect("the host exits when the browser disconnects", lambda: host.wait(5) == 0 or host.returncode)
+    call("SetBrowserSwitch", "false")
     click("octo-home")
     expect("the widget shows the review requests as its headline",
            lambda: (widget().get("headline"), widget().get("caption")) == ("2", "Review requests") or widget())

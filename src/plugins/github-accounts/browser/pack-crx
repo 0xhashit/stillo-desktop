@@ -1,0 +1,18 @@
+#!/bin/sh
+# Packs the extension into github-accounts.crx, which Settings installs through browser policy (see
+# stillo-github-browser-extension). The ID comes from the key; keep the key out of the repository, in
+# ~/.local/share/stillo-extension/github-accounts.pem (or $STILLO_EXTENSION_KEY). Run after changing the
+# extension, and raise "version" in manifest.json so installed browsers update.
+set -eu
+here=$(cd "$(dirname "$0")" && pwd)
+key=${STILLO_EXTENSION_KEY:-$HOME/.local/share/stillo-extension/github-accounts.pem}
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+mkdir "$work/github-accounts"
+cp "$here/manifest.json" "$here/background.js" "$here/content.js" "$here/page.js" "$here/icon-48.png" \
+   "$here/icon-128.png" "$work/github-accounts/"
+chromium --headless --no-sandbox --user-data-dir="$work/profile" --pack-extension="$work/github-accounts" \
+         --pack-extension-key="$key" >/dev/null 2>&1 || true
+test -s "$work/github-accounts.crx"
+cp "$work/github-accounts.crx" "$here/github-accounts.crx"
+echo "packed $here/github-accounts.crx"

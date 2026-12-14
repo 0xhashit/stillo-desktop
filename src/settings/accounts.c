@@ -687,16 +687,16 @@ void fg_accounts_page(GtkWidget *body, gboolean indexing) {
     GVariant *browser = g_dbus_connection_call_sync(bus, SERVICE, OBJECT, API, "GetBrowserSwitch", NULL,
         G_VARIANT_TYPE("(b)"), G_DBUS_CALL_FLAGS_NO_AUTO_START, 500, NULL, NULL);
     if (browser) { /* a plugin from before this setting has no such method: leave the row out */
-        gboolean follow = TRUE;
+        gboolean follow = FALSE;
         g_variant_get(browser, "(b)", &follow);
         g_variant_unref(browser);
         GtkWidget *follows = gtk_switch_new();
         gtk_switch_set_active(GTK_SWITCH(follows), follow);
         g_signal_connect(follows, "state-set", G_CALLBACK(set_browser_switch), NULL);
         fg_row(web, "Switch github.com too",
-               "With the Stillo GitHub Accounts extension in Chromium, Chrome or Firefox, github.com follows the "
-               "account you pick, through GitHub's own account switcher. Add the extension once from "
-               "/usr/share/stillo/browser/github-accounts. Turn off and the browser stays as it is.", follows);
+               "Adds the GitHub Accounts extension to Chromium, Chrome, Brave and Edge (asks for your password), so "
+               "github.com follows the account you pick, through GitHub's own account switcher. Turn off to remove "
+               "it again. Firefox: see /usr/share/stillo/browser/github-accounts.", follows);
     }
 
     g_variant_unref(accounts);

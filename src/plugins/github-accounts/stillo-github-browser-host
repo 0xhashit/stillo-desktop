@@ -17,8 +17,10 @@ from gi.repository import Gio, GLib
 
 NAME, PATH, INTERFACE = "org.stillo.GitHubAccounts", "/org/stillo/GitHubAccounts", "org.stillo.GitHubAccounts1"
 REASONS = {
-    "not-added": "Add {login} on github.com once (avatar menu → Switch account → Add account), then switching follows.",
-    "signed-out": "Sign in on github.com, then switching follows.",
+    "not-added": "{login} is not signed in on github.com in this browser. Sign in to it there once "
+                 "(avatar menu → ⇄ → Add account), then switching follows.",
+    "signed-out": "You are signed out of github.com. Sign in there, then switching follows.",
+    "expired": "GitHub signed {login} out in this browser. Sign in to it again on github.com (avatar menu → ⇄ → {login}).",
 }
 
 loop = GLib.MainLoop()
@@ -63,9 +65,11 @@ def notify(summary, body):
 def received(message):
     if isinstance(message, dict) and message.get("type") == "result" and not message.get("ok"):
         login = str(message.get("login", ""))
-        reason = REASONS.get(message.get("reason"),
-                             "GitHub's account switcher could not be used on the page. Switch there by hand.")
-        notify(f"github.com did not switch to {login}", reason.format(login=login))
+        code = message.get("reason") or "unknown"
+        detail = message.get("detail") or ""
+        reason = REASONS.get(code) or "GitHub's account switcher could not be used on the page. Switch there by hand."
+        reason = reason.format(login=login) + (f" (step: {code}{': ' + detail if detail else ''})" if detail or code not in REASONS else "")
+        notify(f"github.com did not switch to {login}", reason)
     return GLib.SOURCE_REMOVE
 
 

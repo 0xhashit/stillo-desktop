@@ -4,7 +4,8 @@
 "use strict";
 
 (() => {
-  if (window.top !== window) return;
+  if (window.top !== window || window.__stilloGithubContent) return;
+  window.__stilloGithubContent = true;
   let busy = false;
 
   function currentLogin() {
@@ -33,8 +34,8 @@
       document.dispatchEvent(new CustomEvent("stillo-github-switch", { detail: JSON.stringify({ login }) }));
     });
     busy = false;
-    await chrome.runtime.sendMessage({ type: "result", login, ok: result.ok, reason: result.reason });
-    if (result.ok) location.reload();
+    await chrome.runtime.sendMessage({ type: "result", login, ok: result.ok, reason: result.reason, detail: result.detail || "" });
+    if (result.ok && result.reason !== "sso") location.reload();
   }
 
   chrome.runtime.onMessage.addListener((message, sender, reply) => {
