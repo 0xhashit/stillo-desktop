@@ -32,7 +32,7 @@ Download [Stillo Linux](https://github.com/0xhashit/stillo-linux/releases/latest
 | `stillo-backup` | File backups and restore points | [stillo-backup](https://github.com/0xhashit/stillo-backup) |
 | `stillo-drivers` | Hardware detection and drivers | [stillo-drivers](https://github.com/0xhashit/stillo-drivers) |
 | `stillo-agent` | AI agent overlay | [stillo-agent](https://github.com/0xhashit/stillo-agent) |
-| `stillo-keyring` | The key that signs the repository ([packaging/repo](packaging/repo/README.md)) | this repository |
+| `stillo-keyring` | The key that signs the repository ([packaging/repo/keyring](packaging/repo/keyring)) | this repository |
 
 ## What is in this repository
 
