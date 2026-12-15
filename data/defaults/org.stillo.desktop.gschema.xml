@@ -42,6 +42,23 @@
     <key name="terminal-right-click-paste" type="b"><default>false</default></key>
     <key name="clipboard-history-provider" type="s"><choices><choice value="auto"/><choice value="disabled"/><choice value="gpaste"/><choice value="copyq"/><choice value="custom"/></choices><default>'auto'</default></key>
     <key name="clipboard-history-command" type="as"><default>[]</default></key>
+    <key name="clipboard-clean" type="b"><default>true</default>
+      <summary>Remove hidden characters from copied text</summary>
+      <description>Zero-width characters, invisible Unicode tags, stray variation selectors, direction controls and control characters are removed from text on the clipboard. Images, files and other non-text data are left alone.</description></key>
+    <key name="clipboard-clean-notice" type="b"><default>true</default>
+      <summary>Show a notice when copied text is cleaned</summary>
+      <description>The notice says what was removed and offers the original text once.</description></key>
+    <key name="clipboard-clean-spaces" type="b"><default>true</default>
+      <summary>Replace unusual spaces</summary>
+      <description>Narrow no-break, thin, hair, em and other special spaces become normal spaces; line and paragraph separators become line breaks.</description></key>
+    <key name="clipboard-clean-nbsp" type="b"><default>false</default>
+      <summary>Replace no-break spaces too</summary></key>
+    <key name="clipboard-clean-keep-rtl" type="b"><default>true</default>
+      <summary>Keep direction marks in right-to-left text</summary>
+      <description>Hebrew, Arabic and other right-to-left text often needs its direction marks; they are removed only from text without right-to-left letters.</description></key>
+    <key name="clipboard-clean-lookalikes" type="b"><default>false</default>
+      <summary>Replace lookalike letters</summary>
+      <description>Cyrillic and Greek letters that look like Latin ones become Latin letters inside otherwise Latin words.</description></key>
     <key name="lock-display-off" type="i"><range min="0" max="7200"/><default>0</default>
       <summary>Turn displays off while locked</summary>
       <description>Seconds without input on the lock screen before the displays turn off; any key or pointer movement turns them back on. 0 keeps them on.</description></key>

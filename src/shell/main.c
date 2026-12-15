@@ -977,6 +977,7 @@ int main(int argc, char **argv) {
         fg_plugins_init();
         fg_plugin_shortcuts_init();
     }
+    if (fg_stillo_session()) fg_clipboard_guard_init();
     fg_desktop_widgets_init(bus);
     fg_launcher_init(bus);
     for (int i = 0; i < gdk_display_get_n_monitors(display); i++)

@@ -1,0 +1,31 @@
+[Stillo Plugin]
+ApiVersion=1
+Id=org.stillo.NotesDesktop
+Name=Notes
+Description=Stillo Notes on the desktop: a widget with your pinned and recent notes, notes in the overview search ("note …" saves a new one) Quick Note on Super+N and a quick to-do list on Super+Shift+N. Installed with stillo-notes; notes stay on this computer.
+Icon=document-edit-symbolic
+Exec=./notes-desktop.py
+TryExec=stillo-notes
+Provides=search;shortcuts;desktop-widgets
+
+[Shortcut quick-note]
+Name=New Quick Note
+Binding=<Super>n
+
+[Shortcut quick-todo]
+Name=New Quick To-Do List
+Binding=<Super><Shift>n
+
+[Setting count]
+Type=number
+Name=Notes in the widget
+Description=A medium widget shows about three, a large one about six.
+Default=6
+Min=2
+Max=12
+Step=1
+
+[Setting pinned-first]
+Type=boolean
+Name=Pinned notes first
+Default=true

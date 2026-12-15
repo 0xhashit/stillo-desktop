@@ -5,7 +5,9 @@
  *   signal WidgetsChanged()
  * The shell draws every widget itself, in the desktop's own style, on the wallpaper window of a display:
  * frosted glass over the picture, behind every window. Widgets line up on a grid from a corner of the main
- * display; one dragged by hand keeps its display and cell (org.stillo.desktop.widgets positions). A plugin
+ * display; one dragged by hand keeps its display and cell (org.stillo.desktop.widgets positions). A card can be
+ * dragged onto another display: while the pointer is over it, a stand-in card follows the pointer there. A widget
+ * whose display is unplugged waits on the main display, near the same cell, and goes back when it returns. A plugin
  * that also has a top-bar item shows in the top bar, on the desktop or both (placement); the tray hides the
  * items of a plugin set to the desktop only. */
 #include "shell.h"
@@ -37,8 +39,9 @@ typedef struct {
     int cols, rows;
     /* Moving: by the user's drag, or gliding into its cell. */
     gboolean pressed, dragging;
+    gboolean away;       /* dragged onto another display: the stand-in there is drawn, this one is not */
     double press_x, press_y;
-    int start_x, start_y;
+    int grab_x, grab_y;  /* where the pointer holds the card, from its top-left */
     int from_x, from_y, to_x, to_y;
     gint64 glide_start;
     guint glide_tick;
@@ -60,6 +63,9 @@ static GHashTable *owners;    /* provider -> its unique bus name */
 static GHashTable *fetching;  /* provider -> GCancellable */
 static GPtrArray *layers;
 static gboolean ready;
+/* A drag onto another display: the card the pointer pressed keeps the pointer, and the stand-in on the display
+ * under the pointer shows where it goes. */
+static Card *drag_source, *drag_ghost;
 
 /* ---- Settings ---- */
 
@@ -729,6 +735,7 @@ static gboolean draw_card(GtkWidget *area, cairo_t *cr, gpointer data) {
     look.muted = look.light ? 0.58 : 0.62;
     look.accent = tint_color(content_string(w, "tint", "blue"), look.light);
 
+    if (card->away) return FALSE;
     double lift = card->dragging ? 1.6 : 1.0;
     cairo_save(cr);
     cairo_set_source_rgba(cr, 0, 0, 0, (look.light ? 0.16 : 0.32) * lift);
@@ -859,7 +866,7 @@ static void set_hand(Card *card, gboolean hand) {
     gdk_window_set_cursor(window, cursor);
 }
 
-static void store_position(Card *card, int c, int r) {
+static void store_position(const char *widget, Layer *layer, int c, int r) {
     g_autoptr(GVariant) old = g_settings_get_value(settings, "positions");
     GVariantBuilder map;
     g_variant_builder_init(&map, G_VARIANT_TYPE("a{s(sii)}"));
@@ -868,34 +875,82 @@ static void store_position(Card *card, int c, int r) {
     GVariant *value;
     g_variant_iter_init(&iter, old);
     while (g_variant_iter_next(&iter, "{&s@(sii)}", &key, &value)) {
-        if (!g_str_equal(key, card->key)) g_variant_builder_add(&map, "{s@(sii)}", key, value);
+        if (!g_str_equal(key, widget)) g_variant_builder_add(&map, "{s@(sii)}", key, value);
         g_variant_unref(value);
     }
-    const char *connector = fg_monitor_connector(card->layer->monitor);
-    g_variant_builder_add(&map, "{s(sii)}", card->key, connector ? connector : "", c, r);
+    const char *connector = fg_monitor_connector(layer->monitor);
+    g_variant_builder_add(&map, "{s(sii)}", widget, connector ? connector : "", c, r);
     g_settings_set_value(settings, "positions", g_variant_builder_end(&map));
 }
 
 static void relayout(void);
 
+/* The stand-in goes, and the card the pointer holds shows again where it was. */
+static void forget_ghost(void) {
+    Card *ghost = drag_ghost;
+    if (!ghost) return;
+    drag_ghost = NULL;
+    if (drag_source) {
+        drag_source->away = FALSE;
+        gtk_widget_queue_draw(drag_source->area);
+    }
+    g_hash_table_remove(ghost->layer->cards, ghost->key);
+}
+
 static void drop(Card *card) {
+    /* Over another display, the stand-in there is where the card goes. */
+    Card *shown = drag_ghost ? drag_ghost : card;
+    Layer *layer = shown->layer;
     Grid g;
-    grid_init(&g, card->layer);
-    /* Every other card on this display keeps its cell; the dropped one takes the free cell nearest it. */
+    grid_init(&g, layer);
+    /* Every other card on that display keeps its cell; the dropped one takes the free cell nearest it. */
     GHashTableIter it; gpointer value;
-    g_hash_table_iter_init(&it, card->layer->cards);
+    g_hash_table_iter_init(&it, layer->cards);
     while (g_hash_table_iter_next(&it, NULL, &value)) {
         Card *other = value;
-        if (other == card) continue;
+        if (other == shown || other == card) continue;
         int c, r;
         grid_cell_at(&g, other->to_x, other->to_y, other->cols, other->rows, &c, &r);
         grid_take(&g, c, r, other->cols, other->rows, 1);
     }
     int c0, r0, c = 0, r = 0;
-    grid_cell_at(&g, card->x, card->y, card->cols, card->rows, &c0, &r0);
-    if (grid_nearest(&g, c0, r0, card->cols, card->rows, &c, &r)) store_position(card, c, r);
+    grid_cell_at(&g, shown->x, shown->y, shown->cols, shown->rows, &c0, &r0);
+    gboolean room = grid_nearest(&g, c0, r0, shown->cols, shown->rows, &c, &r);
     g_free(g.taken);
+    g_autofree char *key = g_strdup(card->key);
+    if (shown != card && room) {
+        /* The stand-in becomes the card on its display; the one the drag began on goes with the relayout. */
+        shown->dragging = FALSE;
+        drag_ghost = NULL;
+    } else {
+        forget_ghost();
+    }
+    drag_source = NULL;
+    if (room) store_position(key, layer, c, r); /* may free card */
     relayout(); /* glides back when nothing changed */
+}
+
+/* The pointer in the layout of all displays, from an event on a card. A display's wallpaper window covers it from
+ * its top-left, so the pointer within that window is the pointer within the display; while a button is held the
+ * card keeps getting the pointer, also past its own display. */
+static void pointer_in_layout(Card *card, double x_root, double y_root, int *x, int *y) {
+    GdkRectangle bounds;
+    gdk_monitor_get_geometry(card->layer->monitor, &bounds);
+    int ox = 0, oy = 0;
+    GdkWindow *window = gtk_widget_get_window(card->layer->window);
+    if (window) gdk_window_get_origin(window, &ox, &oy);
+    *x = bounds.x + (int)lround(x_root - ox);
+    *y = bounds.y + (int)lround(y_root - oy);
+}
+
+static Layer *layer_at(int x, int y) {
+    for (guint i = 0; layers && i < layers->len; i++) {
+        Layer *l = g_ptr_array_index(layers, i);
+        GdkRectangle bounds;
+        gdk_monitor_get_geometry(l->monitor, &bounds);
+        if (x >= bounds.x && y >= bounds.y && x < bounds.x + bounds.width && y < bounds.y + bounds.height) return l;
+    }
+    return NULL;
 }
 
 static gboolean card_press(GtkWidget *area, GdkEventButton *event, gpointer data) {
@@ -909,10 +964,15 @@ static gboolean card_press(GtkWidget *area, GdkEventButton *event, gpointer data
     (void)area;
     card->pressed = TRUE;
     card->dragging = FALSE;
+    card->away = FALSE;
     card->press_x = event->x_root;
     card->press_y = event->y_root;
-    card->start_x = card->x;
-    card->start_y = card->y;
+    int x, y;
+    GdkRectangle bounds;
+    pointer_in_layout(card, event->x_root, event->y_root, &x, &y);
+    gdk_monitor_get_geometry(card->layer->monitor, &bounds);
+    card->grab_x = x - bounds.x - card->x;
+    card->grab_y = y - bounds.y - card->y;
     return TRUE;
 }
 
@@ -920,6 +980,30 @@ static void move_card(Card *card, int x, int y) {
     card->x = x;
     card->y = y;
     gtk_fixed_move(GTK_FIXED(card->layer->fixed), card->area, x - PAD, y - PAD);
+}
+
+static Card *card_new(Layer *layer, const char *key);
+
+/* The card that shows the drag on display `to`: the pressed card on its own display, else a stand-in there. */
+static Card *shown_on(Card *card, Layer *to) {
+    if (to == card->layer) {
+        forget_ghost();
+        return card;
+    }
+    if (drag_ghost && drag_ghost->layer != to) forget_ghost();
+    if (!drag_ghost) {
+        if (g_hash_table_lookup(to->cards, card->key)) return NULL;
+        Card *ghost = card_new(to, card->key);
+        ghost->cols = card->cols;
+        ghost->rows = card->rows;
+        ghost->dragging = TRUE;
+        gtk_widget_set_size_request(ghost->area, card->cols * PITCH - GAP + 2 * PAD, card->rows * PITCH - GAP + 2 * PAD);
+        drag_ghost = ghost;
+        drag_source = card;
+        card->away = TRUE;
+        gtk_widget_queue_draw(card->area);
+    }
+    return drag_ghost;
 }
 
 static gboolean card_motion(GtkWidget *area, GdkEventMotion *event, gpointer data) {
@@ -936,11 +1020,18 @@ static gboolean card_motion(GtkWidget *area, GdkEventMotion *event, gpointer dat
             gtk_widget_queue_draw(area);
         }
         if (card->dragging) {
+            int px, py;
+            pointer_in_layout(card, event->x_root, event->y_root, &px, &py);
+            /* Between displays (a gap in the layout), the card stays on the display it was last over. */
+            Layer *to = layer_at(px, py);
+            if (!to) to = drag_ghost ? drag_ghost->layer : card->layer;
+            Card *shown = shown_on(card, to);
+            if (!shown) shown = card, to = card->layer;
             GdkRectangle bounds;
-            gdk_monitor_get_geometry(card->layer->monitor, &bounds);
+            gdk_monitor_get_geometry(to->monitor, &bounds);
             int width = card->cols * PITCH - GAP, height = card->rows * PITCH - GAP;
-            move_card(card, CLAMP(card->start_x + (int)dx, 0, bounds.width - width),
-                      CLAMP(card->start_y + (int)dy, BAR, bounds.height - height));
+            move_card(shown, CLAMP(px - bounds.x - card->grab_x, 0, MAX(0, bounds.width - width)),
+                      CLAMP(py - bounds.y - card->grab_y, BAR, MAX(BAR, bounds.height - height)));
         }
         return TRUE;
     }
@@ -1085,6 +1176,19 @@ static void card_menu(Card *card, GdkEventButton *event) {
 
 static void card_free(gpointer data) {
     Card *card = data;
+    if (card == drag_ghost) {
+        drag_ghost = NULL;
+        if (drag_source) {
+            drag_source->away = FALSE;
+            if (drag_source->area) gtk_widget_queue_draw(drag_source->area);
+        }
+    }
+    if (card == drag_source) {
+        drag_source = NULL;
+        Card *ghost = drag_ghost;
+        drag_ghost = NULL;
+        if (ghost) g_hash_table_remove(ghost->layer->cards, ghost->key);
+    }
     if (card->glide_tick && card->area) gtk_widget_remove_tick_callback(card->area, card->glide_tick);
     if (card->area) {
         g_signal_handlers_disconnect_by_data(card->area, card);
@@ -1189,7 +1293,7 @@ typedef struct {
     Widget *widget;
     Layer *layer;
     int c, r, cols, rows;
-    gboolean placed;
+    gboolean placed, orphan; /* orphan: moved by hand to a display that is not there now */
 } Slot;
 
 static gint by_provider(gconstpointer a, gconstpointer b) {
@@ -1225,6 +1329,8 @@ static void relayout(void) {
         const char *connector;
         int c, r;
         if (!g_variant_lookup(positions, slot->widget->key, "(&sii)", &connector, &c, &r)) continue;
+        slot->orphan = !layer_for_connector(connector);
+        slot->c = c; slot->r = r;
         for (guint i = 0; i < layers->len; i++) {
             Layer *l = g_ptr_array_index(layers, i);
             if (g_strcmp0(fg_monitor_connector(l->monitor), connector) != 0) continue;
@@ -1242,6 +1348,18 @@ static void relayout(void) {
     guint main_index = 0;
     for (guint i = 0; i < layers->len; i++)
         if (g_ptr_array_index(layers, i) == main) main_index = i;
+    /* A widget whose display was unplugged waits on the main display, in the free cell nearest its own; its
+     * position stays stored, so it goes back when the display returns. */
+    for (guint s = 0; s < slots->len && main; s++) {
+        Slot *slot = &g_array_index(slots, Slot, s);
+        if (slot->placed || !slot->orphan) continue;
+        Grid *g = &grids[main_index];
+        int c = CLAMP(slot->c, 0, MAX(0, g->cols - slot->cols)), r = CLAMP(slot->r, 0, MAX(0, g->rows - slot->rows));
+        if (!grid_fits(g, c, r, slot->cols, slot->rows) && !grid_nearest(g, c, r, slot->cols, slot->rows, &c, &r))
+            continue;
+        grid_take(g, c, r, slot->cols, slot->rows, 1);
+        slot->layer = main; slot->c = c; slot->r = r; slot->placed = TRUE;
+    }
     for (guint s = 0; s < slots->len && main; s++) {
         Slot *slot = &g_array_index(slots, Slot, s);
         if (slot->placed) continue;
@@ -1255,7 +1373,7 @@ static void relayout(void) {
         Layer *l = g_ptr_array_index(layers, i);
         g_hash_table_iter_init(&it, l->cards);
         while (g_hash_table_iter_next(&it, &key, &value)) {
-            gboolean keep = FALSE;
+            gboolean keep = value == drag_ghost; /* the stand-in of a drag in progress */
             for (guint s = 0; s < slots->len && !keep; s++) {
                 Slot *slot = &g_array_index(slots, Slot, s);
                 keep = slot->placed && slot->layer == l && g_str_equal(slot->widget->key, key);

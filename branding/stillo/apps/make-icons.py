@@ -175,6 +175,21 @@ ICONS['org.stillo.Updates'] = ('data/updates', 'Software Update', frame('blue', 
 }))
 
 
+# Notes: a white page on light grey, a blue band at the top, ruled lines and a ticked checkbox.
+ICONS['org.stillo.Notes'] = ('src/notes', 'Notes', frame('light', {
+    'defs': '<linearGradient id="nb" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#4FA5FF"/><stop offset="1" stop-color="#0A66E0"/></linearGradient>'
+            '<clipPath id="np"><rect x="20" y="15" width="60" height="70" rx="9"/></clipPath>',
+    'glyph': '<rect x="20" y="15" width="60" height="70" rx="9" fill="#FFFFFF"/>'
+             '<rect x="20" y="15" width="60" height="15" fill="url(#nb)" clip-path="url(#np)"/>'
+             '<rect x="20" y="15" width="60" height="70" rx="9" fill="none" stroke="#1B2A44" stroke-opacity=".10" stroke-width="1"/>'
+             '<circle cx="32" cy="44" r="5.2" fill="url(#nb)"/>'
+             '<path d="M29.4 44.1l1.9 1.9 3.5-3.7" fill="none" stroke="#FFFFFF" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>'
+             '<rect x="42" y="41.6" width="28" height="4.8" rx="2.4" fill="#2A2F37" opacity=".78"/>'
+             '<rect x="28" y="56" width="42" height="4.4" rx="2.2" fill="#2A2F37" opacity=".28"/>'
+             '<rect x="28" y="66" width="34" height="4.4" rx="2.2" fill="#2A2F37" opacity=".28"/>'
+             '<rect x="28" y="76" width="22" height="4.4" rx="2.2" fill="#2A2F37" opacity=".18"/>',
+}, shadow='light', shadow_opacity=.22))
+
 def write_icons():
     for name, (folder, _label, svg) in ICONS.items():
         path = os.path.join(ROOT, folder, name + '.svg')

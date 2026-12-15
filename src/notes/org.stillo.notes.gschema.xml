@@ -1,0 +1,73 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<schemalist>
+  <schema id="org.stillo.notes" path="/org/stillo/notes/">
+    <key name="quick-folder" type="s">
+      <default>''</default>
+      <summary>Folder for quick notes</summary>
+      <description>Quick Note (Super+N and the desktop widget) saves into this folder. Empty means the top-level Notes folder.</description>
+    </key>
+    <key name="text-scale" type="d">
+      <default>1.0</default>
+      <summary>Text size of notes</summary>
+    </key>
+    <key name="dictation" type="b">
+      <default>true</default>
+      <summary>Show the dictation button</summary>
+      <description>Dictation uses Stillo Agent's offline speech recognition (Vosk), so the button shows only when stillo-agent is installed.</description>
+    </key>
+    <key name="agent-actions" type="b">
+      <default>true</default>
+      <summary>Show Stillo Agent actions</summary>
+      <description>Summarize, Action Items, Rewrite, Proofread, Make Shorter, Translate and Suggest Title, through the model chosen in Settings &gt; Agent. Only when stillo-agent is installed.</description>
+    </key>
+    <key name="desktop-integration-offered" type="b">
+      <default>false</default>
+      <summary>The Notes desktop plugin was turned on once</summary>
+      <description>Notes turns on its plugin (desktop widget, overview search, Super+N) the first time it runs in Stillo. Afterwards only the user switches it.</description>
+    </key>
+    <key name="last-folder" type="s"><default>'all'</default><summary>Folder shown last</summary></key>
+    <key name="last-note" type="s"><default>''</default><summary>Note shown last</summary></key>
+    <key name="sidebar-visible" type="b"><default>true</default><summary>Show the folders</summary></key>
+    <key name="sidebar-width" type="i"><default>210</default><summary>Width of the folders</summary></key>
+    <key name="list-width" type="i"><default>300</default><summary>Width of the note list</summary></key>
+    <key name="window-width" type="i"><default>1100</default><summary>Window width</summary></key>
+    <key name="window-height" type="i"><default>720</default><summary>Window height</summary></key>
+    <key name="window-maximized" type="b"><default>false</default><summary>Window maximized</summary></key>
+    <key name="notion-sync" type="b">
+      <default>false</default>
+      <summary>Keep notes in Notion</summary>
+      <description>Every note gets a page under “Stillo Notes” in the signed-in Notion workspace, and edits on either side are brought over.</description>
+    </key>
+    <key name="whisper-model" type="s">
+      <choices>
+        <choice value=""/>
+        <choice value="base"/>
+        <choice value="small"/>
+        <choice value="large-v3-turbo"/>
+      </choices>
+      <default>''</default>
+      <summary>Whisper model for punctuation</summary>
+      <description>With whisper-cpp installed, Whisper rewrites each dictated or transcribed phrase with punctuation and capitals. Empty: off.</description>
+    </key>
+    <key name="sort-checked" type="b">
+      <default>true</default>
+      <summary>Move checked items to the bottom</summary>
+      <description>Checking an item in a checklist or to-do list moves it below the open items; unchecking brings it back.</description>
+    </key>
+    <key name="call-mic" type="b">
+      <default>true</default>
+      <summary>Transcribe my microphone in calls</summary>
+      <description>Besides the call app’s sound, your own microphone is transcribed, as “Me”.</description>
+    </key>
+    <key name="call-speakers" type="b">
+      <default>true</default>
+      <summary>Tell speakers apart in calls</summary>
+      <description>Lines from the call are grouped by voice (Speaker 1, Speaker 2…), and voices you name are recognized in later calls. Uses Vosk’s speaker model, on this computer.</description>
+    </key>
+    <key name="call-summary" type="b">
+      <default>true</default>
+      <summary>Summarize calls with Stillo Agent</summary>
+      <description>When a call transcript ends, Stillo Agent adds a summary, the decisions and the action items.</description>
+    </key>
+  </schema>
+</schemalist>

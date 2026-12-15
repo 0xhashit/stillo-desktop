@@ -1,0 +1,29 @@
+[Desktop Entry]
+Type=Application
+Name=Notes
+GenericName=Notes
+Comment=Write notes, checklists and quick thoughts, with dictation and agent summaries
+Exec=stillo-notes
+Icon=org.stillo.Notes
+Terminal=false
+Categories=Office;Utility;GTK;
+Keywords=notes;memo;checklist;todo;markdown;jot;quick note;dictation;to-do;todo list;tasks;transcribe;transcript;call;meeting;
+StartupNotify=true
+StartupWMClass=stillo-notes
+Actions=new-note;new-todo;quick-note;transcribe;
+
+[Desktop Action new-note]
+Name=New Note
+Exec=stillo-notes --new-note
+
+[Desktop Action new-todo]
+Name=New To-Do List
+Exec=stillo-notes --todo
+
+[Desktop Action quick-note]
+Name=Quick Note
+Exec=stillo-notes --quick
+
+[Desktop Action transcribe]
+Name=Transcribe a Call
+Exec=stillo-notes --transcribe

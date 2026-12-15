@@ -17,8 +17,8 @@ pkgbase=stillo
 # stillo-desktop installs the desktop with every Stillo app at once (it holds no files of its own); Stillo Linux has it.
 # It took over from stillo-apps (2026-12-13), which pacman swaps for it by itself.
 pkgname=(stillo stillo-terminal stillo-files stillo-greeter stillo-calendar stillo-updates stillo-agent stillo-drivers stillo-monitor stillo-backup
-         stillo-desktop)
-pkgver=0.1.0.r20261214.081727
+         stillo-notes stillo-desktop)
+pkgver=0.1.0.r20261214.142927
 pkgrel=1
 pkgdesc='Lightweight desktop with a native Xorg window manager, a Wayland compositor and a GTK shell'
 arch=('x86_64')
@@ -134,6 +134,13 @@ _monitor_files=(
   usr/share/glib-2.0/schemas/org.stillo.monitor.gschema.xml
   usr/share/icons/hicolor/scalable/apps/org.stillo.Monitor.svg
 )
+# What belongs to Notes (the app, and its desktop plugin: widget, overview search and Super+N).
+_notes_files=(
+  usr/bin/stillo-notes usr/share/applications/org.stillo.Notes.desktop
+  usr/share/glib-2.0/schemas/org.stillo.notes.gschema.xml
+  usr/share/icons/hicolor/scalable/apps/org.stillo.Notes.svg
+  usr/share/stillo/plugins/org.stillo.NotesDesktop.plugin usr/share/stillo/plugins/notes-desktop.py
+)
 # What belongs to calendar sync.
 _calendar_files=(
   usr/lib/stillo/stillo-calendar usr/lib/stillo/stillo-online-accounts
@@ -191,7 +198,7 @@ package_stillo() {
   depends+=(stillo-terminal)
   meson install -C "$srcdir/build" --destdir "$pkgdir" --no-rebuild
   local f
-  for f in "${_greeter_files[@]}" "${_calendar_files[@]}" "${_terminal_files[@]}" "${_files_files[@]}" "${_updates_files[@]}" "${_agent_files[@]}" "${_drivers_files[@]}" "${_monitor_files[@]}" "${_backup_files[@]}"; do rm -rf "${pkgdir:?}/$f"; done
+  for f in "${_greeter_files[@]}" "${_calendar_files[@]}" "${_terminal_files[@]}" "${_files_files[@]}" "${_updates_files[@]}" "${_agent_files[@]}" "${_drivers_files[@]}" "${_monitor_files[@]}" "${_backup_files[@]}" "${_notes_files[@]}"; do rm -rf "${pkgdir:?}/$f"; done
   rmdir "$pkgdir/usr/share/dbus-1/services" "$pkgdir/usr/share/dbus-1" 2>/dev/null || true
   rmdir "$pkgdir/usr/share/polkit-1/actions" "$pkgdir/usr/share/polkit-1" "$pkgdir/usr/lib/tmpfiles.d" 2>/dev/null || true
   rmdir "$pkgdir/usr/lib/systemd/system" "$pkgdir/usr/lib/systemd/user" "$pkgdir/usr/lib/systemd" \
@@ -248,10 +255,10 @@ package_stillo-files() {
 
 package_stillo-desktop() {
   _notice
-  pkgdesc='The Stillo desktop with all its apps: Terminal, Files, System Monitor, Backups, Drivers, Calendar sync and Agent'
+  pkgdesc='The Stillo desktop with all its apps: Terminal, Files, Notes, System Monitor, Backups, Drivers, Calendar sync and Agent'
   # Unversioned on purpose: one app can then be updated on its own without breaking this metapackage.
   # A new app added here is installed by the next pacman -Syu.
-  depends=(stillo stillo-terminal stillo-files stillo-monitor stillo-backup stillo-drivers stillo-calendar stillo-agent)
+  depends=(stillo stillo-terminal stillo-files stillo-monitor stillo-backup stillo-notes stillo-drivers stillo-calendar stillo-agent)
   optdepends=('stillo-greeter: the Stillo login screen (turned on with stillo-greeter-setup enable)')
   provides=(stillo-apps)
   conflicts=(stillo-apps)
@@ -277,6 +284,33 @@ package_stillo-monitor() {
   rm -rf "$root"
   meson install -C "$srcdir/build" --destdir "$root" --no-rebuild >/dev/null
   for f in "${_monitor_files[@]}"; do
+    install -d "$pkgdir/$(dirname "$f")"
+    cp -a "$root/$f" "$pkgdir/$f"
+  done
+  rm -rf "$root"
+}
+
+package_stillo-notes() {
+  _notice
+  pkgdesc='Stillo Notes: Markdown notes with folders, checklists, Quick Note, a desktop widget, dictation, Stillo Agent summaries, Notion sync and call transcripts'
+  depends=(gtk3 glib2 json-glib cairo pango libsoup3 libsecret)
+  optdepends=('stillo-agent: dictation (its Vosk speech model) and Summarize, Action Items, Rewrite, Translate'
+              'libpulse: parecord, the microphone recorder dictation uses (PipeWire through pipewire-pulse)'
+              'stillo: the desktop widget, overview search and Quick Note on Super+N, and Settings > Notes'
+              'python: the desktop plugin'
+              'inter-font: the Stillo interface font'
+              'gnome-keyring: keeps the Notion sign-in (any Secret Service works)'
+              'whisper-cpp: punctuation and capitals in dictation and call transcripts'
+              'ggml-cuda: runs Whisper on an NVIDIA graphics card (brings in CUDA)')
+  provides=()
+  conflicts=()
+  replaces=()
+  backup=()
+  install=
+  local root="$srcdir/notes-root" f
+  rm -rf "$root"
+  meson install -C "$srcdir/build" --destdir "$root" --no-rebuild >/dev/null
+  for f in "${_notes_files[@]}"; do
     install -d "$pkgdir/$(dirname "$f")"
     cp -a "$root/$f" "$pkgdir/$f"
   done

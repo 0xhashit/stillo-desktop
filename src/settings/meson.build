@@ -6,7 +6,7 @@ camera_args = camera_deps[0].found() and camera_deps[1].found() ? ['-DHAVE_GSTRE
 # Settings > Agent talks JSON with the optional stillo-agent; without json-glib the page stays hidden.
 settings_json = dependency('json-glib-1.0', required: false)
 camera_args += settings_json.found() ? ['-DHAVE_JSON_GLIB'] : []
-executable('stillo-settings', ['settings.c', 'network.c', 'network-details.c', 'devices.c', 'sound.c', 'notifications.c', 'lockscreen.c', 'loginscreen.c', 'plugins.c', 'widgets.c', 'accounts.c', 'users.c', 'users-picture.c', 'clipboard.c', 'terminal.c', 'updates.c', 'backup.c', 'drivers.c', 'agent.c', 'shortcuts.c', 'switcher.c', 'access.c', 'trackpad.c', 'dock.c', 'defaults.c', 'apps.c', 'background.c', 'fonts.c', '../shell/background.c', '../shell/dynamic.c', '../shell/pinned-apps.c', '../shell/phone.c', 'phone.c',
+executable('stillo-settings', ['settings.c', 'network.c', 'network-details.c', 'devices.c', 'sound.c', 'notifications.c', 'lockscreen.c', 'loginscreen.c', 'plugins.c', 'widgets.c', 'accounts.c', 'users.c', 'users-picture.c', 'clipboard.c', 'terminal.c', 'notes.c', 'updates.c', 'backup.c', 'drivers.c', 'agent.c', 'shortcuts.c', 'switcher.c', 'access.c', 'trackpad.c', 'dock.c', 'defaults.c', 'apps.c', 'background.c', 'fonts.c', '../shell/background.c', '../shell/dynamic.c', '../shell/pinned-apps.c', '../shell/phone.c', 'phone.c',
                                '../core/bindings.c', '../core/layout.c', '../terminal/clipboard-provider.c',
                                '../displays/editor.c', '../displays/backend.c'],
   dependencies: [dependency('gtk+-3.0'), dependency('gio-unix-2.0'), dependency('libnm', version: '>=1.20'),

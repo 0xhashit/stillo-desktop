@@ -23,6 +23,7 @@ typedef enum {
     ACCESSIBILITY,
     CLIPBOARD,
     TERMINAL,
+    NOTES,
     SEARCH,
     PLUGINS,
     DEFAULT_APPS,
@@ -94,6 +95,8 @@ void fg_clipboard_page(GtkWidget *body, GSettings *prefs);
 /* Settings > Terminal (terminal.c): Stillo Terminal's options, when the stillo-terminal package is installed. */
 void fg_terminal_page(GtkWidget *body);
 gboolean fg_terminal_available(void);
+void fg_notes_page(GtkWidget *body);
+gboolean fg_notes_available(void);
 void fg_shortcuts_page(GtkWidget *body);
 /* Settings > Software Update (updates.c): only on Stillo Linux, where the stillo-updates package is installed. */
 void fg_updates_page(GtkWidget *body);

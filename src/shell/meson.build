@@ -56,7 +56,7 @@ if menu_dep.found()
   shell_deps += [menu_dep]
   shell_args += ['-DHAVE_DBUSMENU']
 endif
-executable('stillo-shell', ['main.c', 'access.c', 'session.c', 'launcher.c', 'overview-motion.c', 'filesearch.c', 'tray.c', 'x11-previews.c', 'xsettings.c', 'dock.c', 'pinned-apps.c', 'tasks.c', 'profiles.c', 'profile-links.c', 'plugin-search.c', 'quick-settings.c', 'status-panel.c', 'status-network.c', 'status-sound.c', 'status-bluetooth.c', 'status-phone.c', 'phone.c', 'phone-clipboard.c', 'night-light.c', 'notification-center.c', 'outside-catcher.c', 'calendar-events.c', 'banners.c', 'plugin-shortcuts.c', 'media-keys.c', 'desktop-widgets.c', '../plugins/api.c', 'outputs.c', 'background.c', 'dynamic.c', 'badges.c', '../plugins/supervisor.c'] + toplevel_protocol,
+executable('stillo-shell', ['main.c', 'access.c', 'session.c', 'launcher.c', 'overview-motion.c', 'filesearch.c', 'tray.c', 'x11-previews.c', 'xsettings.c', 'dock.c', 'pinned-apps.c', 'tasks.c', 'profiles.c', 'profile-links.c', 'plugin-search.c', 'quick-settings.c', 'status-panel.c', 'status-network.c', 'status-sound.c', 'status-bluetooth.c', 'status-phone.c', 'phone.c', 'phone-clipboard.c', 'clipboard-guard.c', 'clip-clean.c', 'night-light.c', 'notification-center.c', 'outside-catcher.c', 'calendar-events.c', 'banners.c', 'plugin-shortcuts.c', 'media-keys.c', 'desktop-widgets.c', '../plugins/api.c', 'outputs.c', 'background.c', 'dynamic.c', 'badges.c', '../plugins/supervisor.c'] + toplevel_protocol,
   dependencies: shell_deps, c_args: shell_args, install: true)
 
 executable('stillo-window-menu', 'window-menu.c',
@@ -78,3 +78,7 @@ if dbus_run_session.found()
                           build_by_default: false)
   test('phone client reads and drives Valent over D-Bus', dbus_run_session, args: ['--', phone_test])
 endif
+clip_clean_test = executable('test-clip-clean', ['../../tests/clip-clean.c', 'clip-clean.c'],
+                             dependencies: dependency('glib-2.0'), include_directories: include_directories('.'),
+                             build_by_default: false)
+test('clipboard cleaning removes hidden characters and keeps real text', clip_clean_test)

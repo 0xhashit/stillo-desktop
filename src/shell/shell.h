@@ -81,6 +81,8 @@ FgBadge fg_badge_for(GAppInfo *app, const char *window_id);
 void fg_badge_seen(GAppInfo *app);
 void fg_notification_watch_unseen(void (*callback)(gpointer), gpointer data);
 void fg_plugin_shortcuts_init(void);
+/* Removes hidden characters from copied text (clipboard-guard.c), per Settings > Clipboard. */
+void fg_clipboard_guard_init(void);
 /* Media keys and headset buttons to the MPRIS player in use (media-keys.c), published with the plugin shortcuts. */
 void fg_media_keys_init(GDBusConnection *bus);
 const char *fg_media_keys_prefix(void);

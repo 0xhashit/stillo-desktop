@@ -36,12 +36,50 @@ static void open_history(GtkButton *b, GSettings *prefs) {
     fg_history_launch(fg_settings_window, prefs);
 }
 
+static void bound_switch(GtkWidget *group, GSettings *prefs, const char *key, const char *title, const char *detail) {
+    GtkWidget *toggle = gtk_switch_new();
+    g_settings_bind(prefs, key, toggle, "active", G_SETTINGS_BIND_DEFAULT);
+    fg_row(group, title, detail, toggle);
+}
+
+/* Hidden characters: the shell cleans copied text (src/shell/clipboard-guard.c); the options show while it is on. */
+static void hidden_characters(GtkWidget *body, GSettings *prefs) {
+    GSettingsSchema *schema = NULL;
+    g_object_get(prefs, "settings-schema", &schema, NULL);
+    gboolean known = schema && g_settings_schema_has_key(schema, "clipboard-clean-lookalikes");
+    if (schema) g_settings_schema_unref(schema);
+    if (!known) return;
+    GtkWidget *group = fg_group(body, "Hidden Characters");
+    GtkWidget *toggle = gtk_switch_new();
+    g_settings_bind(prefs, "clipboard-clean", toggle, "active", G_SETTINGS_BIND_DEFAULT);
+    atk_object_set_name(gtk_widget_get_accessible(toggle), "Remove hidden characters");
+    fg_icon_row(group, fg_tile("edit-paste-symbolic", "orange"), "Remove hidden characters",
+                "Cleans text when you copy it: zero-width characters, invisible tags and direction tricks that "
+                "some AI tools and watermarks add. Images, files and other data stay as they are.",
+                toggle, FALSE);
+    if (g_settings_get_boolean(prefs, "clipboard-clean") || fg_indexing()) {
+        bound_switch(group, prefs, "clipboard-clean-notice", "Show a notice",
+                     "Says what was removed, with a button to use the original text instead.");
+        bound_switch(group, prefs, "clipboard-clean-spaces", "Replace unusual spaces",
+                     "Narrow, thin and other special spaces become normal spaces.");
+        bound_switch(group, prefs, "clipboard-clean-nbsp", "Replace no-break spaces",
+                     "Off keeps them, as French and careful German typography use them.");
+        bound_switch(group, prefs, "clipboard-clean-keep-rtl", "Keep direction marks in right-to-left text",
+                     "Hebrew, Arabic and Persian text needs them. Elsewhere they are always removed.");
+        bound_switch(group, prefs, "clipboard-clean-lookalikes", "Replace lookalike letters",
+                     "Cyrillic or Greek letters hidden in Latin words, such as a Cyrillic \u201ca\u201d in "
+                     "\u201cpaypal\u201d, become Latin letters.");
+    }
+    g_signal_connect_object(prefs, "changed::clipboard-clean", G_CALLBACK(rebuild_on_change), group, 0);
+}
+
 void fg_clipboard_page(GtkWidget *body, GSettings *prefs) {
-    GtkWidget *group = fg_group(body, "Terminal");
     if (!prefs) {
-        fg_row(group, "Stillo preferences are unavailable", NULL, NULL);
+        fg_row(fg_group(body, "Terminal"), "Stillo preferences are unavailable", NULL, NULL);
         return;
     }
+    hidden_characters(body, prefs);
+    GtkWidget *group = fg_group(body, "Terminal");
     GtkWidget *direct = gtk_switch_new();
     g_settings_bind(prefs, "terminal-right-click-paste", direct, "active", G_SETTINGS_BIND_DEFAULT);
     fg_row(group, "Paste on right-click", "When off, right-click opens the terminal menu.", direct);

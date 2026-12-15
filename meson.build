@@ -87,6 +87,11 @@ foreach d : ['json-glib-1.0', 'libsecret-1']
     message('Skipping Backups (src/backup): ' + d + ' not found')
   endif
 endforeach
+# Stillo Notes (stillo-notes, its own package): notes, quick notes, dictation and agent actions.
+if fs.is_file('src/notes/meson.build') and dependency('json-glib-1.0', required: false).found() and \
+   dependency('libsoup-3.0', required: false).found() and dependency('libsecret-1', required: false).found()
+  subdir('src/notes')
+endif
 if backup_deps_ok
   subdir('src/backup')
   subdir('data/backup')
