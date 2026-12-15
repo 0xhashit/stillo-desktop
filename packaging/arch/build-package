@@ -44,6 +44,7 @@ calendar=$(ls -t "$PKGDEST"/stillo-calendar-[0-9]*.pkg.tar.zst | head -n1)
 agent=$(ls -t "$PKGDEST"/stillo-agent-[0-9]*.pkg.tar.zst | head -n1)
 drivers=$(ls -t "$PKGDEST"/stillo-drivers-[0-9]*.pkg.tar.zst | head -n1)
 backup=$(ls -t "$PKGDEST"/stillo-backup-[0-9]*.pkg.tar.zst | head -n1)
+notes=$(ls -t "$PKGDEST"/stillo-notes-[0-9]*.pkg.tar.zst | head -n1)
 apps=$(ls -t "$PKGDEST"/stillo-desktop-[0-9]*.pkg.tar.zst | head -n1)
 if command -v namcap >/dev/null; then
   echo "== namcap PKGBUILD"; namcap PKGBUILD || true
@@ -67,6 +68,7 @@ ls -t "$PKGDEST"/stillo-calendar-[0-9]*.pkg.tar.zst | tail -n +4 | xargs -r rm -
 ls -t "$PKGDEST"/stillo-agent-[0-9]*.pkg.tar.zst | tail -n +4 | xargs -r rm -f
 ls -t "$PKGDEST"/stillo-drivers-[0-9]*.pkg.tar.zst | tail -n +4 | xargs -r rm -f
 ls -t "$PKGDEST"/stillo-backup-[0-9]*.pkg.tar.zst | tail -n +4 | xargs -r rm -f
+ls -t "$PKGDEST"/stillo-notes-[0-9]*.pkg.tar.zst | tail -n +4 | xargs -r rm -f
 ls -t "$PKGDEST"/stillo-desktop-[0-9]*.pkg.tar.zst | tail -n +4 | xargs -r rm -f
 echo
 echo "Built $pkg"
@@ -78,9 +80,10 @@ echo "  and $calendar (optional calendar sync for Google and Microsoft accounts)
 echo "  and $agent (the optional AI agent overlay)"
 echo "  and $drivers (optional hardware detection and drivers)"
 echo "  and $backup (optional Backups: file backups and restore points before updates)"
+echo "  and $notes (Stillo Notes)"
 echo "  and $apps (installs all of the apps above except the login screen)"
 echo "Install or upgrade the desktop with every Stillo app:"
-echo "  sudo pacman -U $pkg $terminal $files $monitor $backup $drivers $calendar $agent $apps"
+echo "  sudo pacman -U $pkg $terminal $files $monitor $backup $drivers $calendar $agent $notes $apps"
 echo "Or only the desktop:"
 echo "  sudo pacman -U $pkg $terminal $monitor"
 echo "Add Stillo Files (then make it the folder default in Settings > Default Apps, or run  stillo-files --set-default):"
@@ -93,5 +96,7 @@ echo "Add the agent overlay (double tap Shift; set it up in Settings > Agent):"
 echo "  sudo pacman -U $pkg $terminal $agent"
 echo "Add hardware detection and drivers (Settings > Drivers):"
 echo "  sudo pacman -U $pkg $terminal $drivers"
+echo "Add Notes (Settings > Notes, Quick Note on Super+N):"
+echo "  sudo pacman -U $pkg $terminal $notes"
 echo "Add Backups (Settings > Backup, and the Backups app):"
 echo "  sudo pacman -U $pkg $terminal $backup"

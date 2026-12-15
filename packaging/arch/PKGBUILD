@@ -18,7 +18,7 @@ pkgbase=stillo
 # It took over from stillo-apps (2026-12-13), which pacman swaps for it by itself.
 pkgname=(stillo stillo-terminal stillo-files stillo-greeter stillo-calendar stillo-updates stillo-agent stillo-drivers stillo-monitor stillo-backup
          stillo-notes stillo-desktop)
-pkgver=0.1.0.r20261214.142927
+pkgver=0.1.0.r20261215.091827
 pkgrel=1
 pkgdesc='Lightweight desktop with a native Xorg window manager, a Wayland compositor and a GTK shell'
 arch=('x86_64')
