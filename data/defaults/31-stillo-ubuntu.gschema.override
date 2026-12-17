@@ -1,0 +1,5 @@
+[org.gnome.desktop.interface:Stillo]
+font-name='Ubuntu Sans 10'
+document-font-name='Ubuntu Sans 10'
+gtk-theme='Stillo-Ubuntu-Dark'
+icon-theme='Yaru-dark'

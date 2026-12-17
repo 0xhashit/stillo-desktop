@@ -87,53 +87,6 @@ void fg_set_property(GDBusConnection *bus, const char *svc, const char *path, co
                            NULL, set_done, NULL);
 }
 
-static void power(Devices *d) {
-    const char *up = "org.freedesktop.UPower", *root = "/org/freedesktop/UPower";
-    GVariant *p = properties(d->bus, up, root, up);
-    gboolean battery = FALSE;
-    if (p) {
-        if (g_variant_lookup(p, "OnBattery", "b", &battery))
-            d->power_source = g_strdup(battery ? "Battery" : "External power");
-        g_variant_unref(p);
-    }
-    p = properties(d->bus, up, "/org/freedesktop/UPower/devices/DisplayDevice",
-                   "org.freedesktop.UPower.Device");
-    if (p) {
-        gboolean present = FALSE;
-        double percent = 0;
-        if (g_variant_lookup(p, "IsPresent", "b", &present) && present &&
-            g_variant_lookup(p, "Percentage", "d", &percent))
-            d->battery = g_strdup_printf("%.0f%%", percent);
-        g_variant_unref(p);
-    }
-    const char *services[][2] = {
-        {"org.freedesktop.UPower.PowerProfiles", "/org/freedesktop/UPower/PowerProfiles"},
-        {"net.hadess.PowerProfiles", "/net/hadess/PowerProfiles"}};
-    for (guint i = 0; i < G_N_ELEMENTS(services); ++i) {
-        p = properties(d->bus, services[i][0], services[i][1], services[i][0]);
-        if (!p)
-            continue;
-        d->power_service = g_strdup(services[i][0]);
-        d->profile_path = services[i][1];
-        d->profile_interface = services[i][0];
-        g_variant_lookup(p, "ActiveProfile", "s", &d->profile);
-        GVariant *all = g_variant_lookup_value(p, "Profiles", G_VARIANT_TYPE("aa{sv}"));
-        if (all) {
-            GVariantIter it;
-            GVariant *dict;
-            g_variant_iter_init(&it, all);
-            while ((dict = g_variant_iter_next_value(&it))) {
-                char *id = NULL;
-                if (g_variant_lookup(dict, "Profile", "s", &id))
-                    g_ptr_array_add(d->profiles, id);
-                g_variant_unref(dict);
-            }
-            g_variant_unref(all);
-        }
-        g_variant_unref(p);
-        break;
-    }
-}
 static void bluetooth(Devices *d) {
     GVariant *r =
         call(d->bus, "org.bluez", "/", "org.freedesktop.DBus.ObjectManager", "GetManagedObjects", NULL);
@@ -203,10 +156,8 @@ static void collect(GTask *task, gpointer source, gpointer data, GCancellable *c
     if (!system_bus)
         system_bus = g_bus_get_sync(G_BUS_TYPE_SYSTEM, NULL, NULL);
     d->bus = system_bus ? g_object_ref(system_bus) : NULL;
-    if (page == POWER)
-        power(d);
-    else
-        bluetooth(d);
+    (void)page;
+    bluetooth(d);
     g_task_return_pointer(task, d, free_devices);
 }
 
@@ -215,13 +166,6 @@ static gboolean adapter_switch(GtkSwitch *sw, gboolean value, gpointer data) {
     const char *path = g_object_get_data(G_OBJECT(sw), "adapter");
     fg_set_property(d->bus, "org.bluez", path, "org.bluez.Adapter1", "Powered", g_variant_new_boolean(value));
     return TRUE;
-}
-static void profile_changed(GtkComboBox *box, gpointer data) {
-    Devices *d = data;
-    const char *id = gtk_combo_box_get_active_id(box);
-    if (id)
-        fg_set_property(d->bus, d->power_service, d->profile_path, d->profile_interface, "ActiveProfile",
-                        g_variant_new_string(id));
 }
 
 /* Bluetooth: discovery, pairing, connection and removal through BlueZ. While Settings is
@@ -654,26 +598,6 @@ static void loaded(GObject *source, GAsyncResult *res, gpointer user) {
         watch_device_bus_once(d->bus);
     if (page == BLUETOOTH)
         bluetooth_page(slot, d);
-    else {
-        GtkWidget *card = fg_group(slot, "Power supply");
-        fg_row(card, "Power source", d->power_source ? d->power_source : "Unavailable", NULL);
-        if (d->battery)
-            fg_row(card, "Battery charge", d->battery, NULL);
-        if (d->profiles->len) {
-            GtkWidget *modes = gtk_combo_box_text_new();
-            for (guint i = 0; i < d->profiles->len; ++i) {
-                const char *id = g_ptr_array_index(d->profiles, i);
-                const char *name = g_str_equal(id, "power-saver")   ? "Power saver"
-                                   : g_str_equal(id, "balanced")    ? "Balanced"
-                                   : g_str_equal(id, "performance") ? "Performance"
-                                                                    : id;
-                gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(modes), id, name);
-            }
-            gtk_combo_box_set_active_id(GTK_COMBO_BOX(modes), d->profile);
-            g_signal_connect(modes, "changed", G_CALLBACK(profile_changed), d);
-            fg_row(fg_group(slot, "Performance"), "Power profile", NULL, modes);
-        }
-    }
     gtk_widget_show_all(slot);
     g_object_unref(slot);
 }
@@ -707,9 +631,7 @@ static gboolean watch_device_bus_once(GDBusConnection *bus) {
         const char *svc;
         Page page;
     } services[] = {{"org.bluez", BLUETOOTH},
-                    {"org.freedesktop.UPower", POWER},
-                    {"org.freedesktop.UPower.PowerProfiles", POWER},
-                    {"net.hadess.PowerProfiles", POWER}};
+};
     for (guint i = 0; i < G_N_ELEMENTS(services); i++)
         g_dbus_connection_signal_subscribe(bus, services[i].svc, NULL, NULL, NULL, NULL,
                                            G_DBUS_SIGNAL_FLAGS_NONE, bus_changed,

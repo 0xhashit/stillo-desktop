@@ -42,8 +42,8 @@ status() {
 
 enable() {
     need_root
-    command -v greetd >/dev/null || { echo "greetd is not installed: sudo pacman -S greetd" >&2; exit 1; }
-    getent passwd greeter >/dev/null || { echo "greetd's greeter user is missing; reinstall greetd." >&2; exit 1; }
+    command -v greetd >/dev/null || { echo "Install the greetd package first." >&2; exit 1; }
+    getent passwd @GREETER_USER@ >/dev/null || { echo "greetd's greeter user is missing; reinstall greetd." >&2; exit 1; }
     systemd-tmpfiles --create /usr/lib/tmpfiles.d/stillo-greeter.conf
     dm=$(current_dm)
     if [ -f "$config" ] && ! grep -qF "$marker" "$config"; then

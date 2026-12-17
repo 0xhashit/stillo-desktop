@@ -1,0 +1,30 @@
+#!/usr/bin/make -f
+export PATH := /opt/wlroots-0.20/bin:$(PATH)
+export PKG_CONFIG_PATH := /opt/wlroots-0.20/lib/pkgconfig:/opt/wlroots-0.20/share/pkgconfig
+%:
+	dh $@ --buildsystem=meson
+
+override_dh_auto_configure:
+	dh_auto_configure -- --libexecdir=lib -Dsystem_backend=apt
+
+override_dh_install:
+	python3 debian/split
+	dh_install
+	mkdir -p debian/stillo-wlroots/opt/wlroots-0.20/lib
+	cp -a /opt/wlroots-0.20/lib/*.so.* /opt/wlroots-0.20/lib/libwlroots-0.20.so debian/stillo-wlroots/opt/wlroots-0.20/lib/
+	mkdir -p debian/stillo-wlroots/usr/share/doc/stillo-wlroots
+	cp -r debian/licenses debian/stillo-wlroots/usr/share/doc/stillo-wlroots/licenses
+	for pkg in $$(dh_listpackages); do install -Dm644 NOTICE debian/$$pkg/usr/share/doc/$$pkg/NOTICE; done
+
+override_dh_installsystemd:
+	dh_installsystemd -pstillo-updates stillo-updates.timer stillo-updates-mark.service
+	dh_installsystemd -pstillo-drivers stillo-drivers-scan.timer
+
+override_dh_shlibdeps:
+	dh_shlibdeps -- -Sdebian/stillo-wlroots
+
+override_dh_strip:
+	dh_strip --no-automatic-dbgsym
+
+override_dh_makeshlibs:
+	dh_makeshlibs

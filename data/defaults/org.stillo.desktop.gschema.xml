@@ -90,6 +90,12 @@
     <key name="notification-style" type="s">
       <choices><choice value="standard"/><choice value="compact"/><choice value="accent"/><choice value="minimal"/></choices>
       <default>'standard'</default><summary>Look of notification banners</summary></key>
+    <key name="notification-apps" type="a{sa{sv}}"><default>{}</default>
+      <summary>Apps that sent notifications, and how each one may notify</summary>
+      <description>Keyed by desktop id, or "name:" and the sender's app name when no desktop entry is known. Values: name (s), appname (s), entry (s), allow (b), banners (b), sound (b), previews (b); a missing boolean means true. The shell adds an app when it first notifies and writes dunst rules from these.</description></key>
+    <key name="notification-sound" type="b"><default>false</default>
+      <summary>Play a sound when a notification arrives</summary>
+      <description>Only for apps whose own sound setting is on, and not while Do Not Disturb holds pop-ups.</description></key>
     <key name="notification-center-width" type="i"><range min="340" max="720"/><default>400</default>
       <summary>Width of the notification center under the clock</summary>
       <description>Also changed by dragging a side edge of the open notification center.</description></key>
@@ -105,6 +111,14 @@
       <summary>Warm the displays' colors</summary><description>Applied by the shell through each display's gamma ramps. The quick settings panel and Settings &gt; Displays switch it.</description></key>
     <key name="night-light-temperature" type="i"><range min="1700" max="6500"/><default>3700</default>
       <summary>Night Light color temperature in kelvin</summary></key>
+    <key name="battery-show-percentage" type="b"><default>true</default>
+      <summary>Show the battery percentage beside the battery in the top bar</summary>
+      <description>Only laptops show the battery. Settings &gt; Power switches it.</description></key>
+    <key name="battery-low-warning" type="b"><default>true</default>
+      <summary>Warn when the battery runs low</summary>
+      <description>The shell sends a notification when the battery drops to battery-low-level while on battery, and an urgent one at 10% and 5%.</description></key>
+    <key name="battery-low-level" type="i"><range min="5" max="50"/><default>20</default>
+      <summary>Battery percentage of the first low-battery warning</summary></key>
     <key name="preferred-display" type="s"><summary>Connector of the display preferred for the top bar, dock and new windows</summary><description>Written by Stillo Displays from the saved profile. Empty selects automatically.</description><default>''</default></key>
   </schema>
   <enum id="org.stillo.DynamicMode"><value nick="time" value="0"/><value nick="appearance" value="1"/></enum>
@@ -141,6 +155,7 @@
       <summary>Longitude of sun-location</summary><description>Degrees east.</description></key>
   </schema>
   <enum id="org.stillo.WidgetCorner"><value nick="top-right" value="0"/><value nick="top-left" value="1"/><value nick="bottom-right" value="2"/><value nick="bottom-left" value="3"/></enum>
+  <enum id="org.stillo.WidgetSpacing"><value nick="compact" value="0"/><value nick="standard" value="1"/><value nick="roomy" value="2"/></enum>
   <schema id="org.stillo.desktop.widgets" path="/org/stillo/desktop/widgets/">
     <key name="show-widgets" type="b"><default>true</default>
       <summary>Show plugin widgets on the desktop</summary>
@@ -156,13 +171,19 @@
       <description>"plugin-id/widget-id" of widgets removed from the desktop.</description></key>
     <key name="sizes" type="a{ss}"><default>{}</default>
       <summary>Widget sizes</summary>
-      <description>"plugin-id/widget-id" to small (1x1 cells), medium (2x1), large (2x2), wide (4x1) or extra-large (4x2), replacing the size the plugin suggests.</description></key>
+      <description>"plugin-id/widget-id" to small (1x1 cells), medium (2x1), large (2x2), wide (4x1), extra-large (4x2), or any size dragged on the desktop as columns x rows of grid cells, such as "6x3" (up to 12x12), replacing the size the plugin suggests.</description></key>
     <key name="positions" type="a{s(sii)}"><default>{}</default>
       <summary>Widgets moved by hand</summary>
       <description>"plugin-id/widget-id" to the display's connector and the column and row of the widget's grid cell, counted from the corner's display edge. Widgets not listed are arranged from the corner.</description></key>
     <key name="locked" type="b"><default>false</default>
       <summary>Lock widgets in place</summary>
-      <description>Locked widgets cannot be dragged. Clicks still open them, and sizes can still be changed from Settings.</description></key>
+      <description>Locked widgets cannot be moved or resized. Clicks still open them, and sizes can still be changed from Settings.</description></key>
+    <key name="spacing" enum="org.stillo.WidgetSpacing"><default>'standard'</default>
+      <summary>Space between widgets</summary>
+      <description>The gap between grid cells: compact (8 pixels), standard (16) or roomy (24). Widgets keep their cells when it changes.</description></key>
+    <key name="show-grid" type="b"><default>true</default>
+      <summary>Show the grid while arranging</summary>
+      <description>While a widget is moved or resized, the free cells of its display show faintly and an outline marks where it will land.</description></key>
   </schema>
   <enum id="org.stillo.SwitcherGroup"><value nick="windows" value="0"/><value nick="apps" value="1"/></enum>
   <enum id="org.stillo.SwitcherStyle"><value nick="previews" value="0"/><value nick="icons" value="1"/></enum>

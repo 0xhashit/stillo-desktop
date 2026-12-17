@@ -1,7 +1,6 @@
 /* Settings > Software Update: updates, automatic updates, the kernel and restarts on Stillo Linux.
  *
- * The page talks to /usr/lib/stillo/stillo-updates from the stillo-updates package, which only the Stillo
- * Linux image installs. Reading the status needs no rights; installing and changing settings go through
+ * The page talks to /usr/lib/stillo/stillo-updates from the stillo-updates package. Reading the status needs no rights; installing and changing settings go through
  * pkexec (polkit action org.stillo.updates.manage). Long jobs print "PROGRESS <fraction> <text>" lines and
  * end with "DONE" or "ERROR <message>"; the page keeps their state across rebuilds. */
 #include "settings.h"
@@ -11,7 +10,6 @@
 #define HELPER STILLO_LIBEXEC "/stillo-updates"
 
 gboolean fg_updates_available(void) {
-    /* The helper ships only in stillo-updates, which only the Stillo Linux image installs. */
     return g_file_test(HELPER, G_FILE_TEST_IS_EXECUTABLE);
 }
 
@@ -31,8 +29,10 @@ static Status *status_read(void) {
     s->pacnew = g_ptr_array_new_with_free_func(g_free);
     const char *argv[] = {HELPER, "status", NULL};
     g_autofree char *out = NULL;
-    if (!fg_indexing())
-        g_spawn_sync(NULL, (char **)argv, NULL, G_SPAWN_STDERR_TO_DEV_NULL, NULL, NULL, &out, NULL, NULL, NULL);
+    int status = 0;
+    if (!fg_indexing() && (!g_spawn_sync(NULL, (char **)argv, NULL, G_SPAWN_STDERR_TO_DEV_NULL, NULL, NULL,
+                                        &out, NULL, &status, NULL) || status != 0))
+        g_hash_table_insert(s->values, g_strdup("unavailable"), g_strdup("yes"));
     g_auto(GStrv) lines = g_strsplit(out ? out : "", "\n", -1);
     for (int i = 0; lines[i]; i++) {
         char *eq = strchr(lines[i], '=');
@@ -368,6 +368,7 @@ static void open_drivers(GtkButton *b, gpointer d) {
 static void status_section(GtkWidget *body, Status *s) {
     GtkWidget *group = fg_group(body, "Updates");
     int pending = s->updates->len, security = s->security->len;
+    gboolean apt = g_str_equal(get(s, "backend", ""), "apt");
 
     if (job.running) {
         GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
@@ -388,6 +389,7 @@ static void status_section(GtkWidget *body, Status *s) {
     } else if (pending) {
         g_autofree char *title = g_strdup_printf(pending == 1 ? "%d update available" : "%d updates available", pending);
         g_autofree char *detail =
+            apt ? g_strdup_printf("%d with security fixes.", security) :
             security ? g_strdup_printf("%d with security fixes. Everything is installed together, as Arch requires.",
                                        security)
                      : g_strdup("Installed together, as Arch requires.");
@@ -400,7 +402,7 @@ static void status_section(GtkWidget *body, Status *s) {
     } else {
         g_autofree char *checked = when(get_time(s, "last_check"));
         g_autofree char *detail = g_strdup_printf("Last checked %s.", checked);
-        fg_icon_row(group, fg_tile("emblem-ok-symbolic", "green"), "Stillo is up to date", detail,
+        fg_icon_row(group, fg_tile("emblem-ok-symbolic", "green"), get_time(s, "last_check") ? "Stillo is up to date" : "Check for updates", detail,
                     button("Check Now", G_CALLBACK(check_now), NULL, FALSE), FALSE);
     }
     if (pending && !job.running) {
@@ -487,25 +489,50 @@ static void attention_section(GtkWidget *body, Status *s) {
     }
 }
 
+static void add_kernel(GtkButton *button_widget, gpointer data) {
+    (void)button_widget;
+    const char *args[] = {"kernel", data, NULL};
+    run_job("kernel", args);
+}
+
 static void settings_section(GtkWidget *body, Status *s) {
     GtkWidget *group = fg_group(body, "Automatic Updates");
-    const char *mode_ids[] = {"off", "security", "all"};
-    const char *mode_labels[] = {"Off", "Security updates", "All updates"};
-    fg_row(group, "Install automatically",
-           "Security updates installs everything, but only on days an update fixes a security problem or "
-           "brings a new kernel.",
-           combo(mode_ids, mode_labels, 3, get(s, "mode", "security"), G_CALLBACK(mode_changed)));
+    gboolean apt = g_str_equal(get(s, "backend", ""), "apt");
+    if (apt) {
+        const char *ids[] = {"system", "off", "security", "all"};
+        const char *labels[] = {"System default", "Off", "Security updates", "All updates"};
+        fg_row(group, "Install automatically", "Use the system’s unattended upgrades schedule. System default restores the existing policy.",
+               combo(ids, labels, 4, get(s, "mode", "system"), G_CALLBACK(mode_changed)));
+    } else {
+        const char *mode_ids[] = {"off", "security", "all"};
+        const char *mode_labels[] = {"Off", "Security updates", "All updates"};
+        fg_row(group, "Install automatically",
+               "Security updates installs everything on days an update fixes a security problem or brings a new kernel.",
+               combo(mode_ids, mode_labels, 3, get(s, "mode", "off"), G_CALLBACK(mode_changed)));
+    }
     GtkWidget *notify = gtk_switch_new();
     gtk_switch_set_active(GTK_SWITCH(notify), g_strcmp0(get(s, "notify", "yes"), "yes") == 0);
     gtk_widget_set_valign(notify, GTK_ALIGN_CENTER);
     gtk_widget_set_sensitive(notify, !job.running);
     g_signal_connect(notify, "notify::active", G_CALLBACK(bool_changed), "notify");
     fg_row(group, "Tell me when updates are available", "A notification that opens this page.", notify);
+    if (apt) {
+        GtkWidget *kg = fg_group(body, "Kernel");
+        fg_row(kg, "Running kernel", get(s, "running_kernel", ""), NULL);
+        if (get(s, "kernel_generic", NULL))
+            fg_row(kg, "Standard kernel", get(s, "kernel_generic", ""), button("Install", G_CALLBACK(add_kernel), "generic", FALSE));
+        if (get(s, "kernel_hwe", NULL))
+            fg_row(kg, "Hardware enablement kernel", get(s, "kernel_hwe", ""), button("Install", G_CALLBACK(add_kernel), "hwe", FALSE));
+        hint(body, "Check for updates to refresh available kernels. Adding a kernel keeps your previous kernel available at startup.");
+        return;
+    }
     hint(body, "Before installing on its own, Stillo checks the Arch Linux news and waits while an item that may need "
                "a manual step is unread. It also waits on battery, on a metered connection or with less than 2 GB free, "
                "updates the package keys first and never installs single packages. A Btrfs system gets a snapshot "
                "before each update. It checks every six hours.");
 
+    if (!g_str_equal(get(s, "distribution", "stillo"), "stillo"))
+        return;
     GtkWidget *kgroup = fg_group(body, "Kernel");
     const char *kernel_ids[] = {"lts", "mainline", "both"};
     const char *kernel_labels[] = {"Long-term support", "Latest", "Both"};
@@ -535,6 +562,11 @@ void fg_updates_page(GtkWidget *body) {
     g_autoptr(Status) s = status_read();
     if (fg_indexing())
         fg_subpages(SOFTWARE_UPDATE, open_sub);
+    if (get(s, "unavailable", NULL)) {
+        fg_row(fg_group(body, "Updates"), "Cannot read system updates", "Check the system package manager and Stillo update helper.", NULL);
+        loading = FALSE;
+        return;
+    }
     if (sub_shown && g_str_equal(sub_shown, "updates")) {
         updates_list(body, s);
     } else if (sub_shown && g_str_equal(sub_shown, "pacnew")) {

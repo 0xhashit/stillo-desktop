@@ -3,12 +3,14 @@ wayland-utils libgl1-mesa-dri mesa-utils dbus-user-session libpam-systemd at-spi
 spice-vdagent network-manager wpasupplicant network-manager-gnome network-manager-openvpn network-manager-openvpn-gnome bluez blueman dunst
 pipewire pipewire-pulse wireplumber libspa-0.2-bluetooth pavucontrol pulseaudio-utils upower power-profiles-daemon
 xdg-desktop-portal-gtk xdg-desktop-portal-wlr libnotify-bin qt5-gtk-platformtheme qtwayland5 gnome-keyring policykit-1-gnome gsettings-desktop-schemas dconf-gsettings-backend
-fonts-inter fonts-dejavu-core xfonts-base papirus-icon-theme xdg-user-dirs xdotool xcompmgr swaylock i3lock wlr-randr wf-recorder ffmpeg wl-clipboard
+fonts-inter fonts-ubuntu ubuntu-wallpapers yaru-theme-icon fonts-dejavu-core xfonts-base papirus-icon-theme xdg-user-dirs xdotool xcompmgr swaylock i3lock wlr-randr wf-recorder ffmpeg wl-clipboard
 thunar orage mousepad galculator ristretto atril xarchiver zip unzip parole epiphany-browser xfce4-taskmanager
 gnome-disk-utility baobab gnome-logs gstreamer1.0-plugins-good gvfs-backends shared-mime-info desktop-file-utils
 build-essential meson ninja-build pkg-config rsync gdb curl libwayland-dev wayland-protocols
 bison libexpat1-dev libffi-dev hwdata libinput-dev libudev-dev libseat-dev libgbm-dev libegl-dev libgles-dev liblcms2-dev
-libxcb-dri3-dev libxcb-present-dev libxcb-render0-dev libxcb-render-util0-dev libxcb-shm0-dev libxcb-xfixes0-dev libxcb-xinput-dev libxcb-res0-dev
+libxcb-dri3-dev libxcb-present-dev libxcb-render0-dev libxcb-render-util0-dev libxcb-shm0-dev libxcb-xfixes0-dev libxcb-xinput-dev libxcb-res0-dev libxcb-dpms0-dev
 libxkbcommon-dev libxkbcommon-x11-dev libpam0g-dev libxcb1-dev libxcb-randr0-dev libxcb-composite0-dev libxcb-damage0-dev libxcb-icccm4-dev libxcb-shape0-dev libcairo2-dev
 libxcb-ewmh-dev libxcb-keysyms1-dev libgtk-3-dev libgtk-layer-shell-dev libx11-dev libxcomposite-dev
 libxrender-dev libxdamage-dev libxtst-dev libxext-dev libdbusmenu-gtk3-dev libayatana-appindicator3-dev libvte-2.91-dev libnm-dev libheif-dev libjson-glib-dev libxkbregistry-dev
+libarchive-dev libpoppler-glib-dev libsecret-1-dev libsoup-3.0-dev libwebkit2gtk-4.1-dev libgoa-1.0-dev libgoa-backend-1.0-dev libadwaita-1-dev libical-dev libxml2-dev libgstreamer-plugins-base1.0-dev
+python3-gi python3-apt ubuntu-drivers-common unattended-upgrades librsvg2-common

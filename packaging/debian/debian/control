@@ -1,0 +1,109 @@
+Source: stillo
+Section: x11
+Priority: optional
+Maintainer: Stillo <packages@stillo.org>
+Homepage: https://stillo.org
+Rules-Requires-Root: no
+Standards-Version: 4.7.0
+Build-Depends: debhelper-compat (= 13), meson (>= 1.3), ninja-build, pkg-config, python3, python3-gi, dbus-daemon, desktop-file-utils, gjs, xwayland,
+ libgtk-3-dev, libgtk-layer-shell-dev, libarchive-dev, libpoppler-glib-dev, libnm-dev, libvte-2.91-dev,
+ libwayland-dev, libxkbcommon-dev, libxkbcommon-x11-dev, libxkbregistry-dev, libinput-dev, libpam0g-dev, libaudit-dev,
+ libxcb1-dev, libxcb-randr0-dev, libxcb-composite0-dev, libxcb-shape0-dev, libxcb-keysyms1-dev,
+ libxcb-xinput-dev, libxcb-icccm4-dev, libxcb-dpms0-dev, libxcomposite-dev, libxtst-dev, libxdamage-dev,
+ libxrandr-dev, libxrender-dev, libxext-dev, libxfixes-dev, libsecret-1-dev, libjson-glib-dev, libsoup-3.0-dev,
+ libwebkit2gtk-4.1-dev, libgstreamer-plugins-base1.0-dev, libheif-dev, libcrypt-dev,
+ libgoa-1.0-dev, libgoa-backend-1.0-dev, libgtk-4-dev, libadwaita-1-dev, libical-dev, libxml2-dev
+
+Package: stillo
+Architecture: amd64
+Depends: ${shlibs:Depends}, ${misc:Depends}, stillo-wlroots (= ${binary:Version}), stillo-terminal, python3,
+ dbus-user-session, dconf-gsettings-backend, gsettings-desktop-schemas, xwayland, x11-xserver-utils,
+ x11-xkb-utils, wlr-randr, xdg-desktop-portal-gtk, xdg-desktop-portal-wlr, dunst, pkexec,
+ network-manager, accountsservice, upower, wl-clipboard, fonts-inter, fonts-dejavu-core, papirus-icon-theme, librsvg2-common,
+ policykit-1-gnome | lxpolkit, gnome-keyring, libpam-gnome-keyring
+Recommends: xinit, xauth, xserver-xorg-core, xserver-xorg-input-libinput, gjs, python3-gi, xclip, i3lock, swaylock
+Description: Stillo Wayland and Xorg desktop
+ Compositor, shell, Settings, screen locker and plugin support.
+
+Package: stillo-wlroots
+Architecture: amd64
+Section: libs
+Depends: ${shlibs:Depends}, ${misc:Depends}
+Description: Private wlroots 0.20 stack for Stillo
+ Isolated Wayland compositor libraries for Stillo and its login screen.
+
+Package: stillo-terminal
+Architecture: amd64
+Depends: ${shlibs:Depends}, ${misc:Depends}
+Description: Stillo Terminal
+ Terminal emulator with tabs, panes and profiles.
+
+Package: stillo-files
+Architecture: amd64
+Depends: ${shlibs:Depends}, ${misc:Depends}, gvfs
+Description: Stillo Files
+ File manager with previews, archives and network support.
+
+Package: stillo-monitor
+Architecture: amd64
+Depends: ${shlibs:Depends}, ${misc:Depends}
+Description: Stillo System Monitor
+ Process and device usage monitor.
+
+Package: stillo-notes
+Architecture: amd64
+Depends: ${shlibs:Depends}, ${misc:Depends}
+Description: Stillo Notes
+ Notes editor and desktop search integration.
+
+Package: stillo-calendar
+Architecture: amd64
+Depends: stillo, ${shlibs:Depends}, ${misc:Depends}, gnome-online-accounts
+Description: Stillo Calendar
+ Online calendar synchronization and event reminders.
+
+Package: stillo-agent
+Architecture: amd64
+Depends: stillo, ${shlibs:Depends}, ${misc:Depends}
+Description: Stillo Agent
+ Optional assistant overlay and GTK integration.
+
+Package: stillo-greeter
+Architecture: amd64
+Depends: stillo, greetd, xinit, xauth, ${shlibs:Depends}, ${misc:Depends}
+Description: Stillo login screen
+ Optional greetd compositor and graphical login screen.
+
+Package: stillo-installer
+Architecture: amd64
+Depends: stillo, ${shlibs:Depends}, ${misc:Depends}, python3-gi, gdisk, dosfstools, squashfs-tools, parted, cryptsetup, xfsprogs, btrfs-progs
+Description: Stillo live system installer
+ Installation wizard for Stillo live images.
+
+Package: stillo-drivers
+Architecture: amd64
+Depends: stillo, pciutils, usbutils, python3, apt, systemd, libnotify-bin, ${misc:Depends}
+Recommends: nvidia-detect
+Description: Stillo Drivers
+ Detect hardware and manage drivers, microcode and firmware.
+
+Package: stillo-backup
+Architecture: amd64
+Depends: stillo, restic, rsync, systemd, libnotify-bin, ${shlibs:Depends}, ${misc:Depends}
+Recommends: btrfs-progs
+Description: Stillo Backups
+ File backups and system restore points before APT transactions.
+
+Package: stillo-updates
+Architecture: amd64
+Depends: stillo, python3-apt, unattended-upgrades, systemd, libnotify-bin, ${misc:Depends}
+Description: Stillo Software Update
+ Package updates, automatic update preferences and restart notifications.
+
+Package: stillo-desktop
+Architecture: all
+Depends: stillo, stillo-terminal, stillo-files, stillo-monitor, stillo-calendar, stillo-notes, stillo-agent,
+ stillo-backup, stillo-drivers, stillo-updates, ${misc:Depends}
+Suggests: stillo-greeter
+Description: Complete Stillo desktop and applications
+ Install the desktop, applications and system management tools together.

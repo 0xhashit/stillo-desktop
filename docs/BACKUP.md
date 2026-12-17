@@ -6,7 +6,7 @@ The `stillo-backup` package does two jobs, and both are set up in **Settings →
   on a schedule. The **Backups** app shows a timeline of them, and you can bring back any file or folder as
   it was.
 - **System restore points**: a copy of the system (programs, `/etc` and the list of installed packages) is
-  made right before each pacman update or removal. If an update breaks something, **Go Back** returns the
+  made before APT or pacman transactions. If an update breaks something, **Go Back** returns the
   system to how it was. Your own files are not touched.
 
 ## File backups
@@ -59,11 +59,17 @@ The settings are in `~/.config/stillo/backup.ini` and the last run's state in
 
 ## System restore points
 
-`/usr/lib/stillo/stillo-backup-helper` runs as root: from the pacman hooks, and through polkit
+On Debian and Ubuntu, `80stillo-backup` receives the APT pre-install transaction stream. It saves a
+dpkg inventory and the contents of a separate boot partition, excluding the EFI filesystem. The same
+Btrfs or rsync storage and retention controls apply on both package systems. Choose a separate Linux
+disk on ext4 or XFS. The hook skips live media and build chroots. Direct dpkg invocations bypass APT.
+Rollback rejects a different package backend. A root subvolume swap requires a separately mounted home.
+
+`/usr/lib/stillo/stillo-backup-helper` runs as root: from native package hooks and through polkit
 (`org.stillo.backup.restore-points`) when you click in the app or in Settings.
 
 - **When**: before every upgrade (`05-stillo-restore-point.hook`) and every removal
-  (`05-stillo-restore-point-remove.hook`). pacman runs that come within 10 minutes of a restore point
+  (`05-stillo-restore-point-remove.hook`). Transactions that come within 10 minutes of a restore point
   (`min_interval`) do not make another. You can also make one by hand.
 - **On Btrfs** (the Stillo Linux installer's layout, among others) a restore point is a read-only
   snapshot. It takes a moment and shares everything that did not change. With `/` on the top-level
@@ -73,7 +79,7 @@ The settings are in `~/.config/stillo/backup.ini` and the last run's state in
   hard-linked to the previous one, so only changed files take room. These need a disk chosen under
   **Disk for restore points**, so they are off until you choose one.
 - **What is in them**: the system without `/home`, `/root`, `/tmp`, `/var/tmp`, `/var/log`, the pacman
-  package cache and virtual file systems. Each also records `pacman -Q`. When `/boot` is a separate
+  package cache and virtual file systems. Each also records the native package inventory. When `/boot` is a separate
   partition (the EFI partition with systemd-boot), the kernels and boot images are copied too.
 - **How many**: the newest 5 automatic ones are kept (3, 5, 10 or 20 in Settings). Restore points made by
   hand stay until you delete them.

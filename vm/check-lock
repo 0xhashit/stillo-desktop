@@ -105,6 +105,9 @@ def check_lock(folder):
     def confirmed_lock(after_failure=False):
         clean_since = None
         consecutive = 0
+        # PAM logs the refusal before its failure delay expires. Keep checking
+        # both displays through that delay while the UI still ignores keys.
+        covered_seconds = 3.5 if after_failure else 1.0
 
         def stable():
             nonlocal clean_since, consecutive
@@ -123,7 +126,7 @@ def check_lock(folder):
             consecutive += 1
             if clean_since is None:
                 clean_since = time.monotonic()
-            return consecutive >= 3 and time.monotonic() - clean_since >= 1.0
+            return consecutive >= 3 and time.monotonic() - clean_since >= covered_seconds
 
         wait_for("continuous lock coverage on both virtual monitors", stable, timeout=16)
 

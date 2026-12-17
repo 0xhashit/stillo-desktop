@@ -1,0 +1,6 @@
+Stillo is distributed under the Apache License, version 2.0.
+See /usr/share/common-licenses/Apache-2.0 and the accompanying NOTICE for
+attributions and the licenses of the bundled desktop resources.
+
+stillo-wlroots also includes private builds of wlroots, Wayland, libdrm,
+pixman, libxkbcommon and libdisplay-info. See its licenses/ directory.

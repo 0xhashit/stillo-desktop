@@ -1,0 +1,28 @@
+#!/bin/sh
+# Run by dunst for a new notification when Settings > Notifications > Play sound is on (stillo-shell writes
+# the rule). Quiet for apps listed in quiet-apps, for low-urgency notifications, while Do Not Disturb holds
+# pop-ups, when desktop sound effects are off, and within two seconds of the last sound.
+dir="${XDG_CONFIG_HOME:-$HOME/.config}/stillo/notifications/dunst"
+[ "$DUNST_URGENCY" = "LOW" ] && exit 0
+if [ -f "$dir/quiet-apps" ]; then
+    grep -Fqx -- "$DUNST_APP_NAME" "$dir/quiet-apps" && exit 0
+    [ -n "$DUNST_DESKTOP_ENTRY" ] && grep -Fqx -- "$DUNST_DESKTOP_ENTRY" "$dir/quiet-apps" && exit 0
+fi
+[ "$(dunstctl is-paused 2>/dev/null)" = "true" ] && exit 0
+[ "$(gsettings get org.gnome.desktop.sound event-sounds 2>/dev/null)" = "false" ] && exit 0
+stamp="${XDG_RUNTIME_DIR:-/tmp}/stillo-notification-sound"
+now=$(date +%s)
+last=$(cat "$stamp" 2>/dev/null || echo 0)
+[ $((now - last)) -lt 2 ] && exit 0
+echo "$now" > "$stamp"
+if command -v canberra-gtk-play >/dev/null 2>&1; then
+    exec canberra-gtk-play -i message-new-instant -d "Notification" >/dev/null 2>&1
+fi
+theme=$(gsettings get org.gnome.desktop.sound theme-name 2>/dev/null | tr -d "'")
+for name in "$theme" freedesktop; do
+    for base in "$HOME/.local/share/sounds" /usr/share/sounds; do
+        for file in "$base/$name/stereo/message-new-instant.oga" "$base/$name/stereo/message.oga"; do
+            [ -f "$file" ] && exec paplay --property=media.role=event "$file" >/dev/null 2>&1
+        done
+    done
+done

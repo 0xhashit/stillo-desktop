@@ -10,6 +10,121 @@ Provides=top-bar;desktop-widgets
 
 [Setting browser-switch]
 Type=boolean
+Group=Browser
 Name=Switch github.com too
 Description=Adds the GitHub Accounts extension to Chromium, Chrome, Brave and Edge (asks for your password), so github.com follows the account you pick, through GitHub's own account switcher. Turn off to remove it again.
 Default=false
+
+# Notifications, sent as "GitHub Accounts" so Settings → Notifications → Apps can quiet them. Only about you
+# personally unless a row says otherwise; a click opens the pull request or issue.
+[Setting notify-assigned]
+Type=boolean
+Group=GitHub notifications
+Name=Assigned to you
+Description=A pull request or issue is assigned to you.
+Default=true
+
+[Setting notify-review-requested]
+Type=boolean
+Group=GitHub notifications
+Name=Review requested from you
+Description=Someone asks you, not one of your teams, to review a pull request.
+Default=true
+
+[Setting notify-team-reviews]
+Type=boolean
+Group=GitHub notifications
+Name=Review requested from your teams
+Description=A review is requested from a team you are in.
+Default=false
+
+[Setting notify-comments-assigned]
+Type=boolean
+Group=GitHub notifications
+Name=Comments on pull requests assigned to you
+Description=Someone else comments on a pull request that is assigned to you.
+Default=true
+
+[Setting notify-comments-mine]
+Type=boolean
+Group=GitHub notifications
+Name=Comments on your pull requests
+Description=Someone else comments on a pull request you opened.
+Default=false
+
+[Setting notify-reviews]
+Type=boolean
+Group=GitHub notifications
+Name=Reviews of your pull requests
+Description=A pull request you opened is approved, or changes are requested.
+Default=true
+
+[Setting notify-checks]
+Type=boolean
+Group=GitHub notifications
+Name=Failed checks on your pull requests
+Description=CI fails on a pull request you opened.
+Default=true
+
+[Setting notify-merged]
+Type=boolean
+Group=GitHub notifications
+Name=Your pull requests merged
+Default=false
+
+[Setting notify-mentions]
+Type=boolean
+Group=GitHub notifications
+Name=Mentions of you
+Description=Someone writes @you. Mentions of your teams are left out.
+Default=true
+
+[Setting notify-repos]
+Type=text
+Group=GitHub notifications
+Name=Only from these repositories
+Description=Separate with commas. owner/* covers everything of a person or organization.
+Placeholder=All repositories
+Default=
+
+[Setting interval]
+Type=number
+Group=GitHub notifications
+Name=Check every
+Description=How often GitHub is asked, for notifications and the widget.
+Default=3
+Min=1
+Max=30
+Step=1
+Unit=minutes
+
+# The desktop widget.
+[Setting widget-reviews]
+Type=choice
+Group=GitHub widget
+Name=Review requests
+Description=Requests to your teams can crowd out the ones meant for you.
+Choices=personal:Only for you;teams:For you and your teams
+Default=personal
+
+[Setting widget-pulls]
+Type=choice
+Group=GitHub widget
+Name=Pull requests
+Choices=author:Opened by you;assigned:Opened by or assigned to you
+Default=author
+
+[Setting widget-unread]
+Type=choice
+Group=GitHub widget
+Name=Unread count
+Choices=personal:Only about you;all:Including your teams
+Default=personal
+
+[Setting widget-repos]
+Type=text
+Group=GitHub widget
+Name=Only from these repositories
+Description=Separate with commas. owner/* covers everything of a person or organization.
+Placeholder=All repositories
+Default=

@@ -193,6 +193,12 @@ static void read_settings(Manifest *m, GKeyFile *file) {
         }
         g_autofree char *unit = g_key_file_get_locale_string(file, groups[n], "Unit", NULL, NULL);
         if (unit) g_variant_builder_add(&entry, "{sv}", "unit", g_variant_new_string(unit));
+        /* Group= puts the row in a titled group of its own; Placeholder= is grey text in an empty text box. */
+        g_autofree char *group = g_key_file_get_locale_string(file, groups[n], "Group", NULL, NULL);
+        if (group && *group) g_variant_builder_add(&entry, "{sv}", "group", g_variant_new_string(group));
+        g_autofree char *placeholder = g_key_file_get_locale_string(file, groups[n], "Placeholder", NULL, NULL);
+        if (placeholder && *placeholder)
+            g_variant_builder_add(&entry, "{sv}", "placeholder", g_variant_new_string(placeholder));
         g_variant_builder_add_value(&list, g_variant_builder_end(&entry));
     }
     g_strfreev(groups);
@@ -430,6 +436,28 @@ static void discover(const char *base) {
     for (guint n = 0; PLUGIN_DIRS[n]; n++) discover_dir(base, PLUGIN_DIRS[n]);
 }
 
+/* Stillo Notes' plugin (Quick Note on Super+N, the notes widget) is turned on once, the first time the desktop
+ * finds it installed. Notes used to do this only when its window first opened, so on a new system or the live
+ * image Super+N did nothing until then. Whoever turns it off later keeps it off: the offer is made once. */
+#define NOTES_PLUGIN "org.stillo.NotesDesktop"
+static void offer_notes_plugin(void) {
+    if (!g_hash_table_contains(catalog, NOTES_PLUGIN)) return;
+    GSettingsSchemaSource *source = g_settings_schema_source_get_default();
+    g_autoptr(GSettingsSchema) schema = source ? g_settings_schema_source_lookup(source, "org.stillo.notes", TRUE) : NULL;
+    if (!schema || !g_settings_schema_has_key(schema, "desktop-integration-offered")) return;
+    g_autoptr(GSettings) notes = g_settings_new_full(schema, NULL, NULL);
+    if (g_settings_get_boolean(notes, "desktop-integration-offered")) return;
+    g_auto(GStrv) ids = g_settings_get_strv(preferences, "enabled-plugins");
+    if (!g_strv_contains((const char *const *)ids, NOTES_PLUGIN)) {
+        g_autoptr(GStrvBuilder) next = g_strv_builder_new();
+        g_strv_builder_addv(next, (const char **)ids);
+        g_strv_builder_add(next, NOTES_PLUGIN);
+        g_auto(GStrv) list = g_strv_builder_end(next);
+        if (!g_settings_set_strv(preferences, "enabled-plugins", (const char *const *)list)) return;
+    }
+    g_settings_set_boolean(notes, "desktop-integration-offered", TRUE);
+}
+
 static gboolean reconcile(gpointer data) {
     (void)data;
     pending = 0;
@@ -452,6 +480,7 @@ static gboolean reconcile(gpointer data) {
     discover(g_get_user_data_dir());
     const char *const *system = g_get_system_data_dirs();
     for (guint n = 0; system[n]; n++) discover(system[n]);
+    offer_notes_plugin();
     char **ids = g_settings_get_strv(preferences, "enabled-plugins");
     GHashTableIter it; gpointer value;
     g_hash_table_iter_init(&it, instances);

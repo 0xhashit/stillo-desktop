@@ -1,5 +1,8 @@
-/* Notifications: do not disturb, privacy of pop-up text and the history kept by dunst. */
+/* Notifications: do not disturb, privacy of pop-up text, banners, each app's choices and the history kept
+ * by dunst. The shell lists an app in notification-apps when it first notifies and turns the choices made
+ * here into dunst rules (src/shell/banners.c). */
 #include "settings.h"
+#include "notification-apps.h"
 
 #include <stdlib.h>
 
@@ -11,6 +14,8 @@
 
 static GSettings *prefs;
 static guint watch_id;
+static char *chosen_app;  /* notification-apps key of the app whose page is open, or NULL */
+static gboolean per_app;  /* the schema has notification-apps */
 
 static GVariant *dunst_call(const char *method, GVariant *args, const GVariantType *reply, GError **error) {
     GDBusConnection *bus = g_bus_get_sync(G_BUS_TYPE_SESSION, NULL, error);
@@ -218,12 +223,14 @@ static GtkWidget *style_preview(const char *style) {
         gtk_widget_set_valign(icon, g_str_equal(style, "compact") ? GTK_ALIGN_CENTER : GTK_ALIGN_START);
         gtk_box_pack_start(GTK_BOX(banner), icon, FALSE, FALSE, 0);
     }
-    GtkWidget *lines = gtk_box_new(g_str_equal(style, "compact") ? GTK_ORIENTATION_HORIZONTAL : GTK_ORIENTATION_VERTICAL, 4);
+    GtkWidget *lines = gtk_box_new(g_str_equal(style, "compact") ? GTK_ORIENTATION_HORIZONTAL : GTK_ORIENTATION_VERTICAL, 3);
     gtk_widget_set_valign(lines, GTK_ALIGN_CENTER);
     gtk_box_pack_start(GTK_BOX(banner), lines, TRUE, TRUE, 0);
-    for (int i = 0; i < 2; i++) {
+    /* Every style but Compact names the app above the title. */
+    for (int i = g_str_equal(style, "compact") ? 1 : 0; i < 3; i++) {
         GtkWidget *line = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
-        gtk_style_context_add_class(gtk_widget_get_style_context(line), i ? "fg-banner-body" : "fg-banner-title");
+        gtk_style_context_add_class(gtk_widget_get_style_context(line),
+                                    i == 0 ? "fg-banner-app" : i == 1 ? "fg-banner-title" : "fg-banner-body");
         if (g_str_equal(style, "minimal")) gtk_widget_set_halign(line, GTK_ALIGN_CENTER);
         else gtk_widget_set_halign(line, GTK_ALIGN_START);
         gtk_box_pack_start(GTK_BOX(lines), line, FALSE, FALSE, 0);
@@ -350,8 +357,163 @@ static void banners(GtkWidget *body) {
            "Notifications leave the center once you switch to their app. Ones an app withdraws always leave.", read);
 }
 
+/* ---- Apps: each app that has notified, and what it may do ---- */
+
+void fg_notifications_select(const char *key) {
+    g_free(chosen_app);
+    chosen_app = g_strdup(key);
+}
+
+static void close_app(void) {
+    g_clear_pointer(&chosen_app, g_free);
+}
+
+static void open_sub(const char *sub) {
+    fg_notifications_select(sub);
+}
+
+static void open_app(GtkButton *button, gpointer data) {
+    (void)button;
+    fg_notifications_select(data);
+    fg_rebuild();
+}
+
+/* The app's own icon, the size of the tiles beside other rows. */
+static GtkWidget *app_icon(const FgNoteApp *app, int size) {
+    GIcon *icon = fg_note_app_icon(app);
+    GtkWidget *image;
+    if (icon) {
+        image = gtk_image_new_from_gicon(icon, GTK_ICON_SIZE_DND);
+        g_object_unref(icon);
+    } else {
+        image = gtk_image_new_from_icon_name(g_str_equal(app->appname, "Valent") ? "phone-symbolic"
+                                             : "preferences-system-notifications-symbolic", GTK_ICON_SIZE_DND);
+    }
+    gtk_image_set_pixel_size(GTK_IMAGE(image), size);
+    gtk_widget_set_valign(image, GTK_ALIGN_CENTER);
+    gtk_style_context_add_class(gtk_widget_get_style_context(image), "fg-note-app-icon");
+    return image;
+}
+
+static char *app_summary(const FgNoteApp *app) {
+    if (!app->allow) return g_strdup("Muted");
+    GPtrArray *words = g_ptr_array_new();
+    g_ptr_array_add(words, app->banners ? "Banners" : "Notification Center only");
+    if (app->sound && g_settings_get_boolean(prefs, "notification-sound")) g_ptr_array_add(words, "Sound");
+    if (!app->previews) g_ptr_array_add(words, "No previews");
+    g_ptr_array_add(words, NULL);
+    char *text = g_strjoinv(" · ", (char **)words->pdata);
+    g_ptr_array_unref(words);
+    return text;
+}
+
+static void choice_switched(GtkSwitch *toggle, GParamSpec *spec, gpointer field) {
+    (void)spec;
+    if (!chosen_app) return;
+    fg_note_app_set(prefs, chosen_app, field, gtk_switch_get_active(toggle));
+    fg_refresh_later(); /* the rows below follow "Allow notifications" */
+}
+
+static GtkWidget *choice_switch(gboolean on, const char *field, gboolean usable) {
+    GtkWidget *toggle = gtk_switch_new();
+    gtk_switch_set_active(GTK_SWITCH(toggle), on);
+    gtk_widget_set_sensitive(toggle, usable);
+    g_signal_connect(toggle, "notify::active", G_CALLBACK(choice_switched), (gpointer)field);
+    return toggle;
+}
+
+static void forget_app(GtkButton *button, gpointer data) {
+    (void)button; (void)data;
+    if (!chosen_app) return;
+    fg_note_app_forget(prefs, chosen_app);
+    close_app();
+    fg_rebuild();
+}
+
+static void app_page(GtkWidget *body, const FgNoteApp *app) {
+    fg_detail_header(app->name, close_app);
+    GtkWidget *card = fg_group(body, "Notifications");
+    char *about = g_str_has_prefix(app->key, "name:")
+        ? g_strdup_printf("%s sends them as “%s”.", app->name, app->appname)
+        : g_strdup_printf("%s sends them as “%s” (%s).", app->name, app->appname, app->key);
+    GtkWidget *allow = choice_switch(app->allow, "allow", TRUE);
+    fg_icon_row(card, app_icon(app, 40), "Allow notifications", about, allow, FALSE);
+    g_free(about);
+
+    card = fg_group(body, "Alerts");
+    fg_row(card, "Show banners", "When off, notifications go quietly to the notification center under the clock.",
+           choice_switch(app->banners, "banners", app->allow));
+    gboolean sounds = g_settings_get_boolean(prefs, "notification-sound");
+    fg_row(card, "Play sound", sounds ? "A short alert sound when a notification arrives."
+                                      : "Sounds are off for every app. Turn on Play sound under Pop-ups first.",
+           choice_switch(app->sound, "sound", app->allow && sounds));
+    fg_row(card, "Show previews", "When off, banners name only the app, not what the notification says.",
+           choice_switch(app->previews, "previews", app->allow));
+    GtkWidget *hint = gtk_label_new(app->allow ? "Changes apply to the next notification from this app."
+                                               : "This app is muted: new notifications are dropped without a banner, "
+                                                 "a sound or an entry in the notification center.");
+    gtk_label_set_xalign(GTK_LABEL(hint), 0);
+    gtk_label_set_line_wrap(GTK_LABEL(hint), TRUE);
+    gtk_style_context_add_class(gtk_widget_get_style_context(hint), "fg-group-hint");
+    gtk_box_pack_start(GTK_BOX(gtk_widget_get_parent(card)), hint, FALSE, FALSE, 0);
+
+    GtkWidget *forget = gtk_button_new_with_label("Remove");
+    g_signal_connect(forget, "clicked", G_CALLBACK(forget_app), NULL);
+    fg_row(fg_group(body, "Manage"), "Remove from the list",
+           "Forgets these choices. The app is listed again the next time it notifies.", forget);
+}
+
+static void apps_group(GtkWidget *body) {
+    GtkWidget *group = fg_group(body, "Apps");
+    g_autoptr(GPtrArray) apps = fg_note_apps_list(prefs);
+    if (!apps->len) {
+        fg_row(group, "No apps yet", "Apps appear here after they send their first notification.", NULL);
+        return;
+    }
+    for (guint i = 0; i < apps->len; i++) {
+        FgNoteApp *app = g_ptr_array_index(apps, i);
+        char *detail = app_summary(app);
+        GtkWidget *button = fg_icon_row(group, app_icon(app, 28), app->name, detail, fg_chevron(), TRUE);
+        g_free(detail);
+        g_object_set_data_full(G_OBJECT(button), "fg-key", g_strdup(app->key), g_free);
+        g_signal_connect(button, "clicked", G_CALLBACK(open_app), g_object_get_data(G_OBJECT(button), "fg-key"));
+    }
+    GtkWidget *hint = gtk_label_new("Choose an app to mute it, keep it out of banners, or hide what its notifications say. "
+                                    "The … button beside an app in the notification center does the same.");
+    gtk_label_set_xalign(GTK_LABEL(hint), 0);
+    gtk_label_set_line_wrap(GTK_LABEL(hint), TRUE);
+    gtk_style_context_add_class(gtk_widget_get_style_context(hint), "fg-group-hint");
+    gtk_box_pack_start(GTK_BOX(gtk_widget_get_parent(group)), hint, FALSE, FALSE, 0);
+}
+
+static void apps_changed(GSettings *settings, const char *key, gpointer data) {
+    (void)settings; (void)key; (void)data;
+    if (fg_settings_page == NOTIFICATIONS) fg_refresh_later();
+}
+
 void fg_notifications_page(GtkWidget *body, GSettings *desktop) {
     prefs = desktop;
+    GSettingsSchema *schema = NULL;
+    if (prefs) g_object_get(prefs, "settings-schema", &schema, NULL);
+    per_app = schema && g_settings_schema_has_key(schema, "notification-apps") &&
+              g_settings_schema_has_key(schema, "notification-sound");
+    if (schema) g_settings_schema_unref(schema);
+    fg_subpages(NOTIFICATIONS, open_sub);
+    static gboolean watching;
+    if (per_app && !watching) {
+        watching = TRUE;
+        g_signal_connect(prefs, "changed::notification-apps", G_CALLBACK(apps_changed), NULL);
+        g_signal_connect(prefs, "changed::notification-sound", G_CALLBACK(apps_changed), NULL);
+    }
+    /* The search finds each app by its row in the list; its page's rows are the same for every app. */
+    if (per_app && chosen_app && !fg_indexing()) {
+        g_autoptr(FgNoteApp) app = fg_note_app_get(prefs, chosen_app);
+        if (app) {
+            app_page(body, app);
+            return;
+        }
+        close_app(); /* removed meanwhile */
+    }
     if (!watch_id) {
         GDBusConnection *bus = g_bus_get_sync(G_BUS_TYPE_SESSION, NULL, NULL);
         if (bus) {
@@ -375,8 +537,15 @@ void fg_notifications_page(GtkWidget *body, GSettings *desktop) {
     g_signal_connect(content, "notify::active", G_CALLBACK(set_content), NULL);
     fg_row(popups, "Show message text",
            "When off, pop-ups name only the app, so people near your screen cannot read messages.", content);
+    if (per_app) {
+        GtkWidget *sound = gtk_switch_new();
+        g_settings_bind(prefs, "notification-sound", sound, "active", G_SETTINGS_BIND_DEFAULT);
+        fg_row(popups, "Play sound", "A short alert when a notification arrives. Each app can be quiet on its own.",
+               sound);
+    }
     fg_row(popups, "Actions",
            "Click a pop-up to run its main action. Middle-click to choose another action.", NULL);
     banners(body);
+    if (per_app) apps_group(body);
     history(body);
 }

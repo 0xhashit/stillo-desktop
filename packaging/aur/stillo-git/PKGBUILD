@@ -24,7 +24,7 @@ depends=(
   # Settings > Users
   accountsservice libxcrypt gstreamer gst-plugins-base-libs
   # session services
-  dbus dconf gsettings-desktop-schemas dunst networkmanager libpulse
+  dbus dconf gsettings-desktop-schemas dunst networkmanager libpulse upower
   xdg-desktop-portal xdg-desktop-portal-gtk 'xdg-desktop-portal-wlr>=0.8' polkit-gnome
   # Settings > Displays
   wlr-randr xorg-xrandr
@@ -32,12 +32,12 @@ depends=(
   # saved passwords and SSH keys
   gnome-keyring gcr-4 libsecret
   # locking
-  pam libxkbcommon-x11 swaylock i3lock
+  python pam libxkbcommon-x11 swaylock i3lock
   # fonts and icons
   inter-font ttf-dejavu papirus-icon-theme
 )
 # The login screen and calendar sync build only when their libraries are there, so they are all listed here.
-makedepends=(git meson ninja pkgconf glib2-devel wayland-protocols python
+makedepends=(git meson ninja pkgconf glib2-devel wayland-protocols python python-gobject
              gnome-online-accounts libgoa gtk4 libadwaita libsoup3 libxml2 libical)
 source=("$_repo::git+https://github.com/0xhashit/$_repo.git")
 sha256sums=('SKIP')
@@ -50,7 +50,7 @@ pkgver() {
 }
 
 build() {
-  arch-meson "$_repo" build
+  arch-meson "$_repo" build -Dsystem_backend=pacman
   meson compile -C build
 }
 

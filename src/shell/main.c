@@ -1,3 +1,5 @@
+#include "../core/appearance.h"
+#include "../motion/animation.h"
 #include "shell.h"
 #include "profiles.h"
 #include "profile-links.h"
@@ -9,8 +11,10 @@
 #include <gtk-layer-shell.h>
 #include <math.h>
 
-#ifndef STILLO_DATA_DIR
-#define STILLO_DATA_DIR "/usr/share/stillo"
+#if STILLO_UBUNTU_THEME
+#define STILLO_MARK STILLO_DATA_DIR "/../icons/hicolor/scalable/apps/stillo.svg"
+#else
+#define STILLO_MARK STILLO_DATA_DIR "/logo.png"
 #endif
 
 typedef struct {
@@ -26,7 +30,7 @@ typedef struct {
     cairo_surface_t *fading;  /* the previous background, fading out above the new one */
     cairo_surface_t *blurred; /* a small, softened copy of painted for the Xorg overview backdrop */
     cairo_surface_t *frosted; /* a lightly softened copy of painted, behind the desktop widgets' glass */
-    gint64 fade_start;
+    double fade_progress;
     guint fade_tick;
 } Output;
 
@@ -216,8 +220,8 @@ static void apply_appearance(void) {
         light = g_str_equal(choice, "prefer-light");
         g_free(choice);
     }
-    const char *icons = light ? "Papirus-Light" : "Papirus-Dark";
-    const char *theme = light ? "Stillo-Light" : "Stillo-Dark";
+    const char *icons = fg_icon_theme(light);
+    const char *theme = fg_theme_name(light);
     if (!has_data("icons", icons, "index.theme")) icons = "Adwaita";
     if (!has_data("themes", theme, "gtk-3.0/gtk.css")) theme = light ? "Adwaita" : "Adwaita-dark";
     if (fg_access_high_contrast()) theme = "HighContrast"; // the toolkit ships no inverse variant
@@ -419,26 +423,28 @@ static cairo_surface_t *painted_background(Output *out, int width, int height, i
 /* ---- Crossfades: a new background fades in over the old one, unless motion is reduced ---- */
 enum { FADE_MS = 1400 };
 
-static gboolean fade_step(GtkWidget *widget, GdkFrameClock *clock, gpointer data) {
-    (void)clock;
+static gboolean fade_step(GtkWidget *widget, double t, gpointer data) {
     Output *out = data;
+    out->fade_progress = t;
     gtk_widget_queue_draw(widget);
-    if (out->fading) return G_SOURCE_CONTINUE;
+    if (t < 1) return G_SOURCE_CONTINUE;
+    g_clear_pointer(&out->fading, cairo_surface_destroy);
     out->fade_tick = 0;
     return G_SOURCE_REMOVE;
 }
 
 static void fade_background(Output *out) {
-    gboolean motion = TRUE;
-    g_object_get(gtk_settings_get_default(), "gtk-enable-animations", &motion, NULL);
-    if (motion && out->painted && gtk_widget_get_mapped(out->background)) {
-        /* A fade that is still running continues from what is on screen now: keep the older picture. */
+    if (out->painted && gtk_widget_get_mapped(out->background)) {
+        /* A fade interrupted by another change keeps the older picture. */
         if (!out->fading) out->fading = g_steal_pointer(&out->painted);
         else g_clear_pointer(&out->painted, cairo_surface_destroy);
-        out->fade_start = g_get_monotonic_time();
-        if (!out->fade_tick) out->fade_tick = gtk_widget_add_tick_callback(out->background, fade_step, out, NULL);
+        out->fade_progress = 0;
+        fg_animate(out->background, &out->fade_tick, FADE_MS, FG_SMOOTHSTEP, FALSE, fade_step, out);
     } else {
         g_clear_pointer(&out->painted, cairo_surface_destroy);
+        if (out->fade_tick) gtk_widget_remove_tick_callback(out->background, out->fade_tick);
+        out->fade_tick = 0;
+        g_clear_pointer(&out->fading, cairo_surface_destroy);
     }
     g_clear_pointer(&out->state, g_free);
     gtk_widget_queue_draw(out->background);
@@ -471,14 +477,8 @@ static gboolean draw_wallpaper(GtkWidget *widget, cairo_t *cr, gpointer data) {
     cairo_set_source_surface(cr, painted_background(out, width, height, gtk_widget_get_scale_factor(widget)), 0, 0);
     cairo_paint(cr);
     if (out->fading) {
-        double t = (g_get_monotonic_time() - out->fade_start) / (FADE_MS * 1000.0);
-        if (t >= 1) {
-            g_clear_pointer(&out->fading, cairo_surface_destroy);
-        } else {
-            double eased = t * t * (3 - 2 * t);
-            cairo_set_source_surface(cr, out->fading, 0, 0);
-            cairo_paint_with_alpha(cr, 1 - eased);
-        }
+        cairo_set_source_surface(cr, out->fading, 0, 0);
+        cairo_paint_with_alpha(cr, 1 - out->fade_progress);
     }
     return FALSE;
 }
@@ -731,7 +731,7 @@ static void show_brand(Output *out, GIcon *icon, const char *name) {
         gtk_image_set_from_gicon(GTK_IMAGE(out->brand_icon), icon, GTK_ICON_SIZE_MENU);
         gtk_image_set_pixel_size(GTK_IMAGE(out->brand_icon), 20);
     } else {
-        GdkPixbuf *mark = gdk_pixbuf_new_from_file_at_scale(STILLO_DATA_DIR "/logo.png", 22, 22, TRUE, NULL);
+        GdkPixbuf *mark = gdk_pixbuf_new_from_file_at_scale(STILLO_MARK, 22, 22, TRUE, NULL);
         if (mark) gtk_image_set_from_pixbuf(GTK_IMAGE(out->brand_icon), mark);
         else gtk_image_set_from_icon_name(GTK_IMAGE(out->brand_icon), "view-grid-symbolic", GTK_ICON_SIZE_MENU);
         g_clear_object(&mark);
@@ -842,7 +842,7 @@ static void add_output(GdkDisplay *display, GdkMonitor *monitor, gpointer data) 
     gtk_container_add(GTK_CONTAINER(out->bar), bar);
 
     GtkWidget *brand = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 7);
-    GdkPixbuf *mark = gdk_pixbuf_new_from_file_at_scale(STILLO_DATA_DIR "/logo.png", 22, 22, TRUE, NULL);
+    GdkPixbuf *mark = gdk_pixbuf_new_from_file_at_scale(STILLO_MARK, 22, 22, TRUE, NULL);
     GtkWidget *icon = mark ? gtk_image_new_from_pixbuf(mark) : icon_by_name("view-grid-symbolic", 18);
     g_clear_object(&mark);
     out->brand_icon = icon;
@@ -868,6 +868,7 @@ static void add_output(GdkDisplay *display, GdkMonitor *monitor, gpointer data) 
     update_clock(NULL);
     gtk_widget_show_all(out->background);
     gtk_widget_show_all(out->bar);
+    fg_hover_probe_install(out->bar, launcher, monitor);
     position_output(out);
     out->geometry_signal = g_signal_connect(monitor, "notify::geometry", G_CALLBACK(monitor_geometry), out);
     focused_app_changed(NULL); /* a display added later names the app in front too */
@@ -903,6 +904,19 @@ static void remove_output(GdkDisplay *display, GdkMonitor *monitor, gpointer dat
     }
 }
 
+static void install_styles(const char *name, guint priority, const char *const *sheets) {
+    g_autoptr(GString) text = g_string_new(NULL);
+    for (; *sheets; ++sheets) {
+        g_string_append(text, *sheets);
+        g_string_append_c(text, '\n');
+    }
+    g_autoptr(GtkCssProvider) css = gtk_css_provider_new();
+    g_autoptr(GError) error = NULL;
+    if (!gtk_css_provider_load_from_data(css, text->str, text->len, &error))
+        g_printerr("Stillo %s style: %s\n", name, error->message);
+    gtk_style_context_add_provider_for_screen(gdk_screen_get_default(), GTK_STYLE_PROVIDER(css), priority);
+}
+
 int main(int argc, char **argv) {
     if (argc >= 2 && g_str_equal(argv[1], "--open-profile")) {
         /* A short-lived launcher for session restore: it needs no running shell, and works without a display. */
@@ -922,15 +936,9 @@ int main(int argc, char **argv) {
         g_printerr("Stillo Shell requires wlr-layer-shell on Wayland.\n");
         return 1;
     }
-    GtkCssProvider *css = gtk_css_provider_new();
-    GError *error = NULL;
-    if (!gtk_css_provider_load_from_data(css, stylesheet, -1, &error)) {
-        g_printerr("Stillo shell style: %s\n", error->message);
-        g_clear_error(&error);
-    }
-    gtk_style_context_add_provider_for_screen(gdk_screen_get_default(), GTK_STYLE_PROVIDER(css),
-                                               GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
-    g_object_unref(css);
+    gboolean clipboard_guard = fg_stillo_session() && fg_clipboard_guard_supported();
+    const char *base[] = {stylesheet, clipboard_guard ? fg_clipboard_notice_css : "", fg_dock_css, NULL};
+    install_styles("shell", GTK_STYLE_PROVIDER_PRIORITY_APPLICATION, base);
     GSettingsSchemaSource *schemas = g_settings_schema_source_get_default();
     GSettingsSchema *schema = schemas ? g_settings_schema_source_lookup(schemas, "org.gnome.desktop.interface", TRUE) : NULL;
     if (schema) {
@@ -942,7 +950,11 @@ int main(int argc, char **argv) {
     outputs = g_ptr_array_new_with_free_func(output_free);
     background_settings = fg_background_settings();
     if (background_settings) g_signal_connect(background_settings, "changed", G_CALLBACK(background_changed), NULL);
+    /* Accessibility reloads its own provider on settings changes. Panel rules keep the
+     * same priority and are added after it, so they still win regardless of specificity. */
     fg_access_init(apply_appearance);
+    const char *panels[] = {fg_notification_css, fg_status_css, NULL};
+    install_styles("panels", GTK_STYLE_PROVIDER_PRIORITY_APPLICATION + 1, panels);
     fg_session_init();
     apply_appearance();
     fg_banners_init(light);
@@ -961,6 +973,7 @@ int main(int argc, char **argv) {
         }
         font_changed(appearance_settings, "font-name", NULL);
     }
+    GError *error = NULL;
     GDBusConnection *bus = g_bus_get_sync(G_BUS_TYPE_SESSION, NULL, &error);
     if (!bus) {
         g_printerr("Session bus unavailable: %s\n", error->message);
@@ -977,7 +990,7 @@ int main(int argc, char **argv) {
         fg_plugins_init();
         fg_plugin_shortcuts_init();
     }
-    if (fg_stillo_session()) fg_clipboard_guard_init();
+    if (clipboard_guard) fg_clipboard_guard_init();
     fg_desktop_widgets_init(bus);
     fg_launcher_init(bus);
     for (int i = 0; i < gdk_display_get_n_monitors(display); i++)

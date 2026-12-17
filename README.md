@@ -14,6 +14,10 @@ Stillo is a lightweight Linux desktop written in C17: a native Xorg window manag
 
 ## Install
 
+For Ubuntu 24.04 LTS, Ubuntu 26.04 LTS and Debian 13, see [APT availability](https://stillo.org/download.html#apt)
+and the [native build guide](packaging/debian/README.md). Stillo detects the installed system and uses
+its native package manager for updates, driver packages and restore points.
+
 Download [Stillo Linux](https://github.com/0xhashit/stillo-linux/releases/latest), the installation image with everything set up, or add the desktop to Arch Linux or Manjaro from Stillo's signed pacman repository ([four steps on stillo.org](https://stillo.org/packages.html)):
 
     sudo pacman -Syu stillo-keyring stillo-desktop
@@ -25,7 +29,7 @@ Download [Stillo Linux](https://github.com/0xhashit/stillo-linux/releases/latest
 | `stillo` | Window manager, compositor, shell, Settings, lock screen, screenshot tool, installer | this repository |
 | `stillo-greeter` | Optional login screen for greetd ([docs/GREETER.md](docs/GREETER.md)) | this repository |
 | `stillo-calendar` | Google and Microsoft 365 calendars in the top bar ([docs/CALENDAR.md](docs/CALENDAR.md)) | this repository |
-| `stillo-updates` | Automatic updates and the kernel choice, for Stillo Linux ([docs/UPDATES.md](docs/UPDATES.md)) | this repository |
+| `stillo-updates` | Software Update for pacman and APT ([docs/UPDATES.md](docs/UPDATES.md)) | this repository |
 | `stillo-terminal` | Terminal | [stillo-terminal](https://github.com/0xhashit/stillo-terminal) |
 | `stillo-files` | File manager | [stillo-files](https://github.com/0xhashit/stillo-files) |
 | `stillo-monitor` | System Monitor | [stillo-monitor](https://github.com/0xhashit/stillo-monitor) |

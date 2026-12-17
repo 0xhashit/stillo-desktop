@@ -1,0 +1,3 @@
+[portal]
+DBusName=org.freedesktop.impl.portal.desktop.stillo
+Interfaces=org.freedesktop.impl.portal.GlobalShortcuts

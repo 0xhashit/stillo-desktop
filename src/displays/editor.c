@@ -1,4 +1,5 @@
 #define _POSIX_C_SOURCE 200809L
+#include "../motion/animation.h"
 #include "display.h"
 #include "editor.h"
 #include <gtk/gtk.h>
@@ -20,7 +21,7 @@ typedef struct {
     gboolean wayland, loading, dragging, moved, settling, applying, unplugged, orphaned;
     double zoom, left, top, start_x, start_y, show_x, show_y, land_x, land_y;
     int original_x, original_y, drag;
-    gint64 settle_start;
+    double settle_progress;
     GArray *from, *to; /* screen boxes the map eases between */
     guint hotplug, settle_tick;
 } Editor;
@@ -255,7 +256,6 @@ typedef struct {
     double x, y, w, h;
 } Box;
 
-#define SETTLE_US 220000
 #define PULL_PX 26.   /* how close, on screen, the pointer must be for the screen to jump into place */
 #define ALIGN_PX 9.   /* how close an edge or centre must be to line up with a neighbour's */
 
@@ -397,15 +397,10 @@ static gboolean settle_point(Editor *e, guint drag, double rx, double ry, double
     return found;
 }
 
-static double ease(double t) {
-    t = CLAMP(t, 0, 1);
-    return 1 - pow(1 - t, 3);
-}
-
 /* Where display i is drawn right now, on screen. */
 static void screen_box(Editor *e, guint i, Box *out) {
     if (e->settling && e->from && i < e->from->len) {
-        double t = ease((g_get_monotonic_time() - e->settle_start) / (double)SETTLE_US);
+        double t = e->settle_progress;
         Box a = g_array_index(e->from, Box, i), b = g_array_index(e->to, Box, i);
         *out = (Box){a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, a.w + (b.w - a.w) * t, a.h + (b.h - a.h) * t};
         return;
@@ -602,17 +597,26 @@ static int head_at(Editor *e, double px, double py) {
     return -1;
 }
 
-static gboolean settle_tick(GtkWidget *w, GdkFrameClock *clock, gpointer data) {
-    (void)clock;
+static gboolean settle_tick(GtkWidget *w, double t, gpointer data) {
     Editor *e = data;
+    e->settle_progress = t;
     gtk_widget_queue_draw(w);
-    if (g_get_monotonic_time() - e->settle_start < SETTLE_US)
-        return G_SOURCE_CONTINUE;
+    if (t < 1) return G_SOURCE_CONTINUE;
     e->settling = FALSE;
     e->settle_tick = 0;
     g_clear_pointer(&e->from, g_array_unref);
     g_clear_pointer(&e->to, g_array_unref);
     return G_SOURCE_REMOVE;
+}
+
+static void settle(Editor *e, GArray *from, GArray *to) {
+    g_clear_pointer(&e->from, g_array_unref);
+    g_clear_pointer(&e->to, g_array_unref);
+    e->from = from;
+    e->to = to;
+    e->settling = TRUE;
+    e->settle_progress = 0;
+    fg_animate(e->map, &e->settle_tick, 220, FG_OUT_CUBIC, FALSE, settle_tick, e);
 }
 
 /* Moves display i to (x, y) for good, and eases every screen and the framing there. */
@@ -652,14 +656,7 @@ static void place(Editor *e, guint i, double x, double y) {
         screen_box(e, k, &s);
         g_array_append_val(to, s);
     }
-    g_clear_pointer(&e->from, g_array_unref);
-    g_clear_pointer(&e->to, g_array_unref);
-    e->from = from;
-    e->to = to;
-    e->settling = TRUE;
-    e->settle_start = g_get_monotonic_time();
-    if (!e->settle_tick)
-        e->settle_tick = gtk_widget_add_tick_callback(e->map, settle_tick, e, NULL);
+    settle(e, from, to);
     /* Show the new position in the rows below without staging it twice. */
     if (current(e) == h) {
         e->loading = TRUE;
@@ -793,14 +790,7 @@ static gboolean drop(Editor *e, GtkWidget *w, double px, double py) {
             screen_box(e, k, &s);
             g_array_append_val(to, s);
         }
-        g_clear_pointer(&e->from, g_array_unref);
-        g_clear_pointer(&e->to, g_array_unref);
-        e->from = from;
-        e->to = to;
-        e->settling = TRUE;
-        e->settle_start = g_get_monotonic_time();
-        if (!e->settle_tick)
-            e->settle_tick = gtk_widget_add_tick_callback(w, settle_tick, e, NULL);
+        settle(e, from, to);
         return TRUE;
     }
     place(e, e->drag, e->land_x, e->land_y);

@@ -25,10 +25,15 @@ Settings → Accounts). Clicking it opens a small menu: every account with the a
 On the desktop (Settings → Widgets → Show in: Desktop or Both) it is a widget for the active account: review
 requests as the headline, counts of pull requests, issues, unread notifications and failing checks, and
 sections listing review requests, your pull requests (failing checks first) and assigned issues; a click
-opens one on GitHub. It asks gh every few minutes, and only while the widget is on the desktop.
+opens one on GitHub. It asks gh every few minutes, and only while the widget is on the desktop or a GitHub
+notification is on. Settings → Accounts (and Settings → Plugins) choose whether review requests to your teams
+count, which repositories the widget and the notifications cover, and which changes notify you: assigned to
+you, reviews requested from you, comments, reviews and failed checks on your pull requests, merges and
+mentions. The first check after a start or an account switch only remembers what is there.
 Uses Python 3, PyGObject (Gio, GLib, and GdkPixbuf for the menu's coloured marks) and the stillo helper
 module the desktop puts on PYTHONPATH."""
 import configparser
+import fnmatch
 import json
 import os
 import re
@@ -63,19 +68,25 @@ GH_HOSTS = os.path.join(GH_DIR, "hosts.yml")
 OFFLINE = os.environ.get("STILLO_GITHUB_ACCOUNTS_OFFLINE") == "1"
 CACHE = os.path.join(os.environ.get("XDG_CACHE_HOME") or os.path.join(HOME, ".cache"), "stillo", "github-accounts")
 # The colours offered in Settings → Accounts, in order; a new account takes the next one not yet in use.
-# The desktop widget: an overview of the active account, fetched with gh at most every few minutes and only
-# while the widget is on the desktop. STILLO_GITHUB_ACCOUNTS_OVERVIEW names a JSON file to show instead
+# The desktop widget: an overview of the active account, fetched with gh every few minutes (Settings → Check
+# every), and only while the widget is on the desktop or a GitHub notification is turned on. STILLO_GITHUB_ACCOUNTS_OVERVIEW names a JSON file to show instead
 # ({"graphql": <gh api graphql output>, "notifications": [...]}), for tests and labs.
 OVERVIEW_FIXTURE = os.environ.get("STILLO_GITHUB_ACCOUNTS_OVERVIEW")
-OVERVIEW_EVERY = 180  # seconds between refreshes
 OVERVIEW_FRESH = 60   # a refresh sooner than this (an account change aside) reuses what is shown
+# What each search asks for. The widget needs a little about each pull request; notifications also compare
+# reviews and comments between two checks.
 PR_FIELDS = ("... on PullRequest { title url number isDraft repository { nameWithOwner } "
              "commits(last: 1) { nodes { commit { statusCheckRollup { state } } } } }")
-OVERVIEW_QUERY = ("query($reviews: String!, $mine: String!, $issues: String!) { "
-                  "reviews: search(query: $reviews, type: ISSUE, first: 6) { issueCount nodes { %s } } "
-                  "mine: search(query: $mine, type: ISSUE, first: 20) { issueCount nodes { %s } } "
-                  "issues: search(query: $issues, type: ISSUE, first: 6) { issueCount nodes { "
-                  "... on Issue { title url number repository { nameWithOwner } } } } }") % (PR_FIELDS, PR_FIELDS)
+ISSUE_FIELDS = "... on Issue { title url number repository { nameWithOwner } }"
+COMMENTS = "comments(last: 1) { totalCount nodes { url bodyText author { login } } }"
+EVENT_FIELDS = ("... on PullRequest { title url number repository { nameWithOwner } "
+                "commits(last: 1) { nodes { commit { statusCheckRollup { state } } } } "
+                "latestReviews(last: 20) { nodes { id state url author { login } } } %s } "
+                "... on Issue { title url number repository { nameWithOwner } %s }") % (COMMENTS, COMMENTS)
+BRIEF_FIELDS = "... on PullRequest { title url number repository { nameWithOwner } }"
+FIELDS = {"pr": PR_FIELDS, "issue": ISSUE_FIELDS, "event": EVENT_FIELDS, "brief": BRIEF_FIELDS}
+FAILING = ("FAILURE", "ERROR")
+NOTIFY_AT_ONCE = 4  # more events from one check than this become one summary notification
 TINTS = {"blue": "#0A84FF", "indigo": "#5E5CE6", "purple": "#BF5AF2", "pink": "#FF375F", "red": "#FF453A",
          "orange": "#FF9F0A", "yellow": "#FFD60A", "green": "#30D158", "teal": "#40C8E0", "graphite": "#8E8E93"}
 ICON = "stillo-github-symbolic"
@@ -169,6 +180,188 @@ def home_relative(path):
     return "~/" + os.path.relpath(path, HOME) if path.startswith(HOME + os.sep) else path
 
 
+# ---- Searches, filters and notifications: plain functions, so check.py can try them without GitHub ----------
+def repo_patterns(text):
+    """`acme/app, octo/*` from Settings as lower-case patterns; `octo` alone means `octo/*`."""
+    patterns = []
+    for word in re.split(r"[,\s]+", text or ""):
+        word = word.strip().strip("/").lower()
+        if word.startswith("https://github.com/"):
+            word = word[len("https://github.com/"):]
+        if word and re.fullmatch(r"[a-z0-9_.-]+(/([a-z0-9_.-]+|\*))?", word):
+            patterns.append(word if "/" in word else word + "/*")
+    return patterns
+
+
+def repo_scope(patterns):
+    """The search qualifiers for those patterns (GitHub ORs repo: and user: with each other)."""
+    return "".join(f" user:{p[:-2]}" if p.endswith("/*") else f" repo:{p}" for p in patterns)
+
+
+def repo_matches(patterns, name):
+    name = (name or "").lower()
+    return not patterns or any(fnmatch.fnmatchcase(name, p) for p in patterns)
+
+
+def plan_searches(login, settings, widget, events):
+    """{alias: (search, how many, fields)} for one GraphQL query: the widget's searches, scoped to its
+    repositories, and the unscoped ones whose changes become notifications (filtered afterwards, so a
+    notification scope can differ from the widget's)."""
+    get = settings.get
+    found = {}
+    base = "is:open archived:false"
+    if widget:
+        scope = repo_scope(repo_patterns(get("widget-repos", "")))
+        teams = get("widget-reviews", "personal") == "teams"
+        found["reviews"] = (f"{base} is:pr {'review-requested' if teams else 'user-review-requested'}:{login}{scope}",
+                            20, "pr")
+        found["mine"] = (f"{base} is:pr author:{login}{scope}", 20, "pr")
+        if get("widget-pulls", "author") == "assigned":
+            found["assigned_pulls"] = (f"{base} is:pr assignee:{login} -author:{login}{scope}", 20, "pr")
+        found["issues"] = (f"{base} is:issue assignee:{login}{scope}", 6, "issue")
+        if teams and get("widget-unread", "personal") == "personal":
+            found["direct"] = (f"{base} is:pr user-review-requested:{login}", 50, "brief")
+    if events:
+        on = lambda key: bool(get(key, False))
+        if on("notify-review-requested") or on("notify-team-reviews"):
+            found["ev_direct"] = (f"{base} is:pr user-review-requested:{login}", 50, "brief")
+        if on("notify-team-reviews"):
+            found["ev_team"] = (f"{base} is:pr review-requested:{login}", 50, "brief")
+        if on("notify-assigned") or on("notify-comments-assigned"):
+            found["ev_assigned"] = (f"{base} assignee:{login}", 30, "event")
+        if on("notify-comments-mine") or on("notify-reviews") or on("notify-checks"):
+            found["ev_mine"] = (f"{base} is:pr author:{login}", 30, "event")
+        if on("notify-merged"):
+            found["ev_merged"] = (f"is:pr is:merged author:{login} sort:updated-desc", 10, "brief")
+    return found
+
+
+def graphql_query(searches):
+    names = sorted(searches)
+    head = ", ".join(f"${n}: String!" for n in names)
+    body = " ".join(f"{n}: search(query: ${n}, type: ISSUE, first: {searches[n][1]}) "
+                    f"{{ issueCount nodes {{ {FIELDS[searches[n][2]]} }} }}" for n in names)
+    return f"query({head}) {{ {body} }}"
+
+
+def web_url(api_url):
+    """https://api.github.com/repos/o/r/pulls/7 → https://github.com/o/r/pull/7 (issues alike)."""
+    match = re.match(r"https://api\.github\.com/repos/([^/]+/[^/]+)/(pulls|issues)/(\d+)", api_url or "")
+    if not match:
+        return "https://github.com/notifications"
+    return f"https://github.com/{match.group(1)}/{'pull' if match.group(2) == 'pulls' else 'issues'}/{match.group(3)}"
+
+
+def snapshot(data, notifications):
+    """What the next check compares with, per kind of event; a kind absent here is not being watched."""
+    nodes = lambda name: [n for n in (data.get(name) or {}).get("nodes") or [] if n and n.get("url")]
+    shot = {}
+    for name in ("ev_direct", "ev_team", "ev_merged", "ev_assigned", "ev_mine"):
+        if name in data:
+            shot[name] = {n["url"]: n for n in nodes(name)}
+    if isinstance(notifications, list):
+        shot["mentions"] = {t.get("id"): t for t in notifications
+                            if isinstance(t, dict) and t.get("reason") == "mention" and t.get("id")}
+    return shot
+
+
+def find_events(login, before, after, settings):
+    """Notifications for what changed between two snapshots: [(summary, body, url)]. A kind of event seen
+    for the first time only sets what later checks compare with."""
+    get = settings.get
+    on = lambda key: bool(get(key, False))
+    patterns = repo_patterns(get("notify-repos", ""))
+    events, done = [], set()
+
+    def where(node):
+        return f'{node["repository"]["nameWithOwner"]} #{node["number"]}'
+
+    def add(summary, node, url, text=None):
+        if url in done or not repo_matches(patterns, node.get("repository", {}).get("nameWithOwner")):
+            return
+        done.add(url)
+        events.append((summary, f'{node.get("title", "")}\n{where(node) if text is None else text}', url))
+
+    def new(kind):
+        if kind not in before or kind not in after:
+            return []
+        return [n for url, n in after[kind].items() if url not in before[kind]]
+
+    def kind_of(node):
+        return "Pull request" if "/pull/" in node["url"] else "Issue"
+
+    if on("notify-review-requested"):
+        for node in new("ev_direct"):
+            add("Review requested", node, node["url"])
+    if on("notify-team-reviews"):
+        direct = after.get("ev_direct", {})
+        for node in new("ev_team"):
+            if node["url"] not in direct:
+                add("Review requested from your team", node, node["url"])
+    if on("notify-assigned"):
+        for node in new("ev_assigned"):
+            add(f"{kind_of(node)} assigned to you", node, node["url"])
+
+    def comments(kind):
+        if kind not in before or kind not in after:
+            return
+        for url, node in after[kind].items():
+            old = before[kind].get(url)
+            count = (node.get("comments") or {}).get("totalCount", 0)
+            last = ((node.get("comments") or {}).get("nodes") or [None])[-1]
+            if old is None or not last or count <= (old.get("comments") or {}).get("totalCount", 0):
+                continue
+            author = (last.get("author") or {}).get("login") or "Someone"
+            if author.lower() == login.lower():
+                continue
+            text = " ".join((last.get("bodyText") or "").split())
+            text = text[:137] + "…" if len(text) > 140 else text
+            add(f"{author} commented", node, last.get("url") or url, text or where(node))
+
+    if on("notify-comments-assigned"):
+        comments("ev_assigned")
+    if on("notify-comments-mine"):
+        comments("ev_mine")
+    if on("notify-reviews") and "ev_mine" in before and "ev_mine" in after:
+        seen = {r.get("id") for n in before["ev_mine"].values() for r in (n.get("latestReviews") or {}).get("nodes") or []}
+        for node in after["ev_mine"].values():
+            for review in (node.get("latestReviews") or {}).get("nodes") or []:
+                author = (review.get("author") or {}).get("login") or "Someone"
+                if review.get("id") in seen or author.lower() == login.lower():
+                    continue
+                if review.get("state") == "APPROVED":
+                    add(f"{author} approved your pull request", node, review.get("url") or node["url"])
+                elif review.get("state") == "CHANGES_REQUESTED":
+                    add(f"{author} requested changes", node, review.get("url") or node["url"])
+    if on("notify-checks") and "ev_mine" in before and "ev_mine" in after:
+        for url, node in after["ev_mine"].items():
+            state = pr_checks(node)
+            old = before["ev_mine"].get(url)
+            if state in FAILING and (old is None or pr_checks(old) not in FAILING):
+                add("Checks failed", node, url + "/checks")
+    if on("notify-merged"):
+        for node in new("ev_merged"):
+            add("Pull request merged", node, node["url"])
+    if on("notify-mentions") and "mentions" in before and "mentions" in after:
+        for key, thread in after["mentions"].items():
+            old = before["mentions"].get(key)
+            if old and old.get("updated_at") == thread.get("updated_at"):
+                continue
+            subject, repo = thread.get("subject") or {}, (thread.get("repository") or {}).get("full_name", "")
+            node = {"title": subject.get("title", ""), "repository": {"nameWithOwner": repo}}
+            url = web_url(subject.get("url"))
+            add(f"Mentioned in {repo}" if repo else "You were mentioned", node, url, repo)
+    return events
+
+
+def pr_checks(pr):
+    try:
+        return pr["commits"]["nodes"][0]["commit"]["statusCheckRollup"]["state"]
+    except (KeyError, IndexError, TypeError):
+        return None
+
+
+
 class Accounts:
     def __init__(self):
         self.gh = os.environ.get("STILLO_GITHUB_ACCOUNTS_GH") or shutil.which("gh")
@@ -189,6 +382,9 @@ class Accounts:
         self.overview_busy = None   # the login being fetched
         self.overview_urls = {}
         self.extension_busy = False
+        self.seen = {}        # per account, what the last check found, to notify about what is new
+        self.note_urls = {}   # notification ID → the page a click opens
+        self.timer = None
 
     # ---- State --------------------------------------------------------------------------------
     @property
@@ -575,6 +771,10 @@ class Accounts:
         if "browser-switch" in keys:
             self.sync_extension()
             self.changed()  # the browser host asks again
+        if "interval" in keys:
+            self.schedule()
+        if any(key.startswith(("widget-", "notify-")) for key in keys):
+            self.overview_refresh(force=True)  # other searches, or a notification to start watching
 
     def sync_extension(self):
         """Add or remove the extension's browser policy to match the setting, through the pkexec helper."""
@@ -750,11 +950,19 @@ class Accounts:
         placement = self.widget_settings.get_value("placement").unpack()
         return placement.get(PLUGIN_ID, "top-bar") in ("desktop", "both")
 
+    def events_wanted(self):
+        """True while any GitHub notification is turned on in Settings."""
+        settings = self.plugin.settings if self.plugin else {}
+        return any(settings.get(key) is True for key in list(settings.keys()) if key.startswith("notify-"))
+
+    def setting(self, key, fallback=""):
+        return self.plugin.settings.get(key, fallback) if self.plugin else fallback
+
     def overview_refresh(self, force=False):
         if not self.widget:
             return
         login, shown = self.active, self.overview
-        if not login or not self.overview_wanted():
+        if not login or not (self.overview_wanted() or self.events_wanted()):
             self.overview_render()
             return
         if shown and shown["login"] == login and not force and time.monotonic() - shown["at"] < OVERVIEW_FRESH:
@@ -769,25 +977,50 @@ class Accounts:
         self.overview_refresh(force=True)
         return GLib.SOURCE_CONTINUE
 
+    def schedule(self):
+        """Ask GitHub every few minutes, as often as Settings says."""
+        if self.timer:
+            GLib.source_remove(self.timer)
+        minutes = self.setting("interval", 3)
+        minutes = minutes if isinstance(minutes, (int, float)) and minutes > 0 else 3
+        self.timer = GLib.timeout_add_seconds(max(60, int(minutes * 60)), self.overview_tick)
+
     def overview_fetch(self, login):
+        """One GraphQL query with every search the widget and the notifications need, and the unread
+        notifications when the widget counts them or mentions are wanted."""
         self.overview_busy = login
+        widget, events = self.overview_wanted(), self.events_wanted()
+        searches = plan_searches(login, self.plugin.settings, widget, events)
+        want_rest = widget or bool(self.setting("notify-mentions", False))
         if OVERVIEW_FIXTURE:
             try:
                 with open(OVERVIEW_FIXTURE) as stream:
                     fixture = json.load(stream)
-                replies = (json.dumps(fixture.get("graphql")), json.dumps(fixture.get("notifications", [])))
+                replies = (json.dumps(fixture.get("graphql")),
+                           json.dumps(fixture.get("notifications", [])) if want_rest else None, None)
             except (OSError, ValueError) as error:
-                replies = (None, str(error))
+                replies = (None, None, str(error))
             GLib.idle_add(lambda: self.overview_loaded(login, *replies) and False)
             return
         token = self.run(self.gh, "auth", "token", "--hostname", HOST, "--user", login) if self.gh else None
         if not token or token.returncode or not token.stdout.strip():
-            self.overview_loaded(login, None, "gh has no token for this account. Sign in again in Settings.")
+            self.overview_loaded(login, None, None, "gh has no token for this account. Sign in again in Settings.")
             return
         launcher = Gio.SubprocessLauncher.new(Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_PIPE)
         for key, value in dict(GH_TOKEN=token.stdout.strip(), GH_HOST=HOST, GH_PROMPT_DISABLED="1",
                                GH_NO_UPDATE_NOTIFIER="1").items():
             launcher.setenv(key, value, True)
+        jobs = {}
+        if searches:
+            argv = [self.gh, "api", "graphql", "-f", "query=" + graphql_query(searches)]
+            for name, (search, _, _) in searches.items():
+                argv += ["-f", f"{name}={search}"]
+            jobs["graphql"] = argv
+        if want_rest:
+            jobs["notifications"] = [self.gh, "api", "notifications?per_page=50"]
+        if not jobs:
+            GLib.idle_add(lambda: self.overview_loaded(login, "{}", None, None) and False)
+            return
         replies = {}
 
         def finished(process, result, name):
@@ -796,70 +1029,122 @@ class Accounts:
                 replies[name] = out if process.get_successful() else (None, (err or "").strip().splitlines()[-1:])
             except GLib.Error as error:
                 replies[name] = (None, [error.message])
-            if len(replies) == 2:
-                graphql, notifications = replies["graphql"], replies["notifications"]
-                problem = next((r[1] for r in (graphql, notifications) if isinstance(r, tuple)), None)
-                if problem is not None:
-                    self.overview_loaded(login, None, " ".join(problem) or "GitHub did not answer.")
-                else:
-                    self.overview_loaded(login, graphql, notifications)
+            if len(replies) < len(jobs):
+                return
+            problem = next((r[1] for r in replies.values() if isinstance(r, tuple)), None)
+            if problem is not None:
+                self.overview_loaded(login, None, None, " ".join(problem) or "GitHub did not answer.")
+            else:
+                self.overview_loaded(login, replies.get("graphql", "{}"), replies.get("notifications"), None)
 
-        searches = {"reviews": f"is:open is:pr archived:false review-requested:{login}",
-                    "mine": f"is:open is:pr archived:false author:{login}",
-                    "issues": f"is:open is:issue archived:false assignee:{login}"}
-        argv = [self.gh, "api", "graphql", "-f", "query=" + OVERVIEW_QUERY]
-        for key, value in searches.items():
-            argv += ["-f", f"{key}={value}"]
         try:
-            launcher.spawnv(argv).communicate_utf8_async(None, None, finished, "graphql")
-            launcher.spawnv([self.gh, "api", "notifications?per_page=50"]).communicate_utf8_async(
-                None, None, finished, "notifications")
+            for name, argv in jobs.items():
+                launcher.spawnv(argv).communicate_utf8_async(None, None, finished, name)
         except GLib.Error as error:
             self.overview_busy = None
-            self.overview_loaded(login, None, error.message)
+            self.overview_loaded(login, None, None, error.message)
 
     @staticmethod
-    def overview_parse(graphql, notifications):
+    def overview_parse(graphql, notifications, settings=None):
+        """What the widget shows, filtered as Settings says, and the raw answers for the notifications."""
+        get = (settings or {}).get
         data = json.loads(graphql)
         data = data.get("data", data) if isinstance(data, dict) else {}
+        data = data if isinstance(data, dict) else {}
+        patterns = repo_patterns(get("widget-repos", ""))
 
         def entries(name):
             found = data.get(name) or {}
-            return found.get("issueCount", 0), [n for n in found.get("nodes") or [] if n and n.get("url")]
-
-        def checks(pr):
-            try:
-                return pr["commits"]["nodes"][0]["commit"]["statusCheckRollup"]["state"]
-            except (KeyError, IndexError, TypeError):
-                return None
+            nodes = [n for n in found.get("nodes") or [] if n and n.get("url")]
+            kept = [n for n in nodes if repo_matches(patterns, (n.get("repository") or {}).get("nameWithOwner"))]
+            # GitHub already scoped the search; this only matters for answers that were not (fixtures).
+            return max(0, found.get("issueCount", 0) - (len(nodes) - len(kept))), kept
 
         reviews, mine, issues = entries("reviews"), entries("mine"), entries("issues")
+        if get("widget-pulls", "author") == "assigned" and "assigned_pulls" in data:
+            more = entries("assigned_pulls")
+            urls = {pr["url"] for pr in mine[1]}
+            mine = (mine[0] + more[0], mine[1] + [pr for pr in more[1] if pr["url"] not in urls])
         for pr in mine[1]:
-            pr["checks"] = checks(pr)
-        unread = json.loads(notifications)
+            pr["checks"] = pr_checks(pr)
+        unread = json.loads(notifications) if notifications else []
+        unread = unread if isinstance(unread, list) else []
+        counted = [t for t in unread if isinstance(t, dict)
+                   and repo_matches(patterns, (t.get("repository") or {}).get("full_name"))]
+        if get("widget-unread", "personal") == "personal":
+            # Team mentions and review requests to your teams are not about you.
+            direct = data.get("direct") if "direct" in data else data.get("reviews")
+            direct = {n.get("url") for n in (direct or {}).get("nodes") or [] if n}
+            counted = [t for t in counted if t.get("reason") != "team_mention"
+                       and (t.get("reason") != "review_requested"
+                            or web_url((t.get("subject") or {}).get("url")) in direct)]
         return {"reviews": reviews, "mine": mine, "issues": issues,
-                "unread": len(unread) if isinstance(unread, list) else 0}
+                "unread": len(counted), "unread_more": len(unread) >= 50 and len(counted) == len(unread),
+                "raw": data, "notifications": unread if notifications else None}
 
-    def overview_loaded(self, login, graphql, notifications):
+    def overview_loaded(self, login, graphql, notifications, error):
         if self.overview_busy == login:
             self.overview_busy = None
         if login != self.active:  # switched while fetching
             self.overview_refresh(force=True)
             return True
-        data, error = None, None
-        if graphql is None:
-            error = notifications
-        else:
+        data = None
+        if graphql is not None and error is None:
             try:
-                data = self.overview_parse(graphql, notifications)
+                data = self.overview_parse(graphql, notifications, self.plugin.settings if self.plugin else None)
             except (ValueError, AttributeError, TypeError):
                 error = "GitHub sent something unexpected."
+        if data is not None:
+            self.notice_changes(login, data)
         if data is None and self.overview and self.overview["login"] == login:
             data = self.overview["data"]  # keep showing the last good overview
         self.overview = {"login": login, "at": time.monotonic(), "data": data, "error": error,
                          "time": time.strftime("%H:%M")}
         self.overview_render()
         return True
+
+    # ---- Notifications about GitHub activity ---------------------------------------------------
+    def notice_changes(self, login, data):
+        """Compare with the previous check of this account and notify about what is new. The first check
+        after a start, an account switch or turning a notification on only remembers what is there."""
+        mentions = data["notifications"] if self.setting("notify-mentions", False) else None
+        after = snapshot(data["raw"], mentions)
+        before = self.seen.get(login)
+        self.seen[login] = after
+        if before is None or not self.events_wanted():
+            return
+        events = find_events(login, before, after, self.plugin.settings)
+        if len(events) > NOTIFY_AT_ONCE:
+            rest = len(events) - (NOTIFY_AT_ONCE - 1)
+            events = events[:NOTIFY_AT_ONCE - 1] + [(f"{rest} more updates on GitHub",
+                                                      "Open your GitHub notifications to see them.",
+                                                      "https://github.com/notifications")]
+        for summary, body, url in events:
+            self.notify_activity(summary, body, url)
+
+    def notify_activity(self, summary, body, url):
+        if not self.bus:
+            return
+
+        def sent(bus, result):
+            try:
+                number = bus.call_finish(result).unpack()[0]
+            except GLib.Error:
+                return
+            self.note_urls[number] = url
+            while len(self.note_urls) > 100:
+                self.note_urls.pop(next(iter(self.note_urls)))
+
+        self.bus.call("org.freedesktop.Notifications", "/org/freedesktop/Notifications",
+                      "org.freedesktop.Notifications", "Notify",
+                      GLib.Variant("(susssasa{sv}i)", ("GitHub Accounts", 0, ICON, summary, body,
+                                                       ["default", "Open"], {}, -1)),
+                      GLib.VariantType("(u)"), Gio.DBusCallFlags.NONE, 2000, None, sent)
+
+    def notification_signal(self, connection, sender, path, interface, signal, params):
+        # Kept after a banner closes: the notification center can still open it later.
+        if signal == "ActionInvoked" and params.unpack()[0] in self.note_urls:
+            self.plugin.open(self.note_urls[params.unpack()[0]])
 
     def overview_render(self):
         if not self.widget:
@@ -895,7 +1180,7 @@ class Accounts:
         order = {"FAILURE": 0, "ERROR": 0, "PENDING": 1, "EXPECTED": 1}
         rows = [stillo.Row("Pull requests", mine[0], icon="stillo-github-pull-request-symbolic", id="row-pulls"),
                 stillo.Row("Issues", issues[0], icon="stillo-github-issue-symbolic", id="row-issues"),
-                stillo.Row("Unread", f"{unread}+" if unread >= 50 else unread, icon="stillo-github-bell-symbolic",
+                stillo.Row("Unread", f"{unread}+" if data.get("unread_more") else unread, icon="stillo-github-bell-symbolic",
                            id="row-unread"),
                 stillo.Row("Checks", checks, icon=checks_icon, id="row-checks")]
         # Checks opens the checks of the pull request most in need: failing first, then running.
@@ -1017,7 +1302,10 @@ class Accounts:
         if schema and schema.has_key("placement") and schema.has_key("show-widgets"):
             self.widget_settings = Gio.Settings.new("org.stillo.desktop.widgets")
             self.widget_settings.connect("changed", self.widget_settings_changed)
-        GLib.timeout_add_seconds(OVERVIEW_EVERY, self.overview_tick)
+        self.bus.signal_subscribe("org.freedesktop.Notifications", "org.freedesktop.Notifications", None,
+                                  "/org/freedesktop/Notifications", None, Gio.DBusSignalFlags.NONE,
+                                  self.notification_signal)
+        self.schedule()
         self.refresh()
         self.plugin.run()  # owns the plugin ID on the bus and serves until the desktop stops the plugin
 

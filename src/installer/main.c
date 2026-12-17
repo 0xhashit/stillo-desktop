@@ -8,6 +8,7 @@
  * as root (stillo-installer --apply, through sudo) and shows the progress it reports. Outside the installation
  * image the window is a preview and Install only plays the steps. */
 #define _GNU_SOURCE /* explicit_bzero, symlink */
+#include "../core/appearance.h"
 #include "apps.h"
 #include "disks.h"
 #include "install.h"
@@ -16,6 +17,9 @@
 
 #include <cairo.h>
 #include <gtk/gtk.h>
+#ifdef GDK_WINDOWING_X11
+#include <gdk/gdkx.h>
+#endif
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -27,8 +31,8 @@
 #ifndef STILLO_SETTINGS_CSS
 #define STILLO_SETTINGS_CSS "/usr/share/stillo/settings.css"
 #endif
-#ifndef STILLO_WALLPAPER
-#define STILLO_WALLPAPER "/usr/share/stillo/wallpaper-dark.jpg"
+#ifndef STILLO_DCONF_PROFILE
+#define STILLO_DCONF_PROFILE "/usr/share/stillo/dconf-profile"
 #endif
 
 enum { PAGE_WELCOME, PAGE_LOCATION, PAGE_KEYBOARD, PAGE_DISK, PAGE_ACCOUNT, PAGE_APPS, PAGE_REVIEW, PAGE_INSTALL, PAGE_DONE,
@@ -52,6 +56,10 @@ static char *language, *zone_name, *layout_name, *variant_name, *layout_query, *
 static char *disk_path, *filesystem_kind, *swap_kind, *boot_kind, *kernel_kind, *updates_kind;
 static char *person_name, *user_name, *host_name, *secret, *secret_again, *passphrase, *passphrase_again, *confirm_text;
 static gboolean user_name_edited, host_name_edited;
+static GSettings *interface;
+static GtkWidget *mode_buttons, *light_button, *dark_button;
+static GdkPixbuf *wallpaper_preview;
+static gboolean light_mode;
 static gboolean autologin = TRUE, encrypt_disk, preview = TRUE, installing, bios_machine;
 static double install_fraction;
 static char *install_caption, *install_error;
@@ -232,13 +240,30 @@ static GtkWidget *row_new(GtkWidget *card, GtkWidget *tile, const char *title, c
     return row;
 }
 
+/* The eye in a password field shows what was typed, so a wrong keyboard layout is seen before it is too late. */
+static void reveal_pressed(GtkEntry *entry, GtkEntryIconPosition pos, GdkEvent *event, gpointer data) {
+    (void)event;
+    (void)data;
+    if (pos != GTK_ENTRY_ICON_SECONDARY)
+        return;
+    gboolean shown = !gtk_entry_get_visibility(entry);
+    gtk_entry_set_visibility(entry, shown);
+    gtk_entry_set_icon_from_icon_name(entry, pos, shown ? "view-conceal-symbolic" : "view-reveal-symbolic");
+    gtk_entry_set_icon_tooltip_text(entry, pos, shown ? "Hide" : "Show what you typed");
+}
+
 static GtkWidget *entry_new(const char *text, gboolean hidden, const char *placeholder) {
     GtkWidget *entry = gtk_entry_new();
     if (text)
         gtk_entry_set_text(GTK_ENTRY(entry), text);
     gtk_entry_set_visibility(GTK_ENTRY(entry), !hidden);
-    if (hidden)
+    if (hidden) {
         gtk_entry_set_input_purpose(GTK_ENTRY(entry), GTK_INPUT_PURPOSE_PASSWORD);
+        gtk_entry_set_icon_from_icon_name(GTK_ENTRY(entry), GTK_ENTRY_ICON_SECONDARY, "view-reveal-symbolic");
+        gtk_entry_set_icon_tooltip_text(GTK_ENTRY(entry), GTK_ENTRY_ICON_SECONDARY, "Show what you typed");
+        gtk_entry_set_icon_activatable(GTK_ENTRY(entry), GTK_ENTRY_ICON_SECONDARY, TRUE);
+        g_signal_connect(entry, "icon-press", G_CALLBACK(reveal_pressed), NULL);
+    }
     if (placeholder)
         gtk_entry_set_placeholder_text(GTK_ENTRY(entry), placeholder);
     gtk_entry_set_width_chars(GTK_ENTRY(entry), 24);
@@ -467,7 +492,7 @@ static gboolean draw_map(GtkWidget *widget, cairo_t *cr, gpointer data) {
         return FALSE;
     guint n = 0;
     const Zone **cities = all_cities(&n);
-    map_draw(cr, width, height, cities, n, zone_find(zone_name));
+    map_draw(cr, width, height, cities, n, zone_find(zone_name), light_mode);
     g_free(cities);
     return FALSE;
 }
@@ -711,23 +736,53 @@ static const char *variant_title(void) {
     return layout->description;
 }
 
-/* In the live session the layout is applied at once, so the field below can try it. Stillo's compositor reads
- * the same setting as GNOME. A preview leaves the running desktop alone. */
+/* In the live session the chosen layout is applied at once, so the field below can try it and every password is
+ * typed the way it will be typed on the installed system. Stillo's Wayland compositor reads the same setting as
+ * GNOME; on Xorg the X server owns the keymap, so it is set there too. A preview leaves the running desktop
+ * alone. Called again on the pages with passwords, so they never run with another layout than the one chosen. */
 static void apply_layout_live(void) {
-    if (preview)
+    if (preview || !layout_name)
         return;
     GSettingsSchemaSource *source = g_settings_schema_source_get_default();
     g_autoptr(GSettingsSchema) schema =
         source ? g_settings_schema_source_lookup(source, "org.gnome.desktop.input-sources", TRUE) : NULL;
-    if (!schema)
-        return;
-    g_autoptr(GSettings) settings = g_settings_new("org.gnome.desktop.input-sources");
-    g_autofree char *id = variant_name && *variant_name ? g_strdup_printf("%s+%s", layout_name, variant_name)
-                                                        : g_strdup(layout_name);
-    GVariantBuilder builder;
-    g_variant_builder_init(&builder, G_VARIANT_TYPE("a(ss)"));
-    g_variant_builder_add(&builder, "(ss)", "xkb", id);
-    g_settings_set_value(settings, "sources", g_variant_builder_end(&builder));
+    if (schema) {
+        g_autoptr(GSettings) settings = g_settings_new("org.gnome.desktop.input-sources");
+        g_autofree char *id = variant_name && *variant_name ? g_strdup_printf("%s+%s", layout_name, variant_name)
+                                                            : g_strdup(layout_name);
+        GVariantBuilder builder;
+        g_variant_builder_init(&builder, G_VARIANT_TYPE("a(ss)"));
+        g_variant_builder_add(&builder, "(ss)", "xkb", id);
+        g_settings_set_value(settings, "sources", g_variant_builder_end(&builder));
+        g_settings_sync();
+    }
+#ifdef GDK_WINDOWING_X11
+    if (GDK_IS_X11_DISPLAY(gdk_display_get_default())) {
+        const char *argv[] = {"setxkbmap", "-layout", layout_name, "-variant", variant_name ? variant_name : "", NULL};
+        g_autoptr(GError) error = NULL;
+        if (!g_spawn_async(NULL, (char **)argv, NULL, G_SPAWN_SEARCH_PATH | G_SPAWN_STDOUT_TO_DEV_NULL, NULL, NULL, NULL,
+                           &error))
+            g_warning("Keyboard layout could not be applied: %s", error->message);
+    }
+#endif
+}
+
+static void change_layout_clicked(GtkButton *button, gpointer data) {
+    (void)button;
+    (void)data;
+    go_page_later(PAGE_KEYBOARD);
+}
+
+/* Above a password: the layout it is typed with, the one the login screen and the disk prompt will use. */
+static void typing_layout_row(GtkWidget *card, const char *detail) {
+    apply_layout_live();
+    GtkWidget *button = gtk_button_new_with_label("Change");
+    gtk_button_set_relief(GTK_BUTTON(button), GTK_RELIEF_NONE);
+    style(button, "fg-link");
+    gtk_widget_set_valign(button, GTK_ALIGN_CENTER);
+    g_signal_connect(button, "clicked", G_CALLBACK(change_layout_clicked), NULL);
+    g_autofree char *title = g_strdup_printf("Keyboard: %s", variant_title());
+    row_new(card, tile_new("input-keyboard-symbolic", "gray", FALSE), title, detail, button, FALSE);
 }
 
 static void fill_variants(void) {
@@ -847,7 +902,11 @@ typedef struct {
 
 /* Neutral greys for what is there, the accent for Stillo. */
 static const Rgb shades[] = {{0.56, 0.56, 0.58}, {0.42, 0.42, 0.44}, {0.68, 0.68, 0.70}, {0.34, 0.34, 0.36}};
+#if STILLO_UBUNTU_THEME
+static const Rgb accent = {0.91, 0.33, 0.13};
+#else
 static const Rgb accent = {0.04, 0.52, 1.0};
+#endif
 static const Rgb efi = {0.30, 0.30, 0.32};
 
 static void rounded(cairo_t *cr, double x, double y, double w, double h, double r) {
@@ -869,7 +928,7 @@ static void bar_segment(cairo_t *cr, double x, double y, double w, double h, Rgb
     if (!label || w < 70)
         return;
     cairo_text_extents_t ext;
-    cairo_select_font_face(cr, "Inter", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_BOLD);
+    cairo_select_font_face(cr, STILLO_UBUNTU_THEME ? "Ubuntu Sans" : "Inter", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_BOLD);
     cairo_set_font_size(cr, 11.5);
     cairo_text_extents(cr, label, &ext);
     if (ext.width + 16 > w)
@@ -961,8 +1020,8 @@ static void build_disk(GtkWidget *body) {
         set_str(&filesystem_kind, "ext4");
     if (!swap_kind)
         set_str(&swap_kind, "file");
-    if (!boot_kind || bios_machine)
-        set_str(&boot_kind, bios_machine ? "grub" : "systemd-boot");
+    if (!boot_kind || bios_machine || install_uses_apt())
+        set_str(&boot_kind, bios_machine || install_uses_apt() ? "grub" : "systemd-boot");
     if (!disks)
         disks = disks_list(preview);
     if (!chosen_disk()) {
@@ -1015,11 +1074,12 @@ static void build_disk(GtkWidget *body) {
     row_new(options, tile_new("drive-harddisk-system-symbolic", "blue", FALSE), "Filesystem",
             "ext4 is the safe choice. Btrfs adds restore points before every update.", segmented(&filesystem_kind, fs_ids, fs_labels, 3), FALSE);
     row_new(options, tile_new("media-memory-symbolic", "indigo", FALSE), "Swap",
-            "A file on the Stillo partition. Hibernate makes it as large as the memory.",
-            segmented(&swap_kind, swap_ids, swap_labels, 3), FALSE);
+            install_uses_apt() ? "A swap file on the Stillo partition." : "A file on the Stillo partition. Hibernate makes it as large as the memory.",
+            segmented(&swap_kind, swap_ids, swap_labels, install_uses_apt() ? 2 : 3), FALSE);
     GtkWidget *boot = segmented(&boot_kind, boot_ids, boot_labels, 2);
-    gtk_widget_set_sensitive(boot, !bios_machine);
+    gtk_widget_set_sensitive(boot, !bios_machine && !install_uses_apt());
     row_new(options, tile_new("system-run-symbolic", "graphite", FALSE), "Boot loader",
+            install_uses_apt() ? "This edition uses GRUB with a separate boot partition." :
             bios_machine ? "systemd-boot needs UEFI, and this computer started without it, so GRUB is used. In a "
                            "virtual machine, turn on EFI in its settings."
                          : "systemd-boot starts quickly. GRUB shows a menu.",
@@ -1030,6 +1090,7 @@ static void build_disk(GtkWidget *body) {
     row_new(options, tile_new("channel-secure-symbolic", "gray", FALSE), "Encrypt the disk",
             "LUKS2. A passphrase unlocks the disk at every start.", enc, FALSE);
     if (encrypt_disk) {
+        typing_layout_row(options, "Used here and when the computer starts.");
         GtkWidget *a = entry_new(passphrase, TRUE, "Passphrase");
         GtkWidget *b = entry_new(passphrase_again, TRUE, "Again");
         g_signal_connect(a, "changed", G_CALLBACK(secret_changed), &passphrase);
@@ -1217,9 +1278,9 @@ static void build_account(GtkWidget *body) {
     field_row(who, "Account name", entry_user, &hint_user);
     field_row(who, "Computer name", entry_host, &hint_host);
     GtkWidget *pass = group_new(body, NULL, NULL);
+    typing_layout_row(pass, "Used here, at the login screen and on the lock screen.");
     GtkWidget *a = entry_new(secret, TRUE, "Required");
     GtkWidget *b = entry_new(secret_again, TRUE, "Again");
-    gtk_entry_set_icon_from_icon_name(GTK_ENTRY(a), GTK_ENTRY_ICON_SECONDARY, NULL);
     g_signal_connect(a, "changed", G_CALLBACK(password_changed), &secret);
     g_signal_connect(b, "changed", G_CALLBACK(password_changed), &secret_again);
     field_row(pass, "Password", a, NULL);
@@ -1237,6 +1298,9 @@ static void build_account(GtkWidget *body) {
 /* ---- Apps ------------------------------------------------------------------ */
 
 static gboolean app_offered(const AppItem *item) {
+    if (install_uses_apt() && (item->aur || item->nvidia_only || g_str_equal(item->id, "code") ||
+                               g_str_equal(item->id, "firefox") || g_str_equal(item->id, "orage")))
+        return FALSE;
     return !item->nvidia_only || has_nvidia;
 }
 
@@ -1283,7 +1347,8 @@ static char *bad_extra_names(void) {
     g_auto(GStrv) words = g_strsplit_set(extra_packages ? extra_packages : "", " ,\t", -1);
     GString *bad = g_string_new(NULL);
     for (int i = 0; words[i]; i++)
-        if (*words[i] && !apps_valid_package_name(words[i]))
+        if (*words[i] && (!apps_valid_package_name(words[i]) ||
+            (install_uses_apt() && !g_regex_match_simple("^[a-z0-9][a-z0-9.+-]{0,98}[a-z0-9]$", words[i], 0, 0))))
             g_string_append_printf(bad, "%s%s", bad->len ? ", " : "", words[i]);
     return bad->len ? g_string_free(bad, FALSE) : (g_string_free(bad, TRUE), NULL);
 }
@@ -1337,7 +1402,7 @@ static void extra_changed(GtkEditable *editable, gpointer data) {
     g_autofree char *bad = bad_extra_names();
     g_autofree char *say = bad ? g_strdup_printf("Not a package name: %s", bad) : NULL;
     set_hint(hint_extra,
-             say ? say : has_extra() ? "Installed by their exact names, from the Arch Linux repositories or the AUR." : NULL,
+             say ? say : has_extra() ? install_uses_apt() ? "From the configured APT repositories." : "Installed by their exact names, from the Arch Linux repositories or the AUR." : NULL,
              bad != NULL);
     refresh_apps_summary();
     refresh_footer();
@@ -1357,6 +1422,7 @@ static GtkWidget *app_icon(const char *name) {
 static void build_apps(GtkWidget *body) {
     apps_init();
     page_head(body, "Choose Your Apps",
+              install_uses_apt() ? "Choose everyday apps from the image or add more from APT." :
               "Stillo comes with everyday apps. Add more from the Arch Linux repositories and the AUR, or leave out "
               "what you don't need. You can change this later.",
               NULL);
@@ -1374,11 +1440,16 @@ static void build_apps(GtkWidget *body) {
     const char *update_ids[] = {"off", "security", "all"};
     const char *update_labels[] = {"Off", "Security", "All"};
     GtkWidget *system = group_new(body, "System", NULL);
-    row_new(system, tile_new("system-run-symbolic", "graphite", FALSE), "Kernel",
+    if (install_uses_apt())
+        row_new(system, tile_new("system-run-symbolic", "graphite", FALSE), "Kernel",
+                "The standard distribution kernel is included on the image.", NULL, FALSE);
+    else
+        row_new(system, tile_new("system-run-symbolic", "graphite", FALSE), "Kernel",
             "Long-term support gets security fixes for years with fewer changes. Latest has the newest hardware "
             "support and is downloaded while installing.",
             segmented(&kernel_kind, kernel_ids, kernel_labels, 2), FALSE);
     row_new(system, tile_new("software-update-available-symbolic", "green", FALSE), "Automatic updates",
+            install_uses_apt() ? "Security installs security updates through unattended upgrades." :
             "Security installs everything on days an update fixes a security problem. Off still tells you about "
             "updates. Change it later in Settings → Software Update.",
             segmented(&updates_kind, update_ids, update_labels, 3), FALSE);
@@ -1408,13 +1479,13 @@ static void build_apps(GtkWidget *body) {
             gtk_box_pack_start(GTK_BOX(body), label_new(groups[g].detail, "fg-group-hint"), FALSE, FALSE, 0);
     }
     GtkWidget *more = group_new(body, "More Packages", NULL);
-    GtkWidget *entry = entry_new(extra_packages, FALSE, "htop spotify");
+    GtkWidget *entry = entry_new(extra_packages, FALSE, install_uses_apt() ? "htop curl" : "htop spotify");
     gtk_entry_set_width_chars(GTK_ENTRY(entry), 30);
     gtk_widget_set_sensitive(entry, online || has_extra());
     atk_object_set_name(gtk_widget_get_accessible(entry), "More packages");
     field_row(more, "Package names", entry, &hint_extra);
     g_signal_connect(entry, "changed", G_CALLBACK(extra_changed), NULL);
-    GtkWidget *extra_hint = label_new("Any package from the Arch Linux repositories or the AUR, separated by spaces. "
+    GtkWidget *extra_hint = label_new(install_uses_apt() ? "Separate APT package names with spaces." : "Any package from the Arch Linux repositories or the AUR, separated by spaces. "
                                       "AUR packages are built from scripts anyone can publish, so add only ones you "
                                       "trust.",
                                       "fg-group-hint");
@@ -1510,7 +1581,7 @@ static void build_review(GtkWidget *body) {
     if (has_extra())
         summary_row(apps, "More packages", extra_packages);
     GtkWidget *sys = group_new(body, "System", edit_button(PAGE_APPS));
-    summary_row(sys, "Kernel", g_strcmp0(kernel_kind, "mainline") == 0 ? "Latest" : "Long-term support");
+    summary_row(sys, "Kernel", install_uses_apt() ? "Standard" : g_strcmp0(kernel_kind, "mainline") == 0 ? "Latest" : "Long-term support");
     summary_row(sys, "Automatic updates", g_strcmp0(updates_kind, "all") == 0 ? "All updates"
                                           : g_strcmp0(updates_kind, "off") == 0 ? "Off, notify only"
                                                                                 : "Security updates");
@@ -1717,7 +1788,7 @@ static void start_install(void) {
         .language = language, .timezone = zone_name, .layout = layout_name, .variant = variant_name, .mode = "erase",
         .disk = disk ? disk->path : NULL, .filesystem = filesystem_kind, .swap = swap_kind, .bootloader = boot_kind,
         .full_name = person_name, .username = user_name, .password = secret, .hostname = host_name,
-        .passphrase = encrypt_disk ? passphrase : NULL, .encrypt = encrypt_disk, .autologin = autologin,
+        .passphrase = encrypt_disk ? passphrase : NULL, .encrypt = encrypt_disk, .autologin = autologin, .light = light_mode,
         .confirm = confirm_text, .add = add_ids, .remove = remove_ids, .extra = extra_packages,
         .kernel = kernel_kind ? kernel_kind : "lts", .updates = updates_kind ? updates_kind : "security",
     };
@@ -1815,6 +1886,8 @@ static void refresh_footer(void) {
     gtk_button_set_label(GTK_BUTTON(next_button), next);
     const char *problem = page_problem(page_index);
     gtk_widget_set_sensitive(next_button, page_index != PAGE_INSTALL && !problem);
+    if (mode_buttons)
+        gtk_widget_set_sensitive(mode_buttons, page_index < PAGE_INSTALL);
     gtk_label_set_text(GTK_LABEL(footer_hint), problem ? problem : "");
 
     /* The sidebar: done steps have a check, the current one is marked, later ones wait. */
@@ -1989,7 +2062,9 @@ static cairo_surface_t *make_backdrop(int width, int height) {
     int sw = MAX(width / 24, 8), sh = MAX(height / 24, 8);
     cairo_surface_t *small = cairo_image_surface_create(CAIRO_FORMAT_RGB24, sw, sh);
     cairo_t *cr = cairo_create(small);
-    GdkPixbuf *picture = gdk_pixbuf_new_from_file(STILLO_WALLPAPER, NULL);
+    GdkPixbuf *picture = STILLO_UBUNTU_THEME ? gdk_pixbuf_new_from_file_at_scale(fg_default_wallpaper(!light_mode), 560, 560, TRUE, NULL)
+                                            : gdk_pixbuf_new_from_file(fg_default_wallpaper(TRUE), NULL);
+    if (STILLO_UBUNTU_THEME) g_set_object(&wallpaper_preview, picture);
     if (picture) {
         double pw = gdk_pixbuf_get_width(picture), ph = gdk_pixbuf_get_height(picture);
         double scale = MAX(sw / pw, sh / ph);
@@ -2008,6 +2083,10 @@ static cairo_surface_t *make_backdrop(int width, int height) {
         cairo_pattern_destroy(fill);
     }
     cairo_destroy(cr);
+    if (STILLO_UBUNTU_THEME) {
+        box_blur(small, 3);
+        return small;
+    }
     /* Keep the frame neutral grey whatever the picture's colours: most of the colour goes. */
     cairo_surface_flush(small);
     unsigned char *px = cairo_image_surface_get_data(small);
@@ -2062,19 +2141,93 @@ static gboolean draw_backdrop(GtkWidget *widget, cairo_t *cr, gpointer data) {
     return FALSE;
 }
 
-static void load_css(void) {
+/* Show the actual wallpaper under the steps without increasing the minimum window height. */
+static gboolean draw_wallpaper_preview(GtkWidget *widget, cairo_t *cr, gpointer data) {
+    (void)data;
+    if (!wallpaper_preview) return FALSE;
+    double width = gtk_widget_get_allocated_width(widget), height = gtk_widget_get_allocated_height(widget);
+    double pw = gdk_pixbuf_get_width(wallpaper_preview), ph = gdk_pixbuf_get_height(wallpaper_preview);
+    double scale = MIN((width - 40) / pw, (height - 24) / ph);
+    if (scale * pw < 140) return FALSE;
+    cairo_save(cr);
+    cairo_translate(cr, (width - pw * scale) / 2, height - ph * scale - 6);
+    rounded(cr, 0, 0, pw * scale, ph * scale, 10);
+    cairo_set_source_rgba(cr, 0.5, 0.5, 0.5, 0.35);
+    cairo_set_line_width(cr, 2);
+    cairo_stroke_preserve(cr);
+    cairo_clip(cr);
+    cairo_scale(cr, scale, scale);
+    gdk_cairo_set_source_pixbuf(cr, wallpaper_preview, 0, 0);
+    cairo_pattern_set_filter(cairo_get_source(cr), CAIRO_FILTER_BEST);
+    cairo_paint(cr);
+    cairo_restore(cr);
+    return FALSE;
+}
+
+static void apply_scheme(gboolean light) {
+    light_mode = light;
     GtkSettings *settings = gtk_settings_get_default();
-    g_object_set(settings, "gtk-theme-name", "Stillo-Dark", "gtk-application-prefer-dark-theme", TRUE, NULL);
-    /* Stillo's icons. The live session has no settings daemon, and the Apps page needs Papirus for the icons of
-     * apps that are not installed yet. */
-    g_autofree char *papirus = g_build_filename(g_get_user_data_dir(), "icons", "Papirus-Dark", NULL);
-    if (g_file_test("/usr/share/icons/Papirus-Dark", G_FILE_TEST_IS_DIR) || g_file_test(papirus, G_FILE_TEST_IS_DIR))
-        g_object_set(settings, "gtk-icon-theme-name", "Papirus-Dark", NULL);
-    gchar *font = NULL;
-    g_object_get(settings, "gtk-font-name", &font, NULL);
-    if (!font || !g_str_has_prefix(font, "Inter"))
-        g_object_set(settings, "gtk-font-name", "Inter 10", NULL);
-    g_free(font);
+    g_object_set(settings, "gtk-theme-name", fg_theme_name(light), "gtk-application-prefer-dark-theme", !light, NULL);
+    if (STILLO_UBUNTU_THEME) {
+        g_object_set(settings, "gtk-icon-theme-name", fg_icon_theme(light), "gtk-font-name", "Ubuntu Sans 10", NULL);
+    } else {
+        g_autofree char *papirus = g_build_filename(g_get_user_data_dir(), "icons", "Papirus-Dark", NULL);
+        if (g_file_test("/usr/share/icons/Papirus-Dark", G_FILE_TEST_IS_DIR) || g_file_test(papirus, G_FILE_TEST_IS_DIR))
+            g_object_set(settings, "gtk-icon-theme-name", "Papirus-Dark", NULL);
+        g_autofree char *font = NULL;
+        g_object_get(settings, "gtk-font-name", &font, NULL);
+        if (!font || !g_str_has_prefix(font, "Inter"))
+            g_object_set(settings, "gtk-font-name", "Inter 10", NULL);
+    }
+    if (mode_buttons)
+        gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(light ? light_button : dark_button), TRUE);
+    g_clear_pointer(&backdrop, cairo_surface_destroy);
+    if (window) gtk_widget_queue_draw(window);
+}
+
+static void scheme_changed(GSettings *settings, const char *key, gpointer data) {
+    (void)data;
+    g_autofree char *scheme = g_settings_get_string(settings, key);
+    gboolean light = g_str_equal(scheme, "prefer-light");
+    if (!window || (!installing && light_mode != light)) apply_scheme(light);
+}
+
+static void mode_toggled(GtkToggleButton *button, gpointer data) {
+    gboolean light = GPOINTER_TO_INT(data);
+    if (!gtk_toggle_button_get_active(button) || light_mode == light) return;
+    apply_scheme(light);
+    /* The preview changes only this window. On live media the shell follows along. */
+    if (!preview)
+        g_settings_set_string(interface, "color-scheme", light ? "prefer-light" : "prefer-dark");
+}
+
+static GtkWidget *scheme_switch(void) {
+    GtkWidget *box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+    style(box, "linked");
+    style(box, "fg-scheme");
+    gtk_widget_set_valign(box, GTK_ALIGN_CENTER);
+    light_button = gtk_radio_button_new_with_label(NULL, "Light");
+    dark_button = gtk_radio_button_new_with_label_from_widget(GTK_RADIO_BUTTON(light_button), "Dark");
+    gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(light_mode ? light_button : dark_button), TRUE);
+    GtkWidget *buttons[] = {light_button, dark_button};
+    for (guint i = 0; i < G_N_ELEMENTS(buttons); i++) {
+        GtkToggleButton *button = GTK_TOGGLE_BUTTON(buttons[i]);
+        gtk_toggle_button_set_mode(button, FALSE);
+        gtk_box_pack_start(GTK_BOX(box), buttons[i], TRUE, TRUE, 0);
+        g_signal_connect(button, "toggled", G_CALLBACK(mode_toggled), GINT_TO_POINTER(i == 0));
+    }
+    gtk_widget_set_tooltip_text(box, preview ? "Preview the installer theme" : "Appearance for the live and installed desktop");
+    return box;
+}
+
+static void load_css(void) {
+    if (STILLO_UBUNTU_THEME) {
+        interface = g_settings_new("org.gnome.desktop.interface");
+        g_signal_connect(interface, "changed::color-scheme", G_CALLBACK(scheme_changed), NULL);
+        scheme_changed(interface, "color-scheme", NULL);
+    } else {
+        apply_scheme(FALSE);
+    }
     const char *paths[] = {STILLO_SETTINGS_CSS, STILLO_INSTALLER_CSS, NULL};
     for (int i = 0; paths[i]; i++) {
         GtkCssProvider *css = gtk_css_provider_new();
@@ -2127,9 +2280,17 @@ static void close_clicked(GtkButton *button, gpointer data) {
 static void build_window(GtkWidget *win, gboolean use_titlebar) {
     window = win;
     gtk_window_set_title(GTK_WINDOW(win), "Install Stillo");
-    gtk_window_set_default_size(GTK_WINDOW(win), 1080, 760);
+    GdkDisplay *display = gtk_widget_get_display(win);
+    GdkMonitor *monitor = gdk_display_get_primary_monitor(display);
+    if (!monitor)
+        monitor = gdk_display_get_monitor(display, 0);
+    GdkRectangle area = {0, 0, 1280, 900};
+    if (monitor)
+        gdk_monitor_get_workarea(monitor, &area);
+    gtk_window_set_default_size(GTK_WINDOW(win), MIN(1080, area.width - 48), MIN(760, area.height - 132));
     gtk_window_set_icon_name(GTK_WINDOW(win), "org.stillo.Installer");
     style(win, "fg-installer");
+    if (STILLO_UBUNTU_THEME) style(win, "fg-ubuntu");
     g_signal_connect(win, "draw", G_CALLBACK(draw_backdrop), NULL);
     g_signal_connect(win, "delete-event", G_CALLBACK(on_delete), NULL);
 
@@ -2150,6 +2311,10 @@ static void build_window(GtkWidget *win, gboolean use_titlebar) {
     atk_object_set_name(gtk_widget_get_accessible(close), "Close");
     g_signal_connect(close, "clicked", G_CALLBACK(close_clicked), NULL);
     gtk_box_pack_end(GTK_BOX(bar_main), close, FALSE, FALSE, 0);
+    if (STILLO_UBUNTU_THEME) {
+        mode_buttons = scheme_switch();
+        gtk_box_pack_end(GTK_BOX(bar_main), mode_buttons, FALSE, FALSE, 12);
+    }
     gtk_box_pack_start(GTK_BOX(titlebar), bar_side, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(titlebar), bar_main, TRUE, TRUE, 0);
     gtk_widget_set_size_request(titlebar, -1, 40);
@@ -2174,12 +2339,19 @@ static void build_window(GtkWidget *win, gboolean use_titlebar) {
     GtkWidget *brand = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
     style(brand, "fg-installer-brand");
     GtkWidget *logo = gtk_image_new_from_icon_name("stillo", GTK_ICON_SIZE_DIALOG);
-    gtk_image_set_pixel_size(GTK_IMAGE(logo), 40);
+    gtk_image_set_pixel_size(GTK_IMAGE(logo), STILLO_UBUNTU_THEME ? 46 : 40);
     gtk_box_pack_start(GTK_BOX(brand), logo, FALSE, FALSE, 0);
     GtkWidget *names = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
     gtk_widget_set_valign(names, GTK_ALIGN_CENTER);
     gtk_box_pack_start(GTK_BOX(names), label_new("Install Stillo", "fg-installer-name"), FALSE, FALSE, 0);
-    gtk_box_pack_start(GTK_BOX(names), label_new(preview ? "Preview" : "Version " STILLO_VERSION, "fg-detail"), FALSE, FALSE, 0);
+    const char *subtitle = preview ? "Preview" : "Version " STILLO_VERSION;
+    g_autofree char *edition = NULL;
+    if (STILLO_UBUNTU_THEME) {
+        g_autofree char *version = g_get_os_info(G_OS_INFO_KEY_VERSION_ID);
+        edition = g_strdup_printf("Ubuntu %s%s", version ? version : "", preview ? " · Preview" : "");
+        subtitle = edition;
+    }
+    gtk_box_pack_start(GTK_BOX(names), label_new(subtitle, "fg-detail"), FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(brand), names, TRUE, TRUE, 0);
     gtk_box_pack_start(GTK_BOX(sidebar), brand, FALSE, FALSE, 0);
     GtkWidget *nav = gtk_list_box_new();
@@ -2192,6 +2364,11 @@ static void build_window(GtkWidget *win, gboolean use_titlebar) {
     }
     g_signal_connect(nav, "row-activated", G_CALLBACK(step_activated), NULL);
     gtk_box_pack_start(GTK_BOX(sidebar), nav, FALSE, FALSE, 0);
+    if (STILLO_UBUNTU_THEME) {
+        GtkWidget *art = gtk_drawing_area_new();
+        g_signal_connect(art, "draw", G_CALLBACK(draw_wallpaper_preview), NULL);
+        gtk_box_pack_start(GTK_BOX(sidebar), art, TRUE, TRUE, 0);
+    }
     GtkWidget *note = label_new(preview ? "This is not the installation image, so no disk is changed. Install plays the steps."
                                         : "Nothing is written to a disk until you select Erase and Install.",
                                 "fg-installer-note");
@@ -2364,6 +2541,10 @@ int main(int argc, char **argv) {
     preview = !install_is_live() && !g_getenv("STILLO_INSTALL_TARGET");
     bios_machine = !g_file_test("/sys/firmware/efi", G_FILE_TEST_IS_DIR) && !preview;
     set_str(&language, "en_US.UTF-8");
+    /* The live image starts the installer next to the compositor, not from it, so it lacks the session's dconf
+     * profile; the keyboard layout it applies must land in the database the compositor reads. */
+    if (!preview && !g_getenv("DCONF_PROFILE") && g_file_test(STILLO_DCONF_PROFILE, G_FILE_TEST_EXISTS))
+        g_setenv("DCONF_PROFILE", STILLO_DCONF_PROFILE, TRUE);
     if (argc >= 3 && g_strcmp0(argv[1], "--screenshots") == 0) {
         gtk_init(&argc, &argv);
         return shoot_pages(argv[2]);
@@ -2371,6 +2552,8 @@ int main(int argc, char **argv) {
     GtkApplication *app = gtk_application_new("org.stillo.Installer", G_APPLICATION_DEFAULT_FLAGS);
     g_signal_connect(app, "activate", G_CALLBACK(activate), NULL);
     int status = g_application_run(G_APPLICATION(app), argc, argv);
+    g_clear_object(&wallpaper_preview);
+    g_clear_object(&interface);
     g_object_unref(app);
     clear_secret(&secret);
     clear_secret(&secret_again);

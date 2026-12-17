@@ -108,7 +108,8 @@ static bool is_agent(const struct wl_client *client) {
 
 static bool global_visible(const struct wl_client *client, const struct wl_global *global, void *data) {
     (void)data;
-    return global != agent_input || is_agent(client);
+    return fg_wl_text_input_visible(client, global) && fg_wl_global_keys_visible(client, global) &&
+           (global != agent_input || is_agent(client));
 }
 
 static void agent_query(struct wl_client *client, struct wl_resource *resource) {

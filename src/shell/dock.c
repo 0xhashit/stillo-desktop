@@ -1,6 +1,7 @@
 /* The dock: pinned launchers, running apps with window indicators, a context menu
  * and live reordering. Window state comes from tasks.c on both display backends. */
 #include "shell.h"
+#include "../motion/animation.h"
 #include "tasks.h"
 #include "profiles.h"
 #include "pinned-apps.h"
@@ -37,7 +38,7 @@ struct FgDock {
     double pointer;     /* pointer position along the dock, in rest-layout frame coordinates */
     gboolean have_pointer, base_valid;
     guint tick;
-    gint64 tick_last;
+    double grow_from, grow_to;
     guint hide_timer;
     int menus;
     gulong geometry_signal;
@@ -58,7 +59,6 @@ struct Item {
     GIcon *window_icon;
     char *divider; /* app groups: the divider entry shown before this item, or NULL */
     guint hop;          /* tick callback of the launch hop */
-    gint64 hop_start;
 };
 
 static GSettings *settings;
@@ -74,6 +74,7 @@ static void update_reveal(FgDock *dock);
 static void capture_rest(FgDock *dock);
 static gboolean visible_band(FgDock *dock, cairo_rectangle_int_t *r, gboolean *shown);
 static void magnify_track(FgDock *dock, double x_root, double y_root);
+static void magnify_animate(FgDock *dock);
 
 static void style(GtkWidget *widget, const char *name) {
     gtk_style_context_add_class(gtk_widget_get_style_context(widget), name);
@@ -251,12 +252,6 @@ static void launch_profile(Item *item, const char *action, const char *profile) 
 /* An app with profiles opens in the profile already in use, or asks which one. */
 /* ------------------------------------------------------------ Launch hop */
 
-static gboolean animations_on(void) {
-    gboolean enabled = TRUE;
-    g_object_get(gtk_settings_get_default(), "gtk-enable-animations", &enabled, NULL);
-    return enabled;
-}
-
 /* How high an icon hops, and how much room the dock keeps above the bar for it. */
 static int hop_height(FgDock *dock) {
     return MAX(8, dock->icon_size * 2 / 5);
@@ -271,19 +266,16 @@ static void set_hop(Item *item, int offset) {
 
 /* Like the macOS dock: the icon hops away from the edge and drops back with a little give, a few times or until
  * the app's first window shows. Each hop is a parabola (thrown up, falling back), 0.55 s long. */
-static gboolean hop_tick(GtkWidget *widget, GdkFrameClock *clock, gpointer data) {
+static gboolean hop_tick(GtkWidget *widget, double progress, gpointer data) {
     (void)widget;
     Item *item = data;
-    double t = (gdk_frame_clock_get_frame_time(clock) - item->hop_start) / 1e6;
-    const double period = 0.55;
-    int hops = (int)(t / period);
-    gboolean done = hops >= 3 || (item->windows > 0 && t - hops * period < 0.02) || !animations_on();
-    if (done) {
+    int hops = (int)(progress * 3);
+    double phase = progress * 3 - hops;
+    if (hops >= 3 || (item->windows > 0 && phase * 550 < 20)) {
         set_hop(item, 0);
         item->hop = 0;
         return G_SOURCE_REMOVE;
     }
-    double phase = fmod(t, period) / period;
     double lift = 4 * phase * (1 - phase); /* 0 -> 1 -> 0 */
     double scale = hops == 0 ? 1.0 : hops == 1 ? 0.7 : 0.45;
     set_hop(item, (int)lround(hop_height(item->dock) * lift * scale));
@@ -296,9 +288,8 @@ static void stop_hop(GtkWidget *button, Item *item) {
 }
 
 static void start_hop(Item *item) {
-    if (!item->dock->bounce || !item->dock->plate || item->hop || !animations_on()) return;
-    item->hop_start = g_get_monotonic_time();
-    item->hop = gtk_widget_add_tick_callback(item->button, hop_tick, item, NULL);
+    if (!item->dock->bounce || !item->dock->plate || item->hop) return;
+    fg_animate(item->button, &item->hop, 3 * 550, FG_LINEAR, FALSE, hop_tick, item);
     if (!g_object_get_data(G_OBJECT(item->button), "fg-hop-watch")) {
         g_object_set_data(G_OBJECT(item->button), "fg-hop-watch", GINT_TO_POINTER(1));
         g_signal_connect(item->button, "destroy", G_CALLBACK(stop_hop), item);
@@ -777,6 +768,7 @@ static gboolean dock_motion(GtkWidget *widget, GdkEventMotion *event, FgDock *do
         if (!gtk_drag_check_threshold(dock->pressed->button, (int)dock->press_x, (int)dock->press_y,
                                       (int)event->x_root, (int)event->y_root)) return FALSE;
         dock->dragging = TRUE;
+        magnify_animate(dock);
         style(dock->pressed->button, "fg-dock-moving");
     }
     int ox = 0, oy = 0;
@@ -1405,29 +1397,28 @@ static void apply_magnification(FgDock *dock) {
     g_array_unref(list);
 }
 
-static gboolean magnify_tick(GtkWidget *widget, GdkFrameClock *clock, gpointer data) {
+static gboolean magnify_tick(GtkWidget *widget, double progress, gpointer data) {
     (void)widget;
     FgDock *dock = data;
-    gint64 now = gdk_frame_clock_get_frame_time(clock);
-    double dt = dock->tick_last ? (now - dock->tick_last) / 1e6 : 1 / 60.0;
-    dock->tick_last = now;
-    double target = dock->hovered && !dock->dragging ? 1 : 0;
-    /* Eases in quickly and out a little slower, like the macOS dock. */
-    double rate = target > dock->level ? 16 : 11;
-    dock->level += (target - dock->level) * MIN(1.0, dt * rate);
-    if (fabs(target - dock->level) < 0.02) dock->level = target;
+    /* Four time constants to rest. The same trajectory applies at every refresh rate. */
+    double grow = expm1(-4 * progress) / expm1(-4);
+    dock->level = dock->grow_from + (dock->grow_to - dock->grow_from) * grow;
+    if (progress >= 1) dock->level = dock->grow_to;
     apply_magnification(dock);
-    if (dock->level != target) return G_SOURCE_CONTINUE;
+    if (progress < 1) return G_SOURCE_CONTINUE;
     dock->tick = 0;
-    dock->tick_last = 0;
     if (dock->level == 0) dock->have_pointer = FALSE;
     return G_SOURCE_REMOVE;
 }
 
 static void magnify_animate(FgDock *dock) {
-    if (!dock->magnify || dock->magnify_size <= dock->icon_size || dock->tick || !dock->frame) return;
-    dock->tick_last = 0;
-    dock->tick = gtk_widget_add_tick_callback(dock->frame, magnify_tick, dock, NULL);
+    if (!dock->magnify || dock->magnify_size <= dock->icon_size || !dock->frame) return;
+    double target = dock->hovered && !dock->dragging ? 1 : 0;
+    if (dock->tick && target == dock->grow_to) return;
+    dock->grow_from = dock->level;
+    dock->grow_to = target;
+    guint ms = target == dock->level ? 0 : target > 0 ? 250 : 364;
+    fg_animate(dock->frame, &dock->tick, ms, FG_LINEAR, FALSE, magnify_tick, dock);
 }
 
 static void magnify_track(FgDock *dock, double x_root, double y_root) {
@@ -1442,8 +1433,7 @@ static void magnify_track(FgDock *dock, double x_root, double y_root) {
     dock->pointer = to_rest(dock, list, dock->edge == EDGE_BOTTOM ? fx : fy);
     g_array_unref(list);
     dock->have_pointer = TRUE;
-    if (dock->tick) return;
-    if (dock->level < 1) magnify_animate(dock);
+    if (dock->tick || dock->level < 1) magnify_animate(dock);
     else apply_magnification(dock);
 }
 
@@ -1775,43 +1765,40 @@ static void init_once(void) {
     fg_tasks_init();
     fg_badges_init();
     fg_profiles_watch(profiles_changed);
-    GtkCssProvider *css = gtk_css_provider_new();
-    gtk_css_provider_load_from_data(css,
-        ".fg-dock button.fg-dock-item {padding:4px 5px 1px; min-width:32px; border-radius:11px;}"
-        /* Colors come from the Stillo GTK theme (data/themes/gtk.css.in), which the shell switches between
-         * its light and dark variants, so the dock and its menu follow any palette change. */
-        ".fg-dock button.fg-dock-active {background:alpha(@stillo_accent,0.18);}"
-        ".fg-dock button.fg-dock-moving {background:alpha(@stillo_accent,0.34);}"
-        /* Unread badge: a red pill on the icon's corner, ringed in the dock color so it reads on any icon. */
-        ".fg-dock .fg-dock-badge {background:@stillo_danger; color:#ffffff; font-size:10px; font-weight:700;"
-        " min-width:16px; min-height:16px; padding:0 4px; border-radius:9px; margin:2px 2px 0 0;"
-        " box-shadow:0 0 0 2px alpha(@stillo_bg,0.92), 0 1px 3px alpha(black,0.35);}"
-        ".fg-dock .fg-dock-progress trough {min-height:4px; border-radius:2px; background:alpha(black,0.45);"
-        " border:none; padding:0;}"
-        ".fg-dock .fg-dock-progress progress {min-height:4px; border-radius:2px; background:@stillo_accent;"
-        " border:none;}"
-        ".fg-dock button.fg-dock-urgent {background:alpha(@stillo_danger,0.22);}"
-        /* The context menu matches the theme's menus: 10px menu, 6px items, lines alpha(ink, 0.11), the theme
-         * shadow, and a solid accent or danger highlight. The margin leaves room in the popup for the shadow. */
-        "window.fg-dock-menu-window, window.fg-dock-menu-window decoration {background:transparent;"
-        " box-shadow:none; border:none;}"
-        "window.fg-dock-menu-window {padding:12px;}"
-        "menu.fg-dock-menu {background:@stillo_surface; color:@stillo_ink; border:1px solid @stillo_line;"
-        " border-radius:10px; padding:5px; margin:0; box-shadow:0 8px 24px alpha(black,0.3);}"
-        "menu.fg-dock-menu menuitem {padding:6px 14px 6px 9px; margin:1px 0; border-radius:6px; min-height:18px;"
-        " color:inherit; text-shadow:none;}"
-        "menu.fg-dock-menu menuitem:hover {background:@stillo_accent; color:@stillo_on_accent;}"
-        "menu.fg-dock-menu .fg-dock-menu-icon {color:@stillo_muted;}"
-        "menu.fg-dock-menu menuitem:hover .fg-dock-menu-icon {color:@stillo_on_accent;}"
-        "menu.fg-dock-menu menuitem.fg-dock-menu-danger:hover {background:@stillo_danger; color:#ffffff;}"
-        "menu.fg-dock-menu menuitem.fg-dock-menu-danger:hover .fg-dock-menu-icon {color:#ffffff;}"
-        "menu.fg-dock-menu menuitem.fg-dock-menu-title {padding:4px 14px 5px 35px; min-height:0;}"
-        "menu.fg-dock-menu menuitem.fg-dock-menu-title label {font-weight:bold; font-size:0.86em; color:@stillo_muted;}"
-        "menu.fg-dock-menu separator {margin:4px 8px; min-height:1px; background:@stillo_line;}", -1, NULL);
-    gtk_style_context_add_provider_for_screen(gdk_screen_get_default(), GTK_STYLE_PROVIDER(css),
-                                               GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
-    g_object_unref(css);
 }
+
+const char fg_dock_css[] =
+    ".fg-dock button.fg-dock-item {padding:4px 5px 1px; min-width:32px; border-radius:11px;}"
+    /* Colors come from the Stillo GTK theme (data/themes/gtk.css.in), which the shell switches between
+     * its light and dark variants, so the dock and its menu follow any palette change. */
+    ".fg-dock button.fg-dock-active {background:alpha(@stillo_accent,0.18);}"
+    ".fg-dock button.fg-dock-moving {background:alpha(@stillo_accent,0.34);}"
+    /* Unread badge: a red pill on the icon's corner, ringed in the dock color so it reads on any icon. */
+    ".fg-dock .fg-dock-badge {background:@stillo_danger; color:#ffffff; font-size:10px; font-weight:700;"
+    " min-width:16px; min-height:16px; padding:0 4px; border-radius:9px; margin:2px 2px 0 0;"
+    " box-shadow:0 0 0 2px alpha(@stillo_bg,0.92), 0 1px 3px alpha(black,0.35);}"
+    ".fg-dock .fg-dock-progress trough {min-height:4px; border-radius:2px; background:alpha(black,0.45);"
+    " border:none; padding:0;}"
+    ".fg-dock .fg-dock-progress progress {min-height:4px; border-radius:2px; background:@stillo_accent;"
+    " border:none;}"
+    ".fg-dock button.fg-dock-urgent {background:alpha(@stillo_danger,0.22);}"
+    /* The context menu matches the theme's menus: 10px menu, 6px items, lines alpha(ink, 0.11), the theme
+     * shadow, and a solid accent or danger highlight. The margin leaves room in the popup for the shadow. */
+    "window.fg-dock-menu-window, window.fg-dock-menu-window decoration {background:transparent;"
+    " box-shadow:none; border:none;}"
+    "window.fg-dock-menu-window {padding:12px;}"
+    "menu.fg-dock-menu {background:@stillo_surface; color:@stillo_ink; border:1px solid @stillo_line;"
+    " border-radius:10px; padding:5px; margin:0; box-shadow:0 8px 24px alpha(black,0.3);}"
+    "menu.fg-dock-menu menuitem {padding:6px 14px 6px 9px; margin:1px 0; border-radius:6px; min-height:18px;"
+    " color:inherit; text-shadow:none;}"
+    "menu.fg-dock-menu menuitem:hover {background:@stillo_accent; color:@stillo_on_accent;}"
+    "menu.fg-dock-menu .fg-dock-menu-icon {color:@stillo_muted;}"
+    "menu.fg-dock-menu menuitem:hover .fg-dock-menu-icon {color:@stillo_on_accent;}"
+    "menu.fg-dock-menu menuitem.fg-dock-menu-danger:hover {background:@stillo_danger; color:#ffffff;}"
+    "menu.fg-dock-menu menuitem.fg-dock-menu-danger:hover .fg-dock-menu-icon {color:#ffffff;}"
+    "menu.fg-dock-menu menuitem.fg-dock-menu-title {padding:4px 14px 5px 35px; min-height:0;}"
+    "menu.fg-dock-menu menuitem.fg-dock-menu-title label {font-weight:bold; font-size:0.86em; color:@stillo_muted;}"
+    "menu.fg-dock-menu separator {margin:4px 8px; min-height:1px; background:@stillo_line;}";
 
 FgDock *fg_dock_new(GdkMonitor *monitor) {
     init_once();

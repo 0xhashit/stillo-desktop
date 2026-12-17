@@ -1,0 +1,48 @@
+#!/bin/bash
+# Called ONLY inside a disposable build VM with debootstrap, Ubuntu/Debian keyrings and a recent apt.
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+suite=${1:?choose noble, resolute or trixie}
+case "$suite" in
+    noble|resolute) mirror=https://archive.ubuntu.com/ubuntu; key=ubuntu; areas='main universe restricted multiverse'; script=gutsy ;;
+    trixie) mirror=https://deb.debian.org/debian; key=debian; areas='main contrib non-free non-free-firmware'; script=sid ;;
+    *) exit 2 ;;
+esac
+root=/var/tmp/stillo-$suite
+if [ ! -d "$root" ]; then
+    debootstrap --variant=minbase --include=ca-certificates --keyring="/usr/share/keyrings/$key-archive-keyring.gpg" \
+      "$suite" "$root" "$mirror" "/usr/share/debootstrap/scripts/$script"
+fi
+grep -qx "VERSION_CODENAME=$suite" "$root/etc/os-release"
+printf 'deb %s %s %s\ndeb %s %s-updates %s\n' "$mirror" "$suite" "$areas" "$mirror" "$suite" "$areas" > "$root/etc/apt/sources.list"
+if [[ $key == debian ]]; then
+    echo "deb https://deb.debian.org/debian-security $suite-security $areas"
+else
+    echo "deb https://security.ubuntu.com/ubuntu $suite-security $areas"
+fi >> "$root/etc/apt/sources.list"
+printf '#!/bin/sh\nexit 101\n' > "$root/usr/sbin/policy-rc.d"
+chmod 755 "$root/usr/sbin/policy-rc.d"
+mkdir -p "$root/src" "$root/var/cache/fagran-lab/wlroots-src"
+if [[ -d /var/cache/fagran-lab/wlroots-src ]]; then
+    cp -an /var/cache/fagran-lab/wlroots-src/. "$root/var/cache/fagran-lab/wlroots-src/"
+fi
+tar -cf - --exclude=out --exclude=__pycache__ meson.build meson.options src data tests docs/BACKUP.md LICENSE NOTICE packaging/debian vm/guest/wlroots |
+    tar -xf - -C "$root/src"
+mount --bind /dev "$root/dev"
+trap 'umount "$root/proc" "$root/dev" || true' EXIT
+mount -t proc proc "$root/proc"
+chroot "$root" /bin/bash -e <<'BUILD'
+export DEBIAN_FRONTEND=noninteractive
+cd /src
+apt-get update -o APT::Update::Error-Mode=any -o Acquire::Languages=none
+apt-get install --no-install-recommends -y build-essential curl xwayland bison libexpat1-dev libffi-dev hwdata libseat-dev libgbm-dev libegl-dev libgles-dev liblcms2-dev libxcb-dri3-dev libxcb-present-dev libxcb-render-util0-dev libxcb-shm0-dev libxcb-xfixes0-dev libxcb-res0-dev libxcb-damage0-dev libxcb-ewmh-dev libdbusmenu-gtk3-dev libayatana-appindicator3-dev python3 dbus-bin
+mkdir -p /src/debian
+cp -r packaging/debian/debian/. /src/debian/
+apt-get build-dep -y --no-install-recommends ./
+id tester || useradd -m tester
+vm/guest/wlroots
+chown -R tester /src/packaging/debian
+runuser -u tester -- packaging/debian/build
+BUILD
+mkdir -p "packaging/debian/out/$suite"
+cp "$root/src/packaging/debian/out/$suite/"*.deb "packaging/debian/out/$suite/"

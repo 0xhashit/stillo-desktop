@@ -145,11 +145,12 @@ button.fg-banner-choice { padding: 12px 10px 8px; border-radius: 12px; backgroun
   border: 2px solid transparent; box-shadow: none; }
 button.fg-banner-choice:hover { background: alpha(@theme_fg_color, 0.08); }
 button.fg-banner-choice:checked { border-color: @theme_selected_bg_color; background: alpha(@theme_selected_bg_color, 0.10); }
-.fg-banner { background: #2c2c2e; border: 1px solid #48484a; border-radius: 9px; padding: 8px 9px; min-height: 30px; }
+.fg-banner { background: #2c2c2e; border: 1px solid #48484a; border-radius: 11px; padding: 8px 10px; min-height: 30px; }
 .fg-banner-compact { border-radius: 7px; padding: 5px 8px; min-height: 18px; }
 .fg-banner-accent { border: 2px solid #0a84ff; border-radius: 10px; }
 .fg-banner-minimal { border-radius: 14px; padding: 8px 14px; }
-.fg-banner-icon { background: linear-gradient(#5e9eff, #0a6cf0); border-radius: 5px; min-width: 18px; min-height: 18px; }
+.fg-banner-icon { background: linear-gradient(#5e9eff, #0a6cf0); border-radius: 6px; min-width: 22px; min-height: 22px; }
+.fg-banner-app { background: alpha(#f2f2f7, 0.32); border-radius: 2px; min-width: 28px; min-height: 3px; }
 .fg-banner-compact .fg-banner-icon { min-width: 12px; min-height: 12px; border-radius: 4px; }
 .fg-banner-title { background: #f2f2f7; border-radius: 3px; min-width: 46px; min-height: 5px; }
 .fg-banner-body { background: alpha(#f2f2f7, 0.45); border-radius: 3px; min-width: 64px; min-height: 4px; }
@@ -211,3 +212,9 @@ levelbar.fg-strength trough { border: none; background: transparent; padding: 0;
 /* Drivers: the summary at the top. */
 .fg-hero-tile { min-width: 44px; min-height: 44px; border-radius: 11px; }
 .fg-hero-tile image { -gtk-icon-transform: scale(1.35); }
+
+/* Settings > Power: the battery hero card */
+.fg-power-hero { padding: 16px 18px; }
+.fg-power-percent { font-size: 22pt; font-weight: 600; font-feature-settings: 'tnum'; }
+.fg-power-state { color: alpha(@theme_fg_color, 0.62); }
+.fg-note-app-icon { margin: 0 2px; }

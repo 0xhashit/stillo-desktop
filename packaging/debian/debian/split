@@ -1,0 +1,29 @@
+"""Generate exact dh_install lists, including multiarch GTK paths. Fail on missing optional builds."""
+from pathlib import Path
+import re
+
+root = Path("debian/tmp")
+components = "terminal files monitor calendar notes agent greeter drivers installer backup updates".split()
+special = {"stillo-install-apt": "installer", "world.map": "installer", "stillo-online-accounts": "calendar", "stillo-apt-snapshot": "backup",
+           "apt-updates": "updates", "notes-desktop.py": "notes", "srv-stillo-flint.mount": "agent"}
+groups = {"stillo": [], **{"stillo-" + name: [] for name in components}}
+for file in sorted(root.rglob("*")):
+    if file.is_dir() and not file.is_symlink():
+        continue
+    path = str(file.relative_to(root))
+    name = special.get(file.name)
+    if not name:
+        for component in components:
+            if re.search(r"(?:stillo[-.](?:%s)|/stillo/%s)(?:[./-]|$)" % (component, component), path, re.I):
+                name = component
+                break
+    if "stillo-flint" in path:
+        name = "agent"
+    if "org.stillo.NotesDesktop" in path:
+        name = "notes"
+    group = "stillo-" + name if name else "stillo"
+    groups[group].append(path.replace(" ", "${Space}"))
+for pkg, paths in groups.items():
+    if not paths or not any(p.startswith(("usr/bin/", "usr/lib/stillo/")) for p in paths):
+        raise SystemExit("Missing build inputs for " + pkg)
+    Path(f"debian/{pkg}.install").write_text("\n".join(paths) + "\n")

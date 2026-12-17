@@ -48,6 +48,7 @@ static void start_auth_agent(void) {
     const char *agents[] = {
         "/usr/lib/policykit-1-gnome/polkit-gnome-authentication-agent-1",
         "/usr/lib/polkit-gnome/polkit-gnome-authentication-agent-1",
+        "/usr/bin/lxpolkit",
     };
     for (guint i = 0; i < G_N_ELEMENTS(agents); i++) {
         if (access(agents[i], X_OK) != 0) continue;
@@ -268,6 +269,12 @@ static void start_ssh_agent(void) {
 
 void fg_start_shell(void) {
     fg_guard_browser_logins(); /* before the shell, autostart or a link can start a browser */
+    /* Two GPUs: Chromium and Electron through Xwayland (gpu-quirk.c). The shell's launcher reads the variable. */
+    if (!g_getenv("STILLO_CHROMIUM_X11") && fg_gpu_count("/sys") > 1)
+        g_setenv("STILLO_CHROMIUM_X11", "1", TRUE);
+    int quirk = fg_apply_chromium_gpu_quirk(g_get_user_config_dir(), g_get_user_state_dir(), "/sys");
+    if (quirk)
+        g_message("Updated the Xwayland flag for Chromium and Electron in %d flags file(s)", quirk);
     start_ssh_agent();
     GPtrArray *update = g_ptr_array_new();
     const char *const exported[] = {"dbus-update-activation-environment", "--systemd", "DISPLAY", "WAYLAND_DISPLAY",
@@ -520,8 +527,8 @@ int main(int argc, char **argv) {
      * (GNOME Keyring) on desktops they recognise, and otherwise keep passwords in plain text. Budgie and Pantheon
      * do the same. Stillo's own names come first, so stillo-portals.conf and stillo-mimeapps.list still win. */
     g_setenv("XDG_CURRENT_DESKTOP", "Stillo:GNOME", TRUE);
-    /* Neither session draws server-side frames: GTK draws every title bar, rounded corners and shadows. */
-    g_setenv("GTK_CSD", "1", TRUE);
+    /* Prefer GTK's own frames. On Wayland a user can opt into xdg-decoration. */
+    g_setenv("GTK_CSD", "1", !wayland);
     /* Qt apps use the GTK file dialogs and colours (qt5-gtk-platformtheme), unless the person chose otherwise. */
     g_setenv("QT_QPA_PLATFORMTHEME", "gtk3", FALSE);
     /* With stillo-agent installed, GTK 3 apps get "Translate" in their right-click menu for selected text. */

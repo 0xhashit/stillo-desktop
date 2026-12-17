@@ -7,9 +7,12 @@
  * frosted glass over the picture, behind every window. Widgets line up on a grid from a corner of the main
  * display; one dragged by hand keeps its display and cell (org.stillo.desktop.widgets positions). A card can be
  * dragged onto another display: while the pointer is over it, a stand-in card follows the pointer there. A widget
- * whose display is unplugged waits on the main display, near the same cell, and goes back when it returns. A plugin
+ * whose display is unplugged waits on the main display, near the same cell, and goes back when it returns. Dragging
+ * a card's edge or corner resizes it like a window, to any whole number of grid cells (stored as "6x3"); while a card is moved or
+ * resized, the free cells show faintly and a blue outline marks where it lands (show-grid). A plugin
  * that also has a top-bar item shows in the top bar, on the desktop or both (placement); the tray hides the
  * items of a plugin set to the desktop only. */
+#include "../motion/animation.h"
 #include "shell.h"
 #include "../plugins/plugins.h"
 #include <math.h>
@@ -17,13 +20,19 @@
 #define SCHEMA "org.stillo.desktop.widgets"
 #define DEADLINE_MS 1500
 #define CELL 164   /* a small widget is one cell square */
-#define GAP 16
+#define GAP gap   /* the spacing setting: 8, 16 or 24 */
 #define PITCH (CELL + GAP)
 #define PAD 22     /* room around a card for its shadow */
 #define RADIUS 22.0
 #define EDGE 24    /* space between the grid and the display's edges */
 #define BAR 36
 #define DRAG_SLOP 6
+#define EDGE_GRIP 10 /* how far inside a card's right or bottom edge a drag resizes it */
+
+static int gap = 16;
+
+/* Edges a card is resized by; the opposite edges stay where they are. */
+enum { RESIZE_RIGHT = 1, RESIZE_BOTTOM = 2, RESIZE_LEFT = 4, RESIZE_TOP = 8 };
 
 typedef struct {
     char *key, *plugin, *id;
@@ -40,10 +49,13 @@ typedef struct {
     /* Moving: by the user's drag, or gliding into its cell. */
     gboolean pressed, dragging;
     gboolean away;       /* dragged onto another display: the stand-in there is drawn, this one is not */
+    int resizing;        /* RESIZE_* edges the pointer holds, from the press */
+    gboolean sizing;     /* the pointer has moved far enough to resize */
+    int edge;            /* the edges under the pointer, for the cursor */
+    int start_x, start_y, start_w, start_h; /* the card when the resize began */
     double press_x, press_y;
     int grab_x, grab_y;  /* where the pointer holds the card, from its top-left */
     int from_x, from_y, to_x, to_y;
-    gint64 glide_start;
     guint glide_tick;
     int hover;           /* the item under the pointer, or -1 */
     GArray *item_boxes;  /* left, top, right and bottom of each drawn item, in card coordinates */
@@ -54,6 +66,9 @@ struct Layer {
     GdkMonitor *monitor;
     GtkWidget *window, *fixed;
     GHashTable *cards; /* key -> Card */
+    /* While a card on this display is moved or resized: where it will land, in layer coordinates. */
+    gboolean guide;
+    GdkRectangle target;
 };
 
 static GDBusConnection *bus;
@@ -126,7 +141,21 @@ static gboolean locked(void) {
     return settings && has_key("locked") && g_settings_get_boolean(settings, "locked");
 }
 
+#define MAX_CELLS 12
+
+/* A size the user dragged to: "COLSxROWS" in grid cells, such as "6x3". */
+static gboolean custom_cells(const char *size, int *cols, int *rows) {
+    int c = 0, r = 0;
+    char end = 0;
+    if (!size || sscanf(size, "%dx%d%c", &c, &r, &end) != 2) return FALSE;
+    if (c < 1 || r < 1 || c > MAX_CELLS || r > MAX_CELLS) return FALSE;
+    if (cols) *cols = c;
+    if (rows) *rows = r;
+    return TRUE;
+}
+
 static gboolean supports_size(const Widget *w, const char *size) {
+    if (custom_cells(size, NULL, NULL)) return TRUE; /* any widget can be dragged to any size on the grid */
     g_autoptr(GVariant) sizes = w->content ? g_variant_lookup_value(w->content, "sizes", G_VARIANT_TYPE("as")) : NULL;
     if (!sizes || !g_variant_n_children(sizes)) return g_str_equal(content_string(w, "size", "small"), size);
     g_autofree const char **list = g_variant_get_strv(sizes, NULL);
@@ -149,6 +178,7 @@ static const char *size_of(const Widget *w) {
 
 static void cells_of(const char *size, int *cols, int *rows) {
     *cols = *rows = 1;
+    if (custom_cells(size, cols, rows)) return;
     for (guint i = 0; i < G_N_ELEMENTS(SIZES); i++)
         if (g_str_equal(size, SIZES[i].name)) {
             *cols = SIZES[i].cols;
@@ -648,7 +678,7 @@ static void draw_body(cairo_t *cr, GtkWidget *area, Card *card, const Look *look
     g_autoptr(GVariant) chart = g_variant_lookup_value(w->content, "chart", G_VARIANT_TYPE("ad"));
     const char *headline = content_string(w, "headline", ""), *caption = content_string(w, "caption", "");
     const char *headline_icon = content_string(w, "headline-icon", "");
-    gboolean small = card->cols == 1, large = card->rows == 2;
+    gboolean small = card->cols == 1, large = card->rows >= 2;
     gsize n_gauges = gauges ? g_variant_n_children(gauges) : 0;
     gsize n_rows = rows ? g_variant_n_children(rows) : 0;
     gboolean list = items || sections;
@@ -686,7 +716,7 @@ static void draw_body(cairo_t *cr, GtkWidget *area, Card *card, const Look *look
 
     if (n_gauges) {
         int per_row = small ? 2 : cw > 500 ? 8 : 4;
-        guint max = small ? 4 : (guint)per_row * (large ? 2 : 1);
+        guint max = small ? 4 : (guint)per_row * (guint)MIN(card->rows, 4);
         double ring = small ? (n_gauges > 2 ? 36 : 46) : !large && n_rows ? 52 : 58;
         guint count = MIN(n_gauges, max);
         if (!small && count < (guint)per_row) per_row = MAX(2, (int)count);
@@ -708,7 +738,9 @@ static void draw_body(cairo_t *cr, GtkWidget *area, Card *card, const Look *look
         y += draw_gauges(cr, area, look, gauges, 0, count, x - 4, y, cw + 8, per_row, ring) + 10;
     }
     if (chart && g_variant_n_children(chart) > 1 && !small) {
-        double h = large ? MIN(120, bottom - y - (n_rows ? 22 * MIN(n_rows, 2) + 8 : 0)) : bottom - y;
+        /* A taller widget gives the chart more of its height, and keeps room for its rows or list below. */
+        double cap = 120 + (card->rows - 2) * PITCH * 0.6;
+        double h = large ? MIN(cap, bottom - y - (n_rows ? 22 * MIN(n_rows, 2) + 8 : 0) - (list ? 60 : 0)) : bottom - y;
         if (h >= 40) {
             const char *label = content_string(w, "chart-label", "");
             if (*label) {
@@ -736,7 +768,21 @@ static gboolean draw_card(GtkWidget *area, cairo_t *cr, gpointer data) {
     look.accent = tint_color(content_string(w, "tint", "blue"), look.light);
 
     if (card->away) return FALSE;
-    double lift = card->dragging ? 1.6 : 1.0;
+    /* A fixed paints its cards in the order they were added, so a card the pointer moves or resizes would go
+     * under the ones after it. They leave out its place instead, and it shows above them. */
+    GHashTableIter held_it; gpointer held_value;
+    g_hash_table_iter_init(&held_it, card->layer->cards);
+    while (g_hash_table_iter_next(&held_it, NULL, &held_value)) {
+        Card *held = held_value;
+        if (held == card || held->away || !(held->dragging || held->sizing) || card->dragging || card->sizing) continue;
+        double hx = held->x - card->x + PAD, hy = held->y - card->y + PAD;
+        cairo_rectangle(cr, -PAD, -PAD, width + 4 * PAD, height + 4 * PAD);
+        rounded(cr, hx, hy, held->cols * PITCH - GAP, held->rows * PITCH - GAP, RADIUS);
+        cairo_set_fill_rule(cr, CAIRO_FILL_RULE_EVEN_ODD);
+        cairo_clip(cr);
+        cairo_set_fill_rule(cr, CAIRO_FILL_RULE_WINDING);
+    }
+    double lift = card->dragging || card->sizing ? 1.6 : 1.0;
     cairo_save(cr);
     cairo_set_source_rgba(cr, 0, 0, 0, (look.light ? 0.16 : 0.32) * lift);
     cairo_mask_surface(cr, shadow_for((int)width, (int)height), 0, 0);
@@ -859,11 +905,49 @@ static gboolean inside_card(Card *card, double x, double y) {
     return x >= PAD && y >= PAD && x < PAD + width && y < PAD + height;
 }
 
-static void set_hand(Card *card, gboolean hand) {
+static void set_cursor(Card *card, const char *name) {
     GdkWindow *window = gtk_widget_get_window(card->area);
     if (!window) return;
-    g_autoptr(GdkCursor) cursor = hand ? gdk_cursor_new_from_name(gtk_widget_get_display(card->area), "pointer") : NULL;
+    g_autoptr(GdkCursor) cursor = name ? gdk_cursor_new_from_name(gtk_widget_get_display(card->area), name) : NULL;
     gdk_window_set_cursor(window, cursor);
+}
+
+static void set_hand(Card *card, gboolean hand) {
+    set_cursor(card, hand ? "pointer" : NULL);
+}
+
+static const char *edge_cursor(int edge) {
+    gboolean h = edge & (RESIZE_LEFT | RESIZE_RIGHT), v = edge & (RESIZE_TOP | RESIZE_BOTTOM);
+    if (h && v) return ((edge & RESIZE_RIGHT) != 0) == ((edge & RESIZE_BOTTOM) != 0) ? "nwse-resize" : "nesw-resize";
+    return h ? "ew-resize" : v ? "ns-resize" : NULL;
+}
+
+/* The edges a card can be resized by: sideways when the widget offers a size of another width, up and down
+ * when it offers one of another height. */
+static int resizable_edges(Card *card) {
+    if (!widget_by_key(card->key) || locked()) return 0;
+    return RESIZE_LEFT | RESIZE_RIGHT | RESIZE_TOP | RESIZE_BOTTOM;
+}
+
+/* The edges under the pointer, in the card's area: a thin band just inside the card's border, and the shadow
+ * right outside it. */
+static int edge_at(Card *card, double x, double y) {
+    double width = card->cols * PITCH - GAP, height = card->rows * PITCH - GAP, rx = x - PAD, ry = y - PAD;
+    if (rx < -5 || ry < -5 || rx > width + 5 || ry > height + 5) return 0;
+    int edge = 0;
+    if (rx < EDGE_GRIP) edge |= RESIZE_LEFT;
+    else if (rx >= width - EDGE_GRIP) edge |= RESIZE_RIGHT;
+    if (ry < EDGE_GRIP) edge |= RESIZE_TOP;
+    else if (ry >= height - EDGE_GRIP) edge |= RESIZE_BOTTOM;
+    /* Corners take a larger grip, as on a window. */
+    if (!(edge & (RESIZE_TOP | RESIZE_BOTTOM)) && (edge & (RESIZE_LEFT | RESIZE_RIGHT))) {
+        if (ry < 2 * EDGE_GRIP) edge |= RESIZE_TOP;
+        else if (ry >= height - 2 * EDGE_GRIP) edge |= RESIZE_BOTTOM;
+    } else if (!(edge & (RESIZE_LEFT | RESIZE_RIGHT)) && edge) {
+        if (rx < 2 * EDGE_GRIP) edge |= RESIZE_LEFT;
+        else if (rx >= width - 2 * EDGE_GRIP) edge |= RESIZE_RIGHT;
+    }
+    return edge & resizable_edges(card);
 }
 
 static void store_position(const char *widget, Layer *layer, int c, int r) {
@@ -897,26 +981,127 @@ static void forget_ghost(void) {
     g_hash_table_remove(ghost->layer->cards, ghost->key);
 }
 
+/* A card being moved or resized: its own cell is free while the pointer holds it. */
+static gboolean arranging(Card *card) {
+    return card->dragging || card->resizing || card == drag_source;
+}
+
+/* Where a card of cols x rows with its top-left at x, y on `layer` lands: every other card there keeps its cell,
+ * and this one takes the free cell nearest it. Fills `g`, which the caller frees, with the other cards' cells. */
+static gboolean landing(Layer *layer, int x, int y, int cols, int rows, Grid *g, int *c, int *r) {
+    grid_init(g, layer);
+    GHashTableIter it; gpointer value;
+    g_hash_table_iter_init(&it, layer->cards);
+    while (g_hash_table_iter_next(&it, NULL, &value)) {
+        Card *other = value;
+        if (arranging(other)) continue;
+        int oc, orow;
+        grid_cell_at(g, other->to_x, other->to_y, other->cols, other->rows, &oc, &orow);
+        grid_take(g, oc, orow, other->cols, other->rows, 1);
+    }
+    int c0, r0;
+    grid_cell_at(g, x, y, cols, rows, &c0, &r0);
+    *c = *r = 0;
+    return grid_nearest(g, c0, r0, cols, rows, c, r);
+}
+
+/* ---- The guide while arranging: the free cells, faintly, and an outline where the card will land ---- */
+
+static gboolean guide_wanted(void) {
+    return !has_key("show-grid") || g_settings_get_boolean(settings, "show-grid");
+}
+
+static void queue_rect(Layer *layer, const GdkRectangle *r) {
+    gtk_widget_queue_draw_area(layer->fixed, r->x - 4, r->y - 4, r->width + 8, r->height + 8);
+}
+
+static void guide_show(Layer *layer, const GdkRectangle *target) {
+    if (!guide_wanted()) return;
+    if (!layer->guide) {
+        layer->guide = TRUE;
+        layer->target = *target;
+        gtk_widget_queue_draw(layer->fixed);
+    } else if (!gdk_rectangle_equal(&layer->target, target)) {
+        queue_rect(layer, &layer->target);
+        layer->target = *target;
+        queue_rect(layer, &layer->target);
+    }
+}
+
+/* Hides the guide on every display but `keep`. */
+static void guide_hide(Layer *keep) {
+    for (guint i = 0; layers && i < layers->len; i++) {
+        Layer *l = g_ptr_array_index(layers, i);
+        if (l == keep || !l->guide) continue;
+        l->guide = FALSE;
+        gtk_widget_queue_draw(l->fixed);
+    }
+}
+
+/* Updates the guide for `shown`, the card on its display that the pointer moves or resizes. */
+static void guide_follow(Card *shown) {
+    Grid g;
+    int c, r;
+    gboolean room = landing(shown->layer, shown->x, shown->y, shown->cols, shown->rows, &g, &c, &r);
+    GdkRectangle target = {0};
+    if (room) {
+        grid_place(&g, c, r, shown->cols, shown->rows, &target.x, &target.y);
+        target.width = shown->cols * PITCH - GAP;
+        target.height = shown->rows * PITCH - GAP;
+    }
+    g_free(g.taken);
+    guide_hide(shown->layer);
+    if (room) guide_show(shown->layer, &target);
+    else guide_hide(NULL);
+}
+
+static gboolean draw_guide(GtkWidget *fixed, cairo_t *cr, gpointer data) {
+    (void)fixed;
+    Layer *layer = data;
+    if (!layer->guide) return FALSE;
+    gboolean light = fg_shell_light();
+    Rgb blue = tint_color("blue", light);
+    Grid g;
+    int c, r;
+    landing(layer, 0, 0, 1, 1, &g, &c, &r);
+    /* The free cells: barely there, so the wallpaper stays the picture. */
+    for (int row = 0; row < g.rows; row++)
+        for (int col = 0; col < g.cols; col++) {
+            int cc = g.right ? g.cols - col - 1 : col, rr = g.bottom ? g.rows - row - 1 : row;
+            if (g.taken[rr * g.cols + cc]) continue;
+            int x = g.origin_x + col * PITCH, y = g.origin_y + row * PITCH;
+            const GdkRectangle *t = &layer->target;
+            if (x >= t->x && y >= t->y && x < t->x + t->width && y < t->y + t->height) continue;
+            rounded(cr, x + 0.5, y + 0.5, CELL - 1, CELL - 1, RADIUS);
+            cairo_set_source_rgba(cr, 1, 1, 1, light ? 0.035 : 0.025);
+            cairo_fill_preserve(cr);
+            cairo_set_line_width(cr, 1);
+            cairo_set_source_rgba(cr, 1, 1, 1, light ? 0.12 : 0.08);
+            cairo_stroke(cr);
+        }
+    g_free(g.taken);
+    /* Where the card lands: a soft blue well with a fine outline. */
+    const GdkRectangle *t = &layer->target;
+    rounded(cr, t->x + 0.75, t->y + 0.75, t->width - 1.5, t->height - 1.5, RADIUS);
+    cairo_set_source_rgba(cr, blue.r, blue.g, blue.b, light ? 0.14 : 0.20);
+    cairo_fill_preserve(cr);
+    cairo_set_line_width(cr, 1.5);
+    cairo_set_source_rgba(cr, blue.r, blue.g, blue.b, light ? 0.70 : 0.80);
+    cairo_stroke(cr);
+    return FALSE;
+}
+
 static void drop(Card *card) {
     /* Over another display, the stand-in there is where the card goes. */
     Card *shown = drag_ghost ? drag_ghost : card;
     Layer *layer = shown->layer;
     Grid g;
-    grid_init(&g, layer);
-    /* Every other card on that display keeps its cell; the dropped one takes the free cell nearest it. */
-    GHashTableIter it; gpointer value;
-    g_hash_table_iter_init(&it, layer->cards);
-    while (g_hash_table_iter_next(&it, NULL, &value)) {
-        Card *other = value;
-        if (other == shown || other == card) continue;
-        int c, r;
-        grid_cell_at(&g, other->to_x, other->to_y, other->cols, other->rows, &c, &r);
-        grid_take(&g, c, r, other->cols, other->rows, 1);
-    }
-    int c0, r0, c = 0, r = 0;
-    grid_cell_at(&g, shown->x, shown->y, shown->cols, shown->rows, &c0, &r0);
-    gboolean room = grid_nearest(&g, c0, r0, shown->cols, shown->rows, &c, &r);
+    int c, r;
+    gboolean room = landing(layer, shown->x, shown->y, shown->cols, shown->rows, &g, &c, &r);
     g_free(g.taken);
+    guide_hide(NULL);
+    card->dragging = FALSE;
+    gtk_widget_queue_draw(card->area);
     g_autofree char *key = g_strdup(card->key);
     if (shown != card && room) {
         /* The stand-in becomes the card on its display; the one the drag began on goes with the relayout. */
@@ -953,9 +1138,24 @@ static Layer *layer_at(int x, int y) {
     return NULL;
 }
 
+static void store_size(const char *key, const char *size);
+static void move_card(Card *card, int x, int y);
+
+/* Sizes the card's area to cols x rows. Only the card and a thin band around it, the outer edge grip, take the
+ * pointer: the shadow around it does not, so it never covers the edge of a neighbour. */
+static void card_size(Card *card, int cols, int rows) {
+    int width = cols * PITCH - GAP, height = rows * PITCH - GAP, band = MIN(5, GAP / 2);
+    gtk_widget_set_size_request(card->area, width + 2 * PAD, height + 2 * PAD);
+    cairo_rectangle_int_t hit = {PAD - band, PAD - band, width + 2 * band, height + 2 * band};
+    cairo_region_t *region = cairo_region_create_rectangle(&hit);
+    gtk_widget_input_shape_combine_region(card->area, region);
+    cairo_region_destroy(region);
+}
+
 static gboolean card_press(GtkWidget *area, GdkEventButton *event, gpointer data) {
     Card *card = data;
-    if (event->type != GDK_BUTTON_PRESS || !inside_card(card, event->x, event->y)) return FALSE;
+    int edge = event->type == GDK_BUTTON_PRESS && event->button == GDK_BUTTON_PRIMARY ? edge_at(card, event->x, event->y) : 0;
+    if (event->type != GDK_BUTTON_PRESS || (!edge && !inside_card(card, event->x, event->y))) return FALSE;
     if (event->button == GDK_BUTTON_SECONDARY) {
         card_menu(card, event);
         return TRUE;
@@ -973,7 +1173,88 @@ static gboolean card_press(GtkWidget *area, GdkEventButton *event, gpointer data
     gdk_monitor_get_geometry(card->layer->monitor, &bounds);
     card->grab_x = x - bounds.x - card->x;
     card->grab_y = y - bounds.y - card->y;
+    card->resizing = edge;
+    card->sizing = FALSE;
+    if (edge) {
+        /* The grab is measured from the edges that move, so the edge stays under the pointer. */
+        card->start_x = card->x;
+        card->start_y = card->y;
+        card->start_w = card->cols * PITCH - GAP;
+        card->start_h = card->rows * PITCH - GAP;
+        if (edge & RESIZE_RIGHT) card->grab_x -= card->start_w;
+        if (edge & RESIZE_BOTTOM) card->grab_y -= card->start_h;
+    }
     return TRUE;
+}
+
+/* The whole number of cells nearest the size the pointer asks for. The card changes once the pointer is past the
+ * middle of the next cell, so it does not flicker at a boundary. */
+static int cells_near(double want, int current) {
+    int n = (int)lround(want);
+    if (n != current && fabs(want - current) < 0.6) n = current;
+    return CLAMP(n, 1, MAX_CELLS);
+}
+
+/* Resizes the card live, with the pointer at px, py in its display: the edges the pointer holds follow it in
+ * whole sizes, and the opposite edges stay put. */
+static void resize_to(Card *card, int px, int py) {
+    double want_w = card->start_w, want_h = card->start_h;
+    if (card->resizing & RESIZE_RIGHT) want_w = px - card->grab_x - card->start_x;
+    if (card->resizing & RESIZE_LEFT) want_w = card->start_x + card->start_w - (px - card->grab_x);
+    if (card->resizing & RESIZE_BOTTOM) want_h = py - card->grab_y - card->start_y;
+    if (card->resizing & RESIZE_TOP) want_h = card->start_y + card->start_h - (py - card->grab_y);
+    int cols = cells_near((want_w + GAP) / PITCH, card->cols), rows = cells_near((want_h + GAP) / PITCH, card->rows);
+    int width = cols * PITCH - GAP, height = rows * PITCH - GAP;
+    int x = card->resizing & RESIZE_LEFT ? card->start_x + card->start_w - width : card->start_x;
+    int y = card->resizing & RESIZE_TOP ? card->start_y + card->start_h - height : card->start_y;
+    GdkRectangle bounds;
+    gdk_monitor_get_geometry(card->layer->monitor, &bounds);
+    x = CLAMP(x, 0, MAX(0, bounds.width - width));
+    y = CLAMP(y, BAR, MAX(BAR, bounds.height - height));
+    Grid g;
+    int c, r;
+    gboolean room = landing(card->layer, x, y, cols, rows, &g, &c, &r);
+    g_free(g.taken);
+    if (!room) return; /* that size has no room on this display */
+    if (cols != card->cols || rows != card->rows) {
+        card->cols = cols;
+        card->rows = rows;
+        card_size(card, cols, rows);
+        gtk_widget_queue_draw(card->area);
+    }
+    move_card(card, x, y);
+    /* The area the card grew into still shows what was there before. */
+    gtk_widget_queue_draw_area(card->layer->fixed, x - PAD, y - PAD, width + 2 * PAD, height + 2 * PAD);
+    guide_follow(card);
+}
+
+/* The resized card keeps its new size and takes the free cell nearest it. */
+static void finish_resize(Card *card) {
+    Grid g;
+    int c, r;
+    gboolean room = landing(card->layer, card->x, card->y, card->cols, card->rows, &g, &c, &r);
+    g_free(g.taken);
+    card->resizing = 0;
+    guide_hide(NULL);
+    set_cursor(card, NULL);
+    /* A preset the widget offers keeps its name, so Settings and the menu show it; any other size is its cells. */
+    Widget *w = widget_by_key(card->key);
+    g_autofree char *size = g_strdup_printf("%dx%d", card->cols, card->rows);
+    for (guint i = 0; w && i < G_N_ELEMENTS(SIZES); i++)
+        if (SIZES[i].cols == card->cols && SIZES[i].rows == card->rows && supports_size(w, SIZES[i].name)) {
+            g_free(size);
+            size = g_strdup(SIZES[i].name);
+        }
+    g_autofree char *key = g_strdup(card->key);
+    Layer *layer = card->layer;
+    if (room && size) {
+        /* One change for both keys, so the desktop lays out once. */
+        g_settings_delay(settings);
+        store_size(key, size);
+        store_position(key, layer, c, r);
+        g_settings_apply(settings); /* may free card */
+    }
+    relayout(); /* goes back to its old size when there was no room */
 }
 
 static void move_card(Card *card, int x, int y) {
@@ -997,7 +1278,7 @@ static Card *shown_on(Card *card, Layer *to) {
         ghost->cols = card->cols;
         ghost->rows = card->rows;
         ghost->dragging = TRUE;
-        gtk_widget_set_size_request(ghost->area, card->cols * PITCH - GAP + 2 * PAD, card->rows * PITCH - GAP + 2 * PAD);
+        card_size(ghost, card->cols, card->rows);
         drag_ghost = ghost;
         drag_source = card;
         card->away = TRUE;
@@ -1008,6 +1289,26 @@ static Card *shown_on(Card *card, Layer *to) {
 
 static gboolean card_motion(GtkWidget *area, GdkEventMotion *event, gpointer data) {
     Card *card = data;
+    if (card->pressed && card->resizing) {
+        double dx = event->x_root - card->press_x, dy = event->y_root - card->press_y;
+        if (!card->sizing && !locked() && dx * dx + dy * dy > DRAG_SLOP * DRAG_SLOP) {
+            card->sizing = TRUE;
+            card->hover = -1;
+            if (card->glide_tick) {
+                gtk_widget_remove_tick_callback(card->area, card->glide_tick);
+                card->glide_tick = 0;
+            }
+            gtk_widget_queue_draw(area);
+        }
+        if (card->sizing) {
+            int px, py;
+            GdkRectangle bounds;
+            pointer_in_layout(card, event->x_root, event->y_root, &px, &py);
+            gdk_monitor_get_geometry(card->layer->monitor, &bounds);
+            resize_to(card, px - bounds.x, py - bounds.y);
+        }
+        return TRUE;
+    }
     if (card->pressed) {
         double dx = event->x_root - card->press_x, dy = event->y_root - card->press_y;
         if (!card->dragging && !locked() && dx * dx + dy * dy > DRAG_SLOP * DRAG_SLOP) {
@@ -1032,26 +1333,40 @@ static gboolean card_motion(GtkWidget *area, GdkEventMotion *event, gpointer dat
             int width = card->cols * PITCH - GAP, height = card->rows * PITCH - GAP;
             move_card(shown, CLAMP(px - bounds.x - card->grab_x, 0, MAX(0, bounds.width - width)),
                       CLAMP(py - bounds.y - card->grab_y, BAR, MAX(BAR, bounds.height - height)));
+            guide_follow(shown);
         }
         return TRUE;
     }
-    int hover = inside_card(card, event->x, event->y) ? item_at(card, event->x, event->y) : -1;
-    if (hover != card->hover) {
+    int edge = edge_at(card, event->x, event->y);
+    int hover = !edge && inside_card(card, event->x, event->y) ? item_at(card, event->x, event->y) : -1;
+    if (edge != card->edge || hover != card->hover) {
+        if (hover != card->hover) gtk_widget_queue_draw(area);
+        card->edge = edge;
         card->hover = hover;
-        set_hand(card, hover >= 0);
-        gtk_widget_queue_draw(area);
+        if (edge) set_cursor(card, edge_cursor(edge));
+        else set_hand(card, hover >= 0);
     }
     return FALSE;
 }
 
 static gboolean card_release(GtkWidget *area, GdkEventButton *event, gpointer data) {
     Card *card = data;
+    (void)area;
     if (event->button != GDK_BUTTON_PRIMARY || !card->pressed) return FALSE;
     card->pressed = FALSE;
+    if (card->resizing) {
+        gboolean sized = card->sizing;
+        card->sizing = FALSE;
+        if (sized) {
+            finish_resize(card); /* may free card */
+        } else {
+            card->resizing = 0;
+            set_cursor(card, edge_cursor(card->edge));
+        }
+        return TRUE;
+    }
     if (card->dragging) {
-        card->dragging = FALSE;
-        gtk_widget_queue_draw(area);
-        drop(card);
+        drop(card); /* may free card */
         return TRUE;
     }
     Widget *w = widget_by_key(card->key);
@@ -1063,10 +1378,11 @@ static gboolean card_release(GtkWidget *area, GdkEventButton *event, gpointer da
 static gboolean card_leave(GtkWidget *area, GdkEventCrossing *event, gpointer data) {
     (void)event;
     Card *card = data;
-    if (card->hover >= 0 && !card->pressed) {
+    if ((card->hover >= 0 || card->edge) && !card->pressed) {
+        if (card->hover >= 0) gtk_widget_queue_draw(area);
         card->hover = -1;
+        card->edge = 0;
         set_hand(card, FALSE);
-        gtk_widget_queue_draw(area);
     }
     return FALSE;
 }
@@ -1091,8 +1407,7 @@ static void menu_edit(GtkMenuItem *entry, gpointer data) {
     run_command(command, GTK_WIDGET(entry));
 }
 
-static void menu_size(GtkMenuItem *entry, gpointer data) {
-    const char *key = g_object_get_data(G_OBJECT(entry), "widget-key");
+static void store_size(const char *key, const char *size) {
     g_autoptr(GVariant) old = g_settings_get_value(settings, "sizes");
     GVariantBuilder map;
     g_variant_builder_init(&map, G_VARIANT_TYPE("a{ss}"));
@@ -1101,8 +1416,12 @@ static void menu_size(GtkMenuItem *entry, gpointer data) {
     g_variant_iter_init(&iter, old);
     while (g_variant_iter_next(&iter, "{&s&s}", &k, &v))
         if (!g_str_equal(k, key)) g_variant_builder_add(&map, "{ss}", k, v);
-    g_variant_builder_add(&map, "{ss}", key, (const char *)data);
+    g_variant_builder_add(&map, "{ss}", key, size);
     g_settings_set_value(settings, "sizes", g_variant_builder_end(&map));
+}
+
+static void menu_size(GtkMenuItem *entry, gpointer data) {
+    store_size(g_object_get_data(G_OBJECT(entry), "widget-key"), data);
 }
 
 static void menu_remove(GtkMenuItem *entry, gpointer data) {
@@ -1200,21 +1519,12 @@ static void card_free(gpointer data) {
     g_free(card);
 }
 
-static gboolean motion_enabled(void) {
-    gboolean enabled = TRUE;
-    g_object_get(gtk_settings_get_default(), "gtk-enable-animations", &enabled, NULL);
-    return enabled;
-}
-
-#define GLIDE_MS 260.0
-static gboolean glide_step(GtkWidget *area, GdkFrameClock *clock, gpointer data) {
-    (void)area; (void)clock;
+static gboolean glide_step(GtkWidget *area, double eased, gpointer data) {
+    (void)area;
     Card *card = data;
-    double t = MIN(1, (g_get_monotonic_time() - card->glide_start) / (GLIDE_MS * 1000));
-    double eased = 1 - pow(1 - t, 3);
     move_card(card, (int)lround(card->from_x + (card->to_x - card->from_x) * eased),
               (int)lround(card->from_y + (card->to_y - card->from_y) * eased));
-    if (t < 1) return G_SOURCE_CONTINUE;
+    if (eased < 1) return G_SOURCE_CONTINUE;
     card->glide_tick = 0;
     return G_SOURCE_REMOVE;
 }
@@ -1242,25 +1552,23 @@ static Card *card_new(Layer *layer, const char *key) {
 }
 
 static void card_place(Card *card, int cols, int rows, int x, int y, gboolean fresh) {
-    gboolean resized = card->cols != cols || card->rows != rows;
+    if (card->resizing) return; /* the pointer holds its size */
+    int want_w = cols * PITCH - GAP + 2 * PAD, want_h = rows * PITCH - GAP + 2 * PAD, have_w, have_h;
+    gtk_widget_get_size_request(card->area, &have_w, &have_h);
+    /* A new spacing changes the size of a card in pixels, not in cells. */
+    gboolean resized = card->cols != cols || card->rows != rows || have_w != want_w || have_h != want_h;
     card->cols = cols;
     card->rows = rows;
-    if (resized) gtk_widget_set_size_request(card->area, cols * PITCH - GAP + 2 * PAD, rows * PITCH - GAP + 2 * PAD);
+    if (resized) card_size(card, cols, rows);
     if (card->dragging) return;
     if (card->to_x == x && card->to_y == y && !fresh && !resized && (card->glide_tick || (card->x == x && card->y == y)))
         return;
     card->to_x = x;
     card->to_y = y;
-    if (fresh || resized || !motion_enabled() || !gtk_widget_get_mapped(card->area)) {
-        if (card->glide_tick) gtk_widget_remove_tick_callback(card->area, card->glide_tick);
-        card->glide_tick = 0;
-        move_card(card, x, y);
-        return;
-    }
     card->from_x = card->x;
     card->from_y = card->y;
-    card->glide_start = g_get_monotonic_time();
-    if (!card->glide_tick) card->glide_tick = gtk_widget_add_tick_callback(card->area, glide_step, card, NULL);
+    guint ms = fresh || resized || !gtk_widget_get_mapped(card->area) ? 0 : 260;
+    fg_animate(card->area, &card->glide_tick, ms, FG_OUT_CUBIC, FALSE, glide_step, card);
 }
 
 static Layer *layer_for_connector(const char *connector) {
@@ -1302,6 +1610,8 @@ static gint by_provider(gconstpointer a, gconstpointer b) {
 
 static void relayout(void) {
     if (!ready || !layers || !settings) return;
+    static const int gaps[] = {8, 16, 24};
+    if (has_key("spacing")) gap = gaps[CLAMP(g_settings_get_enum(settings, "spacing"), 0, 2)];
     GArray *slots = g_array_new(FALSE, TRUE, sizeof(Slot));
     GPtrArray *providers = g_ptr_array_new();
     GHashTableIter it; gpointer key, value;
@@ -1423,6 +1733,8 @@ void fg_desktop_widgets_attach(GdkMonitor *monitor, GtkWidget *background) {
     l->fixed = gtk_fixed_new();
     l->cards = g_hash_table_new_full(g_str_hash, g_str_equal, NULL, card_free);
     gtk_container_add(GTK_CONTAINER(background), l->fixed);
+    /* The fixed draws before the cards in it, so the guide lies under them. */
+    g_signal_connect(l->fixed, "draw", G_CALLBACK(draw_guide), l);
     gtk_widget_show(l->fixed);
     g_signal_connect(monitor, "notify::geometry", G_CALLBACK(monitor_changed), NULL);
     g_ptr_array_add(layers, l);
@@ -1434,6 +1746,7 @@ void fg_desktop_widgets_detach(GdkMonitor *monitor) {
         Layer *l = g_ptr_array_index(layers, i);
         if (l->monitor != monitor) continue;
         g_signal_handlers_disconnect_by_func(monitor, monitor_changed, NULL);
+        g_signal_handlers_disconnect_by_func(l->fixed, draw_guide, l);
         g_hash_table_unref(l->cards);
         g_object_unref(l->monitor);
         g_ptr_array_remove_index(layers, i);

@@ -148,9 +148,10 @@ static void plugin_signal(GDBusConnection *connection, const char *sender, const
         if (!ok && *message) fg_error(message);
     }
     if (fg_settings_page != ACCOUNTS) return;
-    /* Do not rebuild under someone typing a name or email; the next change or visit picks it up. */
+    /* Do not rebuild under someone typing a name, an email or a list of repositories; the next change or
+     * visit picks it up. */
     GtkWidget *focus = fg_settings_window ? gtk_window_get_focus(fg_settings_window) : NULL;
-    if (!(focus && GTK_IS_ENTRY(focus) && g_object_get_data(G_OBJECT(focus), "fg-account"))) fg_refresh_later();
+    if (!(focus && GTK_IS_ENTRY(focus) && gtk_widget_has_focus(focus))) fg_refresh_later();
 }
 
 static void plugins_changed(GDBusConnection *connection, const char *sender, const char *path,
@@ -698,6 +699,11 @@ void fg_accounts_page(GtkWidget *body, gboolean indexing) {
                "github.com follows the account you pick, through GitHub's own account switcher. Turn off to remove "
                "it again. Firefox: see /usr/share/stillo/browser/github-accounts.", follows);
     }
+
+    /* The plugin's own settings (notifications and the desktop widget), declared in its manifest and grouped
+     * there; the browser switch already has its row above. */
+    static const char *const shown_above[] = {"browser-switch", NULL};
+    fg_plugin_settings(body, "org.stillo.GitHubAccounts", shown_above);
 
     g_variant_unref(accounts);
     g_variant_unref(reply);

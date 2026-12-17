@@ -10,7 +10,7 @@ foreach xml : ['wlr-screencopy-unstable-v1.xml', '../wayland/stillo-window-list-
                                   command: [shot_scanner, 'private-code', '@INPUT@', '@OUTPUT@'])
 endforeach
 executable('stillo-screenshot', ['main.c', 'capture.c', 'overlay.c', 'output.c', 'editor.c', 'record.c'] + shot_protocols,
-  dependencies: [dependency('gtk+-3.0'), dependency('gtk+-wayland-3.0'), dependency('gtk+-x11-3.0'),
+  dependencies: [motion_dep, dependency('gtk+-wayland-3.0'), dependency('gtk+-x11-3.0'),
                  dependency('gtk-layer-shell-0', version: '>=0.6'), dependency('wayland-client'),
                  dependency('cairo-xlib'), dependency('x11'),
                  meson.get_compiler('c').find_library('m', required: false)],

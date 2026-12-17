@@ -461,6 +461,86 @@ static void run_doctor(GtkButton *b, gpointer data) {
     call(request("vm_doctor"), 120000, doctor_done, NULL);
 }
 
+/* ---- stillo-flint-setup: the one-click fix for what flint doctor reports ---- */
+
+static gboolean fixing;
+static char *fix_error; /* the end of stillo-flint-setup's output when it failed */
+#define FLINT_POLICY "/srv/stillo/flint/home/config/config.yaml"
+
+static void fix_done(GObject *source, GAsyncResult *res, gpointer data) {
+    (void)data;
+    GSubprocess *p = G_SUBPROCESS(source);
+    char *out = NULL;
+    GError *error = NULL;
+    g_subprocess_communicate_utf8_finish(p, res, &out, NULL, &error);
+    fixing = FALSE;
+    g_clear_pointer(&fix_error, g_free);
+    if (error) {
+        fix_error = g_strdup(error->message);
+        g_error_free(error);
+    } else if (!g_subprocess_get_successful(p)) {
+        /* Its last few lines say what went wrong (or what doctor still reports). */
+        char **lines = g_strsplit(out ? g_strstrip(out) : "", "\n", -1);
+        guint n = g_strv_length(lines), from = n > 4 ? n - 4 : 0;
+        fix_error = g_strjoinv("\n", lines + from);
+        g_strfreev(lines);
+    }
+    g_free(out);
+    g_object_unref(p);
+    run_doctor(NULL, NULL);
+}
+
+static void fix_clicked(GtkButton *b, gpointer data) {
+    (void)b, (void)data;
+    GError *error = NULL;
+    /* It asks for the administrator password itself (pkexec) for its one storage step. */
+    GSubprocess *p = g_subprocess_new(G_SUBPROCESS_FLAGS_STDOUT_PIPE | G_SUBPROCESS_FLAGS_STDERR_MERGE, &error,
+                                      "stillo-flint-setup", "all", NULL);
+    if (!p) {
+        fg_error(error->message);
+        g_error_free(error);
+        return;
+    }
+    fixing = TRUE;
+    fg_rebuild();
+    g_subprocess_communicate_utf8_async(p, NULL, NULL, fix_done, NULL);
+}
+
+static gboolean rerun_doctor(gpointer data) {
+    (void)data;
+    run_doctor(NULL, NULL);
+    return G_SOURCE_REMOVE;
+}
+
+static gboolean flint_network_granted(void) {
+    char *text = NULL;
+    gboolean on = g_file_get_contents(FLINT_POLICY, &text, NULL, NULL) &&
+                  (g_str_has_prefix(text, "allowUnrestrictedNetwork: true") ||
+                   strstr(text, "\nallowUnrestrictedNetwork: true") != NULL);
+    g_free(text);
+    return on;
+}
+
+static gboolean network_toggled(GtkSwitch *sw, gboolean on, gpointer data) {
+    (void)data;
+    char *out = NULL;
+    int status = 0;
+    const char *argv[] = {"stillo-flint-setup", "network", on ? "on" : "off", NULL};
+    GError *error = NULL;
+    if (!g_spawn_sync(NULL, (char **)argv, NULL, G_SPAWN_SEARCH_PATH | G_SPAWN_STDERR_TO_DEV_NULL, NULL, NULL, &out,
+                      NULL, &status, &error) ||
+        !g_spawn_check_wait_status(status, NULL)) {
+        fg_error(error ? error->message : "Could not change the network setting. Set up the agent's computer first.");
+        g_clear_error(&error);
+        g_free(out);
+        return TRUE; /* keep the switch where it was */
+    }
+    g_free(out);
+    gtk_switch_set_state(sw, on);
+    g_idle_add(rerun_doctor, NULL); /* network-policy changes with it; not from inside the switch's own signal */
+    return TRUE;
+}
+
 static void open_state_file(GtkButton *b, gpointer name) {
     (void)b;
     g_autofree char *path = g_build_filename(g_get_user_state_dir(), "stillo", "agent", name, NULL);
@@ -707,6 +787,31 @@ static void vm_page(GtkWidget *body) {
                         NULL, FALSE);
         }
     }
+    char *setup = g_find_program_in_path("stillo-flint-setup");
+    if (setup) {
+        gboolean failing = FALSE;
+        if (doctor_node && JSON_NODE_HOLDS_ARRAY(doctor_node)) {
+            JsonArray *checks = json_node_get_array(doctor_node);
+            for (guint i = 0; i < json_array_get_length(checks); i++)
+                if (g_strcmp0(str(json_array_get_object_element(checks, i), "status"), "ok") != 0) failing = TRUE;
+        }
+        if (fixing) {
+            GtkWidget *spin = gtk_spinner_new();
+            gtk_spinner_start(GTK_SPINNER(spin));
+            fg_row(c, "Setting up…", "Downloading and checking Firecracker, then running flint doctor", spin);
+        } else if (failing || !doctor_node) {
+            fg_row(c, "Fix automatically",
+                   "Caps its memory (5 GB, no swap) and CPU, creates a 12 GB storage file (asks for your password once) "
+                   "and installs a checked Firecracker. Internet access stays off.",
+                   button("Set Up", G_CALLBACK(fix_clicked), NULL, TRUE));
+        } else {
+            /* Doctor passes, but setup also fetches what the VM is built from (and future setup steps). */
+            fg_row(c, "Setup", "Checks every step again and adds anything missing, such as the VM's base image",
+                   button("Run Setup Again", G_CALLBACK(fix_clicked), NULL, FALSE));
+        }
+        if (fix_error) fg_row(c, "Setup did not finish", fix_error, NULL);
+        g_free(setup);
+    }
     fg_row(c, "Check again", NULL, button("Run flint doctor", G_CALLBACK(run_doctor), NULL, FALSE));
     GtkWidget *s = fg_group(body, "Machine");
     GtkWidget *name = gtk_entry_new();
@@ -717,6 +822,15 @@ static void vm_page(GtkWidget *body) {
     gtk_entry_set_width_chars(GTK_ENTRY(path), 30);
     g_settings_bind(prefs(), "flint-binary", path, "text", G_SETTINGS_BIND_DEFAULT);
     fg_row(s, "flint program", NULL, path);
+    if (g_file_test(FLINT_POLICY, G_FILE_TEST_EXISTS)) {
+        GtkWidget *net = gtk_switch_new();
+        gtk_switch_set_active(GTK_SWITCH(net), flint_network_granted());
+        g_signal_connect(net, "state-set", G_CALLBACK(network_toggled), NULL);
+        fg_row(s, "Internet and network access",
+               "Lets the agent's computer reach the Internet, your local network and this computer's network "
+               "services. Off until you turn it on.",
+               net);
+    }
     fg_row(s, "Screen width", NULL, bound_spin("vm-width", 800, 3840, 16));
     fg_row(s, "Screen height", NULL, bound_spin("vm-height", 600, 2160, 16));
 }

@@ -11,12 +11,13 @@
  *   ( plugin pills, such as Keep Awake or an account switcher, with their own submenus )
  *
  * Submenus slide open under their row. Network, sound and Bluetooth live in their own files; this file owns
- * the window, the layout and the small built-in toggles (power mode, battery, brightness, Night Light, dark
- * style, Do Not Disturb, screenshots, session actions).
+ * the window, the layout and the small built-in toggles (power mode, brightness, Night Light, dark
+ * style, Do Not Disturb, screenshots, session actions). The battery lives in status-battery.c.
  *
  * Wayland: an overlay layer surface over the output's free area, so a click outside closes it. Xorg: a popup
  * under the pill with a pointer and keyboard grab, as the notification center does. */
 #define _GNU_SOURCE
+#include "panel-motion.h"
 #include "status.h"
 #include <gdk/gdkx.h>
 #include <gtk-layer-shell.h>
@@ -29,8 +30,6 @@
 #define DUNST "org.freedesktop.Notifications"
 #define DUNST_PATH "/org/freedesktop/Notifications"
 #define DUNST_CMD "org.dunstproject.cmd0"
-#define UPOWER "org.freedesktop.UPower"
-#define DISPLAY_DEVICE "/org/freedesktop/UPower/devices/DisplayDevice"
 
 struct Expander {
     char *title, *icon;
@@ -52,10 +51,8 @@ static GDBusConnection *session_bus, *system_bus;
 static GtkWidget *window, *holder, *face, *grid, *opener;
 static FgOutsideCatcher *catcher; /* clicks on the other outputs close the panel */
 static GdkMonitor *panel_monitor;
-static gboolean flat, closing;
-static double visible, from;
-static gint64 motion_start, motion_length;
-static guint tick;
+static gboolean flat;
+static FgPanelMotion panel_slide;
 
 static void relayout(void);
 static void sync_open(void);
@@ -442,9 +439,6 @@ static void relayout(void) {
 
 /* ---- The bar's status pill ---- */
 
-static char *battery_icon_name, *battery_text;
-static gboolean battery_present;
-
 static void sync_bars(void) {
     for (guint i = 0; bars && i < bars->len; i++) {
         GtkWidget *button = g_ptr_array_index(bars, i);
@@ -453,16 +447,24 @@ static void sync_bars(void) {
             {"fg-vpn", status_network_vpn() ? "network-vpn-symbolic" : NULL},
             {"fg-bt", status_bluetooth_icon()},
             {"fg-sound", status_sound_icon()},
-            {"fg-battery", battery_present ? battery_icon_name : NULL},
         };
         for (size_t s = 0; s < G_N_ELEMENTS(slots); s++) {
             GtkWidget *image = g_object_get_data(G_OBJECT(button), slots[s].key);
             if (slots[s].icon) gtk_image_set_from_icon_name(GTK_IMAGE(image), slots[s].icon, GTK_ICON_SIZE_BUTTON);
             gtk_widget_set_visible(image, slots[s].icon != NULL);
         }
+        GtkWidget *glyph = g_object_get_data(G_OBJECT(button), "fg-battery");
         GtkWidget *percent = g_object_get_data(G_OBJECT(button), "fg-percent");
-        gtk_label_set_text(GTK_LABEL(percent), battery_text ? battery_text : "");
-        gtk_widget_set_visible(percent, battery_present && battery_text);
+        gboolean battery = status_battery_present();
+        g_autofree char *level = g_strdup_printf("%.0f%%", status_battery_percent());
+        gtk_label_set_text(GTK_LABEL(percent), level);
+        gtk_widget_set_visible(percent, battery && status_battery_show_percentage());
+        gtk_widget_set_visible(glyph, battery);
+        g_autofree char *summary = status_battery_summary();
+        g_autofree char *tip = summary ? g_strdup_printf("Battery %s", summary) : NULL;
+        gtk_widget_set_tooltip_text(glyph, tip);
+        gtk_widget_set_tooltip_text(percent, tip);
+        if (tip) atk_object_set_name(gtk_widget_get_accessible(glyph), tip);
     }
 }
 
@@ -492,9 +494,6 @@ void status_changed(void) {
 
 static GPtrArray *profiles;      /* char *, as power-profiles-daemon lists them */
 static char *profile, *profile_service, *profile_path;
-static double battery_percent;
-static guint32 battery_state;
-static gint64 battery_seconds;
 static Pill power_pill = {.id = "power-mode"};
 
 static const char *profile_label(const char *id) {
@@ -507,44 +506,6 @@ static const char *profile_icon(const char *id) {
     if (g_strcmp0(id, "performance") == 0) return "power-profile-performance-symbolic";
     if (g_strcmp0(id, "power-saver") == 0) return "power-profile-power-saver-symbolic";
     return "power-profile-balanced-symbolic";
-}
-
-static void read_battery(GVariant *props) {
-    gboolean present = FALSE;
-    guint32 kind = 0;
-    g_variant_lookup(props, "IsPresent", "b", &present);
-    g_variant_lookup(props, "Type", "u", &kind);
-    g_variant_lookup(props, "Percentage", "d", &battery_percent);
-    g_variant_lookup(props, "State", "u", &battery_state);
-    gint64 empty = 0, full = 0;
-    g_variant_lookup(props, "TimeToEmpty", "x", &empty);
-    g_variant_lookup(props, "TimeToFull", "x", &full);
-    battery_seconds = battery_state == 1 ? full : empty;
-    battery_present = present && kind == 2; /* 2: a battery, not a UPS or the line */
-    g_free(battery_icon_name);
-    const char *icon = NULL;
-    if (g_variant_lookup(props, "IconName", "&s", &icon) && *icon) battery_icon_name = g_strdup(icon);
-    else battery_icon_name = g_strdup_printf("battery-level-%d%s-symbolic", (int)(battery_percent / 10) * 10,
-                                             battery_state == 1 ? "-charging" : "");
-    g_free(battery_text);
-    battery_text = g_strdup_printf("%.0f%%", battery_percent);
-}
-
-static void battery_ready(GObject *source, GAsyncResult *result, gpointer data) {
-    (void)data;
-    GVariant *reply = g_dbus_connection_call_finish(G_DBUS_CONNECTION(source), result, NULL);
-    if (!reply) return;
-    GVariant *props = g_variant_get_child_value(reply, 0);
-    read_battery(props);
-    g_variant_unref(props);
-    g_variant_unref(reply);
-    status_changed();
-}
-
-static void fetch_battery(void) {
-    g_dbus_connection_call(system_bus, UPOWER, DISPLAY_DEVICE, "org.freedesktop.DBus.Properties", "GetAll",
-        g_variant_new("(s)", "org.freedesktop.UPower.Device"), G_VARIANT_TYPE("(a{sv})"),
-        G_DBUS_CALL_FLAGS_NO_AUTO_START, 2000, NULL, battery_ready, NULL);
 }
 
 static void profiles_ready(GObject *source, GAsyncResult *result, gpointer data) {
@@ -594,9 +555,8 @@ static void fetch_profiles(void) {
 
 static void system_props_changed(GDBusConnection *connection, const char *sender, const char *path,
                                  const char *iface, const char *signal, GVariant *params, gpointer data) {
-    (void)connection; (void)sender; (void)iface; (void)signal; (void)params; (void)data;
-    if (g_str_equal(path, DISPLAY_DEVICE)) fetch_battery();
-    else fetch_profiles();
+    (void)connection; (void)sender; (void)path; (void)iface; (void)signal; (void)params; (void)data;
+    fetch_profiles();
 }
 
 static void power_sync(Pill *pill) {
@@ -643,12 +603,6 @@ static void menu_note(GtkWidget *box, const char *text) {
     gtk_box_pack_start(GTK_BOX(box), note, FALSE, FALSE, 0);
 }
 
-static char *duration(gint64 seconds) {
-    int minutes = (int)(seconds / 60);
-    if (minutes < 60) return g_strdup_printf("%d min", minutes);
-    return g_strdup_printf("%d h %02d min", minutes / 60, minutes % 60);
-}
-
 static void power_menu(GtkWidget *box, gpointer data) {
     (void)data;
     static const char *order[] = {"performance", "balanced", "power-saver"};
@@ -674,17 +628,13 @@ static void power_menu(GtkWidget *box, gpointer data) {
         g_signal_connect(row, "clicked", G_CALLBACK(choose_profile), (gpointer)order[i]);
     }
     if (profile_error) menu_note(box, profile_error);
-    if (battery_present) {
+    if (status_battery_present()) {
         status_menu_separator(box);
-        g_autofree char *level = g_strdup_printf("%.0f%%", battery_percent);
+        g_autofree char *level = g_strdup_printf("%.0f%%", status_battery_percent());
         status_menu_info(box, "Battery", level);
-        const char *state = battery_state == 1 ? "Charging" : battery_state == 2 ? "On battery"
-                          : battery_state == 4 ? "Fully charged" : "Plugged in";
-        status_menu_info(box, "State", state);
-        if (battery_seconds > 0) {
-            g_autofree char *left = duration(battery_seconds);
-            status_menu_info(box, battery_state == 1 ? "Until full" : "Remaining", left);
-        }
+        status_menu_info(box, "State", status_battery_state_text());
+        g_autofree char *left = status_battery_time_text();
+        if (left) status_menu_info(box, status_battery_charging() ? "Until full" : "Remaining", left);
     }
     status_menu_settings(box, "Power Settings", "power");
 }
@@ -1133,15 +1083,14 @@ static GtkWidget *header(void) {
     GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
     status_style(row, "fg-qs-header");
     gtk_box_pack_start(GTK_BOX(wrap), row, FALSE, FALSE, 0);
-    if (battery_present) {
-        GtkWidget *chip = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+    if (status_battery_present()) {
+        GtkWidget *chip = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 7);
         status_style(chip, "fg-qs-chip");
-        gtk_box_pack_start(GTK_BOX(chip), image_new(battery_icon_name, 16), FALSE, FALSE, 0);
-        g_autofree char *text = NULL;
-        if (battery_seconds > 0 && battery_state != 4) {
-            g_autofree char *left = duration(battery_seconds);
-            text = g_strdup_printf("%.0f%%  ·  %s", battery_percent, left);
-        } else text = g_strdup_printf("%.0f%%", battery_percent);
+        gtk_box_pack_start(GTK_BOX(chip), status_battery_glyph_new(), FALSE, FALSE, 0);
+        g_autofree char *left = status_battery_time_text();
+        g_autofree char *text = left ? g_strdup_printf("%.0f%%  ·  %s", status_battery_percent(), left)
+                                     : g_strdup_printf("%.0f%%  ·  %s", status_battery_percent(),
+                                                       status_battery_state_text());
         gtk_box_pack_start(GTK_BOX(chip), gtk_label_new(text), FALSE, FALSE, 0);
         gtk_widget_set_valign(chip, GTK_ALIGN_CENTER);
         g_autofree char *name = g_strdup_printf("Battery %s", text);
@@ -1197,54 +1146,14 @@ static void sync_open(void) {
     if (current && current->content && !status_menu_typing()) fill(current);
 }
 
-static void place_face(void) {
-    int offset = flat ? 0 : (int)((1.0 - visible) * 14 + 0.5);
-    gtk_widget_set_margin_top(face, (flat ? 0 : 14) - offset);
-    gtk_widget_set_margin_bottom(face, (flat ? 0 : SHADOW) + offset);
-    gtk_widget_set_opacity(face, flat ? 1.0 : visible);
-}
-
-static gboolean motion_frame(GtkWidget *widget, GdkFrameClock *clock, gpointer data) {
-    (void)widget; (void)data;
-    gint64 now = gdk_frame_clock_get_frame_time(clock);
-    if (!motion_start) motion_start = now;
-    double t = CLAMP((double)(now - motion_start) / motion_length, 0, 1);
-    double ease = closing ? t * t * t : 1 - (1 - t) * (1 - t) * (1 - t);
-    visible = from + ((closing ? 0.0 : 1.0) - from) * ease;
-    place_face();
-    if (t < 1) return G_SOURCE_CONTINUE;
-    tick = 0;
-    if (closing) gtk_widget_destroy(window);
-    return G_SOURCE_REMOVE;
-}
-
-static void animate(gboolean open) {
-    closing = !open;
-    gboolean enabled = TRUE;
-    g_object_get(gtk_widget_get_settings(window), "gtk-enable-animations", &enabled, NULL);
-    from = visible;
-    motion_start = 0;
-    motion_length = (gint64)((open ? 240000 : 160000) * (open ? 1 - from : from));
-    if (!enabled || flat || motion_length < 1000) {
-        if (tick) gtk_widget_remove_tick_callback(window, tick);
-        tick = 0;
-        visible = open;
-        place_face();
-        if (!open) gtk_widget_destroy(window);
-        return;
-    }
-    place_face();
-    if (!tick) tick = gtk_widget_add_tick_callback(window, motion_frame, NULL, NULL);
-}
-
 void status_close(void) {
-    if (!window || closing) return;
+    if (!window || panel_slide.closing) return;
     g_clear_pointer(&catcher, fg_outside_catcher_free);
     if (x11) {
         gdk_seat_ungrab(gdk_display_get_default_seat(gtk_widget_get_display(window)));
         gtk_grab_remove(window);
     } else gtk_layer_set_keyboard_mode(GTK_WINDOW(window), GTK_LAYER_SHELL_KEYBOARD_MODE_NONE);
-    animate(FALSE);
+    fg_panel_motion_set_open(&panel_slide, window, FALSE);
 }
 
 void fg_status_panel_close(void) {
@@ -1260,9 +1169,7 @@ static void panel_destroyed(GtkWidget *widget, gpointer data) {
     current = NULL;
     g_ptr_array_set_size(expanders, 0);
     panel_monitor = NULL;
-    tick = 0;
-    closing = FALSE;
-    visible = 0;
+    panel_slide = (FgPanelMotion){0};
 }
 
 static gboolean outside_press(GtkWidget *widget, GdkEventButton *event, gpointer data) {
@@ -1400,9 +1307,7 @@ static void open_panel(GtkWidget *button, GdkMonitor *monitor) {
     }
     relayout();
 
-    visible = 0;
-    closing = FALSE;
-    place_face();
+    fg_panel_motion_init(&panel_slide, face, flat ? 0 : SHADOW);
     if (x11) {
         int width = WIDTH + (flat ? 0 : 2 * SHADOW);
         gtk_window_move(GTK_WINDOW(window), area.x + area.width - width - (flat ? 8 : 0),
@@ -1414,12 +1319,12 @@ static void open_panel(GtkWidget *button, GdkMonitor *monitor) {
     gtk_widget_show_all(window);
     if (!x11) catcher = fg_outside_catcher_new(monitor, status_close);
     gtk_window_set_focus(GTK_WINDOW(window), NULL);
-    animate(TRUE);
+    fg_panel_motion_set_open(&panel_slide, window, TRUE);
 }
 
 static void status_clicked(GtkButton *button, gpointer data) {
     GdkMonitor *monitor = data;
-    if (window && !closing) {
+    if (window && !panel_slide.closing) {
         status_close();
         return;
     }
@@ -1429,7 +1334,7 @@ static void status_clicked(GtkButton *button, gpointer data) {
                 gtk_layer_set_keyboard_mode(GTK_WINDOW(window), GTK_LAYER_SHELL_KEYBOARD_MODE_EXCLUSIVE);
                 if (!catcher) catcher = fg_outside_catcher_new(monitor, status_close);
             } else grab_pointer(window, NULL, NULL);
-            animate(TRUE);
+            fg_panel_motion_set_open(&panel_slide, window, TRUE);
             return;
         }
         gtk_widget_destroy(window);
@@ -1439,7 +1344,7 @@ static void status_clicked(GtkButton *button, gpointer data) {
 
 static gboolean status_scrolled(GtkWidget *widget, GdkEventScroll *event, gpointer data);
 
-static const char stylesheet[] =
+const char fg_status_css[] =
     /* The bar's pill of status icons. */
     ".fg-surface button.fg-qs-status {padding:2px 10px; border-radius:10px;}"
     ".fg-surface button.fg-qs-status.open {background:alpha(@stillo_ink,0.14);}"
@@ -1541,15 +1446,6 @@ static void init(void) {
     plugin_pills = g_ptr_array_new_with_free_func(pill_free);
     session_bus = g_bus_get_sync(G_BUS_TYPE_SESSION, NULL, NULL);
     system_bus = g_bus_get_sync(G_BUS_TYPE_SYSTEM, NULL, NULL);
-    GtkCssProvider *css = gtk_css_provider_new();
-    GError *error = NULL;
-    if (!gtk_css_provider_load_from_data(css, stylesheet, -1, &error)) {
-        g_printerr("Stillo quick settings style: %s\n", error->message);
-        g_clear_error(&error);
-    }
-    gtk_style_context_add_provider_for_screen(gdk_screen_get_default(), GTK_STYLE_PROVIDER(css),
-                                               GTK_STYLE_PROVIDER_PRIORITY_APPLICATION + 1);
-    g_object_unref(css);
 
     GSettingsSchemaSource *source = g_settings_schema_source_get_default();
     GSettingsSchema *schema = source ? g_settings_schema_source_lookup(source, "org.stillo.desktop", TRUE) : NULL;
@@ -1584,16 +1480,14 @@ static void init(void) {
     dnd_pill.toggle = dnd_toggle;
     status_pill_register(&dnd_pill);
     status_sound_init();
+    status_battery_init();
     find_backlight();
 
     if (system_bus) {
-        g_dbus_connection_signal_subscribe(system_bus, UPOWER, "org.freedesktop.DBus.Properties",
-            "PropertiesChanged", DISPLAY_DEVICE, NULL, G_DBUS_SIGNAL_FLAGS_NONE, system_props_changed, NULL, NULL);
         g_dbus_connection_signal_subscribe(system_bus, NULL, "org.freedesktop.DBus.Properties", "PropertiesChanged",
             "/org/freedesktop/UPower/PowerProfiles", NULL, G_DBUS_SIGNAL_FLAGS_NONE, system_props_changed, NULL, NULL);
         g_dbus_connection_signal_subscribe(system_bus, NULL, "org.freedesktop.DBus.Properties", "PropertiesChanged",
             "/net/hadess/PowerProfiles", NULL, G_DBUS_SIGNAL_FLAGS_NONE, system_props_changed, NULL, NULL);
-        fetch_battery();
         fetch_profiles();
     }
     if (session_bus) {
@@ -1615,20 +1509,25 @@ GtkWidget *fg_status_button_new(GdkMonitor *monitor) {
     atk_object_set_name(gtk_widget_get_accessible(button), "Quick settings");
     GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
     gtk_container_add(GTK_CONTAINER(button), row);
-    const char *keys[] = {"fg-net", "fg-vpn", "fg-bt", "fg-sound", "fg-battery"};
+    const char *keys[] = {"fg-net", "fg-vpn", "fg-bt", "fg-sound"};
     for (size_t i = 0; i < G_N_ELEMENTS(keys); i++) {
         GtkWidget *image = image_new("image-missing", 16);
         gtk_widget_set_no_show_all(image, TRUE);
         gtk_box_pack_start(GTK_BOX(row), image, FALSE, FALSE, 0);
         g_object_set_data(G_OBJECT(button), keys[i], image);
-        if (g_str_equal(keys[i], "fg-battery")) {
-            GtkWidget *percent = gtk_label_new(NULL);
-            status_style(percent, "fg-qs-percent");
-            gtk_widget_set_no_show_all(percent, TRUE);
-            gtk_box_pack_start(GTK_BOX(row), percent, FALSE, FALSE, 0);
-            g_object_set_data(G_OBJECT(button), "fg-percent", percent);
-        }
     }
+    /* The battery as on a Mac: "73%" then the drawn battery. Laptops only. */
+    GtkWidget *battery = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 5);
+    GtkWidget *percent = gtk_label_new(NULL);
+    status_style(percent, "fg-qs-percent");
+    gtk_widget_set_no_show_all(percent, TRUE);
+    gtk_box_pack_start(GTK_BOX(battery), percent, FALSE, FALSE, 0);
+    g_object_set_data(G_OBJECT(button), "fg-percent", percent);
+    GtkWidget *glyph = status_battery_glyph_new();
+    gtk_widget_set_no_show_all(glyph, TRUE);
+    gtk_box_pack_start(GTK_BOX(battery), glyph, FALSE, FALSE, 0);
+    g_object_set_data(G_OBJECT(button), "fg-battery", glyph);
+    gtk_box_pack_start(GTK_BOX(row), battery, FALSE, FALSE, 0);
     GtkWidget *power = image_new("system-shutdown-symbolic", 16);
     gtk_box_pack_start(GTK_BOX(row), power, FALSE, FALSE, 0);
     g_signal_connect(button, "clicked", G_CALLBACK(status_clicked), monitor);

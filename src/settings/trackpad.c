@@ -1,6 +1,7 @@
 // Settings > Trackpad & Mouse: pointing, scrolling and the trackpad gestures, as macOS lays out its
 // Trackpad pane. Gestures live in org.stillo.desktop; pointing in GNOME's peripherals schemas, which both
 // stillo-core backends apply to libinput devices.
+#include "../motion/animation.h"
 #include "settings.h"
 #include <math.h>
 
@@ -55,15 +56,31 @@ typedef struct {
     int fingers;          /* 0 draws the gesture's usual three, faded */
     double dx, dy;        /* direction of the swipe */
     gboolean both;        /* sideways: a two-headed arrow */
-    gint64 start;
+    double phase;
     guint tick;
 } Sketch;
 
-static gboolean sketch_tick(GtkWidget *widget, GdkFrameClock *clock, gpointer data) {
-    (void)clock;
-    (void)data;
-    gtk_widget_queue_draw(widget);
+static gboolean sketch_tick(GtkWidget *area, double progress, gpointer data) {
+    Sketch *s = data;
+    if (progress >= 1) {
+        s->phase = 0.5;
+        s->tick = 0;
+    } else {
+        /* Glide for 70% of each 1.8 s pass, then hold. A two-way swipe returns. */
+        double pass = s->both ? progress * 2 : progress;
+        double phase = fg_ease(FG_SMOOTHSTEP, fmod(pass, 1) / 0.7);
+        s->phase = pass >= 1 ? 1 - phase : phase;
+    }
+    gtk_widget_queue_draw(area);
     return G_SOURCE_CONTINUE;
+}
+
+static void reset_sketch(GtkSettings *settings, GParamSpec *property, GtkWidget *area) {
+    (void)settings;
+    (void)property;
+    Sketch *s = g_object_get_data(G_OBJECT(area), "sketch");
+    guint duration = s->fingers ? (s->both ? 3600 : 1800) : 0;
+    fg_animate(area, &s->tick, duration, FG_LINEAR, TRUE, sketch_tick, s);
 }
 
 static gboolean draw_sketch(GtkWidget *widget, cairo_t *cr, gpointer data) {
@@ -85,19 +102,7 @@ static gboolean draw_sketch(GtkWidget *widget, cairo_t *cr, gpointer data) {
     cairo_set_source_rgba(cr, ink.red, ink.green, ink.blue, 0.28);
     cairo_set_line_width(cr, 1);
     cairo_stroke(cr);
-    /* The fingers, gliding over a loop of 1.8 s unless motion is reduced. */
-    gboolean motion = TRUE;
-    g_object_get(gtk_widget_get_settings(widget), "gtk-enable-animations", &motion, NULL);
-    double phase = 0.5;
-    if (motion && s->fingers) {
-        if (!s->start)
-            s->start = g_get_monotonic_time();
-        double t = fmod((g_get_monotonic_time() - s->start) / 1.8e6, 1.0);
-        phase = t < 0.7 ? t / 0.7 : 1.0;
-        phase = phase * phase * (3 - 2 * phase);
-        if (s->both && fmod((g_get_monotonic_time() - s->start) / 1.8e6, 2.0) >= 1.0)
-            phase = 1 - phase;
-    }
+    double phase = s->phase;
     int fingers = s->fingers ? s->fingers : 3;
     double travel = (s->dy ? h : w) * 0.34, spread = s->dy ? 10 : 9;
     double cx = w / 2.0 - s->dx * travel * (phase - 0.5);
@@ -127,7 +132,9 @@ static GtkWidget *sketch_new(double dx, double dy, gboolean both) {
     gtk_widget_set_valign(area, GTK_ALIGN_CENTER);
     g_signal_connect(area, "draw", G_CALLBACK(draw_sketch), s);
     g_object_set_data_full(G_OBJECT(area), "sketch", s, sketch_gone);
-    s->tick = gtk_widget_add_tick_callback(area, sketch_tick, s, NULL);
+    s->phase = 0.5;
+    g_signal_connect_object(gtk_widget_get_settings(area), "notify::gtk-enable-animations",
+                            G_CALLBACK(reset_sketch), area, 0);
     return area;
 }
 
@@ -150,8 +157,7 @@ static void sketch_fingers(GtkComboBox *combo, gpointer data) {
     Sketch *s = g_object_get_data(G_OBJECT(data), "sketch");
     const char *id = gtk_combo_box_get_active_id(combo);
     s->fingers = id ? atoi(id) : 0;
-    s->start = 0;
-    gtk_widget_queue_draw(GTK_WIDGET(data));
+    reset_sketch(NULL, NULL, GTK_WIDGET(data));
 }
 
 static void gesture_row(GtkWidget *group, GSettings *desktop, const char *key, const char *title, const char *detail,

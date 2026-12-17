@@ -5,8 +5,10 @@
  * Wayland: an overlay layer surface fills the free area of the clock's output, so a click outside the cards
  * closes it and the bar and dock keep their space. Xorg: an override-redirect popup under the clock with a
  * pointer and keyboard grab. Without an X11 compositor the cards sit on one solid, shaped panel. */
+#include "panel-motion.h"
 #include "shell.h"
 #include "tasks.h"
+#include "notification-apps.h"
 
 #include <gdk/gdkx.h>
 #include <gtk-layer-shell.h>
@@ -26,6 +28,7 @@ typedef struct {
     guint id;
     gint64 stamp; /* dunst's monotonic microseconds */
     char *app, *summary, *body, *icon;
+    char *sender; /* the app name as sent, before "Other" and "Phone" */
     char *entry; /* the sender's desktop-entry hint, when dunst kept it */
     gboolean critical;
 } Note;
@@ -50,10 +53,9 @@ static GtkWidget *month_title, *day_grid, *weekday_title, *date_title, *opener;
 static GtkWidget *day_revealer, *day_list;  /* the chosen day's events, under the month */
 static int chosen_year, chosen_month, chosen_day; /* 0: no day chosen */
 static GdkMonitor *panel_monitor;
-static gboolean flat, closing, x11;
-static double visible, from;
-static gint64 motion_start, motion_length;
-static guint tick, dnd_handler;
+static gboolean flat, x11;
+static FgPanelMotion panel_slide;
+static guint dnd_handler;
 static int shown_year, shown_month;
 
 static void rebuild_list(void);
@@ -74,6 +76,7 @@ static void style(GtkWidget *widget, const char *name) {
 static void note_free(gpointer data) {
     Note *note = data;
     g_free(note->app); g_free(note->summary); g_free(note->body); g_free(note->icon); g_free(note->entry);
+    g_free(note->sender);
     g_free(note);
 }
 
@@ -128,10 +131,12 @@ static void history_ready(GObject *source, GAsyncResult *result, gpointer data) 
             const char *app = text_of(entry, "appname");
             /* Valent shows the phone's notifications (and its own pairing and battery notices). */
             note->app = g_strdup(!*app ? "Other" : g_str_equal(app, "Valent") ? "Phone" : app);
+            note->sender = g_strdup(app);
             note->summary = plain(text_of(entry, "summary"));
             note->body = plain(text_of(entry, "body"));
             note->icon = g_strdup(text_of(entry, "icon_path"));
             note->entry = g_strdup(text_of(entry, "desktop_entry"));
+            fg_banners_record(note->sender, note->entry);
             const char *urgency = text_of(entry, "urgency");
             note->critical = g_ascii_strcasecmp(urgency, "critical") == 0;
             g_ptr_array_add(notes, note);
@@ -143,7 +148,7 @@ static void history_ready(GObject *source, GAsyncResult *result, gpointer data) 
         drop_read();
     }
     update_indicators();
-    if (window && !closing) rebuild_list();
+    if (window && !panel_slide.closing) rebuild_list();
 }
 
 static void paused_ready(GObject *source, GAsyncResult *result, gpointer data) {
@@ -203,6 +208,39 @@ static void owner_changed(GDBusConnection *connection, const char *sender, const
  * Disturb stays there. dunst tells only the sending app when a notification closes, so a monitor
  * connection watches for NotificationClosed with reason 2 (dismissed by the user). */
 
+typedef struct {
+    char *appname, *entry;
+} Sent;
+
+static gboolean record_sender(gpointer data) {
+    Sent *sent = data;
+    fg_banners_record(sent->appname, sent->entry);
+    g_free(sent->appname);
+    g_free(sent->entry);
+    g_free(sent);
+    return G_SOURCE_REMOVE;
+}
+
+/* dunst closes a notification it keeps for the center only (skip_display) at once, with the same reason
+ * as a dismissal. A "dismissal" of a sender's notification within half a second of its Notify call is that,
+ * not a person, so the notification stays in the center. Touched only on GDBus's worker thread. */
+static GHashTable *last_notify; /* sender's unique name -> monotonic time of its last Notify call */
+
+static gboolean just_sent(const char *sender) {
+    if (!sender || !last_notify) return FALSE;
+    gpointer when = g_hash_table_lookup(last_notify, sender);
+    return when && g_get_monotonic_time() - *(gint64 *)when < G_USEC_PER_SEC / 2;
+}
+
+static void note_sent(const char *sender) {
+    if (!sender) return;
+    if (!last_notify) last_notify = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, g_free);
+    if (g_hash_table_size(last_notify) > 256) g_hash_table_remove_all(last_notify);
+    gint64 *when = g_new(gint64, 1);
+    *when = g_get_monotonic_time();
+    g_hash_table_insert(last_notify, g_strdup(sender), when);
+}
+
 static gboolean forget_handled(gpointer data) {
     guint id = GPOINTER_TO_UINT(data);
     dunst_do("NotificationRemoveFromHistory", g_variant_new("(u)", id));
@@ -226,7 +264,18 @@ static GDBusMessage *closed_filter(GDBusConnection *connection, GDBusMessage *me
         if (type == G_DBUS_MESSAGE_TYPE_SIGNAL && g_strcmp0(member, "NotificationClosed") == 0 &&
             g_variant_is_of_type(body, G_VARIANT_TYPE("(uu)"))) {
             g_variant_get(body, "(uu)", &id, &reason);
-            if (reason == 2 || reason == 3) g_idle_add(forget_handled, GUINT_TO_POINTER(id));
+            gboolean kept = reason == 2 && just_sent(g_dbus_message_get_destination(message));
+            if ((reason == 2 || reason == 3) && !kept) g_idle_add(forget_handled, GUINT_TO_POINTER(id));
+        } else if (type == G_DBUS_MESSAGE_TYPE_METHOD_CALL && g_strcmp0(member, "Notify") == 0 &&
+                   g_variant_is_of_type(body, G_VARIANT_TYPE("(susssasa{sv}i)"))) {
+            /* A new notification: Settings lists its app from now on, and its banner gets the app's icon. */
+            note_sent(g_dbus_message_get_sender(message));
+            Sent *sent = g_new0(Sent, 1);
+            GVariant *hints = g_variant_get_child_value(body, 6);
+            g_variant_get_child(body, 0, "s", &sent->appname);
+            if (!g_variant_lookup(hints, "desktop-entry", "s", &sent->entry)) sent->entry = g_strdup("");
+            g_variant_unref(hints);
+            g_idle_add(record_sender, sent);
         } else if (type == G_DBUS_MESSAGE_TYPE_METHOD_CALL && g_strcmp0(member, "CloseNotification") == 0 &&
                    g_variant_is_of_type(body, G_VARIANT_TYPE("(u)"))) {
             g_variant_get(body, "(u)", &id);
@@ -251,6 +300,7 @@ static void watch_handled(void) {
     g_dbus_connection_add_filter(monitor, closed_filter, NULL, NULL);
     const char *rules[] = {"type='signal',interface='org.freedesktop.Notifications',member='NotificationClosed'",
                            "type='method_call',interface='org.freedesktop.Notifications',member='CloseNotification'",
+                           "type='method_call',interface='org.freedesktop.Notifications',member='Notify'",
                            NULL};
     g_autoptr(GVariant) reply = g_dbus_connection_call_sync(monitor, "org.freedesktop.DBus", "/org/freedesktop/DBus",
         "org.freedesktop.DBus.Monitoring", "BecomeMonitor", g_variant_new("(^asu)", rules, 0u), NULL,
@@ -381,7 +431,7 @@ static void drop_read(void) {
     }
     if (dropped) {
         update_indicators();
-        if (window && !closing) rebuild_list();
+        if (window && !panel_slide.closing) rebuild_list();
     }
 }
 
@@ -567,8 +617,119 @@ static void activate_card(GtkWidget *card) {
     close_panel();
 }
 
+/* ---- An app's options: mute it, keep it in the center only, or open its settings ----
+ * The "…" button of a stack, or a right click on a card, opens a row of pills under the app's name. The
+ * row lives in the panel itself, so it needs no pop-up surface or grab of its own on either display server.
+ * Choices are saved in notification-apps, which the banner rules follow from the next notification on. */
+
+static GSettings *app_prefs;      /* org.stillo.desktop, when it has notification-apps */
+static GHashTable *app_keys;      /* "appname\nentry" -> notification-apps key */
+static char *options_app;         /* the group whose options row is open, or NULL */
+
+static const char *key_of(const Note *note) {
+    char *seen = g_strconcat(note->sender ? note->sender : "", "\n", note->entry ? note->entry : "", NULL);
+    const char *key = g_hash_table_lookup(app_keys, seen);
+    if (key) {
+        g_free(seen);
+        return key;
+    }
+    char *found = fg_note_app_key(note->sender, note->entry);
+    g_hash_table_insert(app_keys, seen, found);
+    return found;
+}
+
+/* The app's saved choices; a sender Settings has not listed yet is recorded first. */
+static FgNoteApp *choices_of(const Note *note) {
+    if (!app_prefs) return NULL;
+    FgNoteApp *app = fg_note_app_get(app_prefs, key_of(note));
+    if (!app) {
+        fg_banners_record(note->sender, note->entry);
+        app = fg_note_app_get(app_prefs, key_of(note));
+    }
+    return app;
+}
+
+static void show_options(const char *app) {
+    gboolean same = g_strcmp0(options_app, app) == 0;
+    g_free(options_app);
+    options_app = same ? NULL : g_strdup(app);
+    if (window && !panel_slide.closing) rebuild_list();
+}
+
+static void option_chosen(GtkButton *button, gpointer data) {
+    (void)data;
+    const char *key = g_object_get_data(G_OBJECT(button), "fg-key");
+    const char *choice = g_object_get_data(G_OBJECT(button), "fg-choice");
+    if (g_str_equal(choice, "settings")) {
+        char *argv[] = {"stillo-settings", "--page", "notifications", "--notification-app", (char *)key, NULL};
+        g_spawn_async(NULL, argv, NULL, G_SPAWN_SEARCH_PATH, NULL, NULL, NULL, NULL);
+        g_clear_pointer(&options_app, g_free);
+        close_panel();
+        return;
+    }
+    fg_note_app_set(app_prefs, key, choice, GPOINTER_TO_INT(g_object_get_data(G_OBJECT(button), "fg-on")));
+    g_clear_pointer(&options_app, g_free);
+    if (window && !panel_slide.closing) rebuild_list();
+}
+
+static GtkWidget *option_pill(GtkWidget *row, const char *icon, const char *label, const char *key,
+                              const char *choice, gboolean on) {
+    GtkWidget *button = gtk_button_new();
+    gtk_button_set_relief(GTK_BUTTON(button), GTK_RELIEF_NONE);
+    GtkWidget *inside = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 5);
+    if (icon) {
+        GtkWidget *image = gtk_image_new_from_icon_name(icon, GTK_ICON_SIZE_MENU);
+        gtk_image_set_pixel_size(GTK_IMAGE(image), 13);
+        gtk_box_pack_start(GTK_BOX(inside), image, FALSE, FALSE, 0);
+    }
+    gtk_box_pack_start(GTK_BOX(inside), gtk_label_new(label), FALSE, FALSE, 0);
+    gtk_container_add(GTK_CONTAINER(button), inside);
+    style(button, "fg-nc-option");
+    g_object_set_data_full(G_OBJECT(button), "fg-key", g_strdup(key), g_free);
+    g_object_set_data(G_OBJECT(button), "fg-choice", (gpointer)choice);
+    g_object_set_data(G_OBJECT(button), "fg-on", GINT_TO_POINTER(on));
+    g_signal_connect(button, "clicked", G_CALLBACK(option_chosen), NULL);
+    gtk_box_pack_start(GTK_BOX(row), button, FALSE, FALSE, 0);
+    return button;
+}
+
+/* The pills for one app, in a revealer that slides open under its name. */
+static GtkWidget *options_row(const Note *note) {
+    g_autoptr(FgNoteApp) app = choices_of(note);
+    if (!app) return NULL;
+    GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+    style(row, "fg-nc-options");
+    char *mute = g_strdup_printf(app->allow ? "Mute %s" : "Unmute %s", note->app);
+    GtkWidget *first = option_pill(row, app->allow ? "audio-volume-muted-symbolic" : "audio-volume-high-symbolic",
+                                   mute, app->key, "allow", !app->allow);
+    gtk_widget_set_tooltip_text(first, app->allow ? "No banners, sounds or entries here from now on"
+                                                  : "Notify again");
+    g_free(mute);
+    if (app->allow) {
+        GtkWidget *quiet = option_pill(row, NULL, app->banners ? "Center Only" : "Show Banners", app->key, "banners",
+                                       !app->banners);
+        gtk_widget_set_tooltip_text(quiet, app->banners ? "Keep notifications here, without banners"
+                                                        : "Show banners again");
+    }
+    option_pill(row, NULL, "Settings…", app->key, "settings", FALSE);
+    GtkWidget *reveal = gtk_revealer_new();
+    gtk_revealer_set_transition_type(GTK_REVEALER(reveal), GTK_REVEALER_TRANSITION_TYPE_SLIDE_DOWN);
+    gtk_revealer_set_transition_duration(GTK_REVEALER(reveal), 160);
+    gtk_container_add(GTK_CONTAINER(reveal), row);
+    return reveal;
+}
+
+static void more_clicked(GtkButton *button, gpointer data) {
+    (void)data;
+    show_options(g_object_get_data(G_OBJECT(button), "fg-app"));
+}
+
 static gboolean card_pressed(GtkWidget *card, GdkEventButton *event, gpointer data) {
     (void)data;
+    if (event->type == GDK_BUTTON_RELEASE && event->button == GDK_BUTTON_SECONDARY && app_prefs) {
+        show_options(g_object_get_data(G_OBJECT(card), "fg-app"));
+        return TRUE;
+    }
     if (event->type != GDK_BUTTON_RELEASE || event->button != GDK_BUTTON_PRIMARY) return FALSE;
     activate_card(card);
     return TRUE;
@@ -696,15 +857,21 @@ static GtkWidget *group_new(Group *group) {
     gtk_label_set_xalign(GTK_LABEL(name), 0);
     gtk_label_set_ellipsize(GTK_LABEL(name), PANGO_ELLIPSIZE_END);
     style(name, "fg-nc-group-name");
-    gtk_box_pack_start(GTK_BOX(header), name, TRUE, TRUE, 0);
-    if (group->notes->len > 1) {
-        GtkWidget *toggle = gtk_button_new_with_label(open ? "Show less" : "Show all");
-        gtk_button_set_relief(GTK_BUTTON(toggle), GTK_RELIEF_NONE);
-        style(toggle, "fg-nc-pill");
-        g_object_set_data_full(G_OBJECT(toggle), "fg-app", g_strdup(group->app), g_free);
-        g_signal_connect(toggle, "clicked", G_CALLBACK(toggle_group), NULL);
-        gtk_box_pack_end(GTK_BOX(header), toggle, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(header), name, FALSE, FALSE, 0);
+    Note *top = g_ptr_array_index(group->notes, 0);
+    g_autoptr(FgNoteApp) choices = app_prefs ? fg_note_app_get(app_prefs, key_of(top)) : NULL;
+    if (choices && (!choices->allow || !choices->banners)) {
+        /* Quiet apps say so beside their name. */
+        GtkWidget *mark = gtk_image_new_from_icon_name(choices->allow ? "notifications-disabled-symbolic"
+                                                                      : "audio-volume-muted-symbolic", GTK_ICON_SIZE_MENU);
+        gtk_image_set_pixel_size(GTK_IMAGE(mark), 12);
+        const char *what = choices->allow ? "Banners off" : "Muted";
+        gtk_widget_set_tooltip_text(mark, what);
+        atk_object_set_name(gtk_widget_get_accessible(mark), what);
+        style(mark, "fg-nc-quiet");
+        gtk_box_pack_start(GTK_BOX(header), mark, FALSE, FALSE, 0);
     }
+    gtk_box_pack_start(GTK_BOX(header), gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0), TRUE, TRUE, 0);
     GtkWidget *clear = round_button("window-close-symbolic", "", "fg-nc-group-clear");
     char *clear_name = g_strdup_printf("Clear %s notifications", group->app);
     gtk_widget_set_tooltip_text(clear, clear_name);
@@ -713,7 +880,32 @@ static GtkWidget *group_new(Group *group) {
     g_object_set_data_full(G_OBJECT(clear), "fg-app", g_strdup(group->app), g_free);
     g_signal_connect(clear, "clicked", G_CALLBACK(dismiss_group), NULL);
     gtk_box_pack_end(GTK_BOX(header), clear, FALSE, FALSE, 0);
+    if (app_prefs) {
+        char *more_name = g_strdup_printf("%s notification options", group->app);
+        GtkWidget *more = round_button("view-more-horizontal-symbolic", more_name, "fg-nc-group-more");
+        g_free(more_name);
+        g_object_set_data_full(G_OBJECT(more), "fg-app", g_strdup(group->app), g_free);
+        if (g_strcmp0(options_app, group->app) == 0) gtk_widget_set_state_flags(more, GTK_STATE_FLAG_CHECKED, FALSE);
+        g_signal_connect(more, "clicked", G_CALLBACK(more_clicked), NULL);
+        gtk_box_pack_end(GTK_BOX(header), more, FALSE, FALSE, 0);
+    }
+    if (group->notes->len > 1) {
+        GtkWidget *toggle = gtk_button_new_with_label(open ? "Show less" : "Show all");
+        gtk_button_set_relief(GTK_BUTTON(toggle), GTK_RELIEF_NONE);
+        style(toggle, "fg-nc-pill");
+        gtk_widget_set_margin_end(toggle, 6);
+        g_object_set_data_full(G_OBJECT(toggle), "fg-app", g_strdup(group->app), g_free);
+        g_signal_connect(toggle, "clicked", G_CALLBACK(toggle_group), NULL);
+        gtk_box_pack_end(GTK_BOX(header), toggle, FALSE, FALSE, 0);
+    }
 
+    if (app_prefs && g_strcmp0(options_app, group->app) == 0) {
+        GtkWidget *options = options_row(top);
+        if (options) {
+            gtk_box_pack_start(GTK_BOX(box), options, FALSE, FALSE, 0);
+            g_object_set_data(G_OBJECT(box), "fg-reveal-options", options);
+        }
+    }
     gboolean stacked = group->notes->len > 1 && !open;
     GtkWidget *first = card_new(g_ptr_array_index(group->notes, 0), stacked, stacked ? group->notes->len - 1 : 0);
     gtk_box_pack_start(GTK_BOX(box), first, FALSE, FALSE, 0);
@@ -751,12 +943,26 @@ static GtkWidget *group_new(Group *group) {
     return box;
 }
 
+static void apply_width(int width);
+
+/* Xorg: a popup keeps its height, so it is fitted again once a stack or an options row has opened. */
+static void refit(GObject *revealer, GParamSpec *spec, gpointer data) {
+    (void)revealer; (void)spec; (void)data;
+    if (x11 && window && !panel_slide.closing) apply_width(panel_width);
+}
+
 static gboolean reveal_groups(gpointer data) {
     GtkWidget *box = data;
     GList *children = gtk_container_get_children(GTK_CONTAINER(box));
     for (GList *c = children; c; c = c->next) {
         GtkWidget *reveal = g_object_get_data(c->data, "fg-reveal");
-        if (reveal) gtk_revealer_set_reveal_child(GTK_REVEALER(reveal), TRUE);
+        GtkWidget *options = g_object_get_data(c->data, "fg-reveal-options");
+        for (int i = 0; i < 2; i++) {
+            GtkWidget *revealer = i ? options : reveal;
+            if (!revealer) continue;
+            g_signal_connect(revealer, "notify::child-revealed", G_CALLBACK(refit), NULL);
+            gtk_revealer_set_reveal_child(GTK_REVEALER(revealer), TRUE);
+        }
     }
     g_list_free(children);
     g_object_unref(box);
@@ -819,6 +1025,7 @@ static void rebuild_list(void) {
     }
     gtk_widget_show_all(list_box);
     g_idle_add(reveal_groups, g_object_ref(list_box));
+    refit(NULL, NULL, NULL); /* also lets the popup shrink when a stack or an options row closes */
 }
 
 /* ---- Calendar ---- */
@@ -1199,58 +1406,16 @@ static GtkWidget *dnd_card(void) {
 
 /* ---- The panel and its motion ---- */
 
-/* The face slides inside a fixed-size holder: its top and bottom margins trade places, so the window
- * never resizes while it moves. */
-static void place_face(void) {
-    int offset = flat ? 0 : (int)((1.0 - visible) * 14 + 0.5);
-    gtk_widget_set_margin_top(face, (flat ? 0 : 14) - offset);
-    gtk_widget_set_margin_bottom(face, (flat ? 0 : SHADOW) + offset);
-    gtk_widget_set_opacity(face, flat ? 1.0 : visible);
-}
-
-static gboolean motion_frame(GtkWidget *widget, GdkFrameClock *clock, gpointer data) {
-    (void)widget; (void)data;
-    gint64 now = gdk_frame_clock_get_frame_time(clock);
-    if (!motion_start) motion_start = now;
-    double t = CLAMP((double)(now - motion_start) / motion_length, 0, 1);
-    /* Opening decelerates into place; closing accelerates away. */
-    double ease = closing ? t * t * t : 1 - (1 - t) * (1 - t) * (1 - t);
-    visible = from + ((closing ? 0.0 : 1.0) - from) * ease;
-    place_face();
-    if (t < 1) return G_SOURCE_CONTINUE;
-    tick = 0;
-    if (closing) gtk_widget_destroy(window);
-    return G_SOURCE_REMOVE;
-}
-
-static void animate(gboolean open) {
-    closing = !open;
-    gboolean enabled = TRUE;
-    g_object_get(gtk_widget_get_settings(window), "gtk-enable-animations", &enabled, NULL);
-    from = visible;
-    motion_start = 0;
-    motion_length = (gint64)((open ? 240000 : 160000) * (open ? 1 - from : from));
-    if (!enabled || flat || motion_length < 1000) {
-        if (tick) gtk_widget_remove_tick_callback(window, tick);
-        tick = 0;
-        visible = open;
-        place_face();
-        if (!open) gtk_widget_destroy(window);
-        return;
-    }
-    place_face();
-    if (!tick) tick = gtk_widget_add_tick_callback(window, motion_frame, NULL, NULL);
-}
-
 static void close_panel(void) {
-    if (!window || closing) return;
+    if (!window || panel_slide.closing) return;
+    g_clear_pointer(&options_app, g_free);
     g_clear_pointer(&catcher, fg_outside_catcher_free);
     if (x11) {
         gdk_seat_ungrab(gdk_display_get_default_seat(gtk_widget_get_display(window)));
         gtk_grab_remove(window);
     }
     else gtk_layer_set_keyboard_mode(GTK_WINDOW(window), GTK_LAYER_SHELL_KEYBOARD_MODE_NONE);
-    animate(FALSE);
+    fg_panel_motion_set_open(&panel_slide, window, FALSE);
 }
 
 static void panel_destroyed(GtkWidget *widget, gpointer data) {
@@ -1263,9 +1428,7 @@ static void panel_destroyed(GtkWidget *widget, gpointer data) {
     chosen_year = chosen_month = chosen_day = 0;
     panel_monitor = NULL;
     resizing = 0;
-    tick = 0;
-    closing = FALSE;
-    visible = 0;
+    panel_slide = (FgPanelMotion){0};
 }
 
 static int fitting_width(int wanted) {
@@ -1337,7 +1500,7 @@ static int face_spot(GtkWidget *widget, GdkEvent *event) {
 
 static gboolean panel_motion(GtkWidget *widget, GdkEventMotion *event, gpointer data) {
     (void)data;
-    if (!face || closing) return FALSE;
+    if (!face || panel_slide.closing) return FALSE;
     if (resizing) {
         int grown = (int)((event->x_root - resize_from) * 2 * (resizing > 0 ? 1 : -1));
         apply_width(resize_start + grown);
@@ -1529,9 +1692,7 @@ static void open_panel(GtkWidget *button, GdkMonitor *monitor) {
     g_signal_connect(face, "size-allocate", G_CALLBACK(fit_list), NULL);
     rebuild_list();
 
-    visible = 0;
-    closing = FALSE;
-    place_face();
+    fg_panel_motion_init(&panel_slide, face, flat ? 0 : SHADOW);
     if (x11) {
         int width = panel_width + (flat ? 0 : 2 * SHADOW);
         gtk_window_move(GTK_WINDOW(window), area.x + (area.width - width) / 2,
@@ -1544,12 +1705,12 @@ static void open_panel(GtkWidget *button, GdkMonitor *monitor) {
     gtk_window_set_focus(GTK_WINDOW(window), NULL); /* no ring on the first button until Tab is used */
     gtk_widget_set_visible(count_label, notes->len > 0);
     gtk_widget_set_visible(clear_button, notes->len > 0);
-    animate(TRUE);
+    fg_panel_motion_set_open(&panel_slide, window, TRUE);
 }
 
 static void clock_clicked(GtkButton *button, gpointer data) {
     GdkMonitor *monitor = data;
-    if (window && !closing) {
+    if (window && !panel_slide.closing) {
         close_panel();
         return;
     }
@@ -1560,7 +1721,7 @@ static void clock_clicked(GtkButton *button, gpointer data) {
                 gtk_layer_set_keyboard_mode(GTK_WINDOW(window), GTK_LAYER_SHELL_KEYBOARD_MODE_EXCLUSIVE);
                 if (!catcher) catcher = fg_outside_catcher_new(monitor, close_panel);
             } else grab_pointer(window, NULL, NULL);
-            animate(TRUE);
+            fg_panel_motion_set_open(&panel_slide, window, TRUE);
             return;
         }
         gtk_widget_destroy(window);
@@ -1572,7 +1733,7 @@ void fg_notification_center_close(void) {
     if (window) gtk_widget_destroy(window);
 }
 
-static const char stylesheet[] =
+const char fg_notification_css[] =
     /* The clock: one pill with the new-notification count and a moon while Do Not Disturb is on. */
     ".fg-surface button.fg-nc-clock {padding:2px 10px; border-radius:10px;}"
     ".fg-surface button.fg-nc-clock.fg-nc-open {background:alpha(@stillo_ink,0.14);}"
@@ -1652,6 +1813,17 @@ static const char stylesheet[] =
     ".fg-surface button.fg-nc-dismiss {background:alpha(@stillo_ink,0.10); box-shadow:none;}"
     ".fg-surface button.fg-nc-group-clear:hover, .fg-surface button.fg-nc-dismiss:hover"
     " {background:@stillo_danger; color:white;}"
+    ".fg-surface button.fg-nc-group-more {min-width:20px; min-height:20px; padding:0; border-radius:10px;"
+    " background:alpha(@stillo_surface,0.72); color:@stillo_ink; box-shadow:0 1px 3px alpha(black,0.2);"
+    " margin-right:6px;}"
+    ".fg-surface button.fg-nc-group-more:hover, .fg-surface button.fg-nc-group-more:checked"
+    " {background:@stillo_accent; color:@stillo_on_accent;}"
+    ".fg-nc-quiet {color:@stillo_muted; margin-left:2px;}"
+    /* An app's options: pills under its name, like the header's own. */
+    ".fg-nc-options {padding:0 4px 8px;}"
+    ".fg-surface button.fg-nc-option {font-size:11.5px; font-weight:600; padding:3px 10px; border-radius:11px;"
+    " background:alpha(@stillo_surface,0.72); color:@stillo_ink; box-shadow:0 1px 3px alpha(black,0.2);}"
+    ".fg-surface button.fg-nc-option:hover {background:@stillo_accent; color:@stillo_on_accent;}"
     ".fg-surface button.fg-nc-nav {min-width:26px; min-height:26px; padding:0; border-radius:13px;}"
     ".fg-surface button.fg-nc-nav:hover {background:alpha(@stillo_accent,0.16); color:@stillo_accent;}"
     ".fg-nc-dnd-icon {color:@stillo_muted; background:alpha(@stillo_ink,0.08); border-radius:15px;"
@@ -1666,22 +1838,22 @@ static const char stylesheet[] =
     ".fg-nc-scroll, .fg-nc-scroll viewport {background:transparent; border:none;}"
     ".fg-nc-scroll undershoot.top, .fg-nc-scroll undershoot.bottom {background:none;}";
 
+static void app_choices_changed(GSettings *settings, const char *key, gpointer data) {
+    (void)settings; (void)key; (void)data;
+    if (window && !panel_slide.closing) rebuild_list();
+}
+
 GtkWidget *fg_notification_center_button(GdkMonitor *monitor, GtkWidget *clock) {
     if (!indicators) {
         indicators = g_ptr_array_new();
         notes = g_ptr_array_new_with_free_func(note_free);
         expanded = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
         app_icons = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, (GDestroyNotify)g_object_unref);
+        app_keys = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, g_free);
+        app_prefs = fg_note_apps_settings();
+        if (app_prefs)
+            g_signal_connect(app_prefs, "changed::notification-apps", G_CALLBACK(app_choices_changed), NULL);
         seen_until = g_get_monotonic_time();
-        GtkCssProvider *css = gtk_css_provider_new();
-        GError *error = NULL;
-        if (!gtk_css_provider_load_from_data(css, stylesheet, -1, &error)) {
-            g_printerr("Stillo notification center style: %s\n", error->message);
-            g_clear_error(&error);
-        }
-        gtk_style_context_add_provider_for_screen(gdk_screen_get_default(), GTK_STYLE_PROVIDER(css),
-                                                   GTK_STYLE_PROVIDER_PRIORITY_APPLICATION + 1);
-        g_object_unref(css);
         bus = g_bus_get_sync(G_BUS_TYPE_SESSION, NULL, NULL);
         if (bus) {
             g_dbus_connection_signal_subscribe(bus, NULL, "org.freedesktop.DBus.Properties", "PropertiesChanged",

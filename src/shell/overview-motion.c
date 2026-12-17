@@ -1,12 +1,15 @@
+#include "../motion/animation.h"
 #include "overview-motion.h"
 #include <gdk/gdkx.h>
+
+enum { DURATION_MS = 210 };
 
 struct Motion {
     GtkWidget *window, *face;
     gboolean side, closing;
     double visible, from;
-    gint64 start, duration;
     guint tick;
+    gulong first_draw;
 };
 
 static gboolean position_face(GtkOverlay *overlay, GtkWidget *child, GdkRectangle *box, gpointer data) {
@@ -47,19 +50,24 @@ static void paint_position(GtkWidget *overlay, struct Motion *m) {
     shape_face(m);
 }
 
-static gboolean move(GtkWidget *overlay, GdkFrameClock *clock, gpointer data) {
+static gboolean move(GtkWidget *overlay, double ease, gpointer data) {
     struct Motion *m = data;
-    gint64 now = gdk_frame_clock_get_frame_time(clock);
-    if (!m->start) m->start = now;
-    double t = CLAMP((double)(now - m->start) / m->duration, 0, 1);
-    /* Smoothstep starts and lands at zero velocity in either direction. */
-    double ease = t*t*(3 - 2*t);
     m->visible = m->from + ((m->closing ? 0.0 : 1.0) - m->from) * ease;
     paint_position(overlay, m);
-    if (t < 1) return G_SOURCE_CONTINUE;
+    if (ease < 1) return G_SOURCE_CONTINUE;
     m->tick = 0;
     if (m->closing) gtk_widget_destroy(m->window);
     return G_SOURCE_REMOVE;
+}
+
+static gboolean start_open(GtkWidget *overlay, cairo_t *cr, gpointer data) {
+    (void)cr;
+    struct Motion *m = data;
+    g_clear_signal_handler(&m->first_draw, overlay);
+    /* This frame's update phase has passed. The first animation tick now
+     * belongs to the frame after the initial overview paint. */
+    fg_animate(overlay, &m->tick, DURATION_MS, FG_SMOOTHSTEP, FALSE, move, m);
+    return FALSE;
 }
 
 GtkWidget *fg_overview_motion_new(GtkWidget *window, GtkWidget *face, gboolean side) {
@@ -79,23 +87,24 @@ GtkWidget *fg_overview_motion_new(GtkWidget *window, GtkWidget *face, gboolean s
 
 void fg_overview_motion_set_open(GtkWidget *overlay, gboolean open) {
     struct Motion *m = g_object_get_data(G_OBJECT(overlay), "fg-motion");
-    if (m->tick && m->closing == !open) return;
+    if ((m->tick || m->first_draw) && m->closing == !open) return;
+    g_clear_signal_handler(&m->first_draw, overlay);
     m->closing = !open;
-    gboolean enabled = TRUE;
-    g_object_get(gtk_widget_get_settings(m->window), "gtk-enable-animations", &enabled, NULL);
     m->from = m->visible;
-    m->start = 0;
-    m->duration = (gint64)(210000 * (open ? 1-m->from : m->from));
-    if (!enabled || m->duration < 1000) {
-        if (m->tick) gtk_widget_remove_tick_callback(overlay, m->tick);
-        m->tick = 0;
-        m->visible = open;
-        paint_position(overlay, m);
-        if (!open) gtk_widget_destroy(m->window);
-        return;
-    }
+    guint ms = DURATION_MS * (open ? 1 - m->from : m->from);
     paint_position(overlay, m);
-    if (!m->tick) m->tick = gtk_widget_add_tick_callback(overlay, move, m, NULL);
+    /* Xorg renders the previews, blurred backdrop and application icons in
+     * this window. Cold first-paint work must not consume the opening time. */
+    if (open && m->from == 0 && GDK_IS_X11_DISPLAY(gtk_widget_get_display(overlay))) {
+        gboolean enabled;
+        g_object_get(gtk_widget_get_settings(overlay), "gtk-enable-animations", &enabled, NULL);
+        if (enabled) {
+            m->first_draw = g_signal_connect(overlay, "draw", G_CALLBACK(start_open), m);
+            gtk_widget_queue_draw(overlay);
+            return;
+        }
+    }
+    fg_animate(overlay, &m->tick, ms, FG_SMOOTHSTEP, FALSE, move, m);
 }
 
 gboolean fg_overview_motion_is_closing(GtkWidget *overlay) {

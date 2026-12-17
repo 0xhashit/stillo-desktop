@@ -9,16 +9,9 @@ import subprocess
 import tempfile
 import time
 
-# The window lives in the guest and closes when its controlling SSH pipe reaches EOF.
-WINDOW = """
-import os, subprocess, sys
-from pathlib import Path
-pid = subprocess.check_output(['pgrep', '-u', str(os.getuid()), '-xo', 'stillo-shell'], text=True).strip()
-for item in Path('/proc', pid, 'environ').read_bytes().split(b'\\0'):
-    name, sep, value = item.partition(b'=')
-    if name in (b'DISPLAY', b'WAYLAND_DISPLAY', b'XAUTHORITY', b'XDG_RUNTIME_DIR',
-                b'DBUS_SESSION_BUS_ADDRESS', b'XDG_CURRENT_DESKTOP', b'DCONF_PROFILE'):
-        os.environ[os.fsdecode(name)] = os.fsdecode(value)
+from motion_live import SESSION_ENV
+
+WINDOW = SESSION_ENV + """
 import gi
 gi.require_version('Gtk', '3.0')
 from gi.repository import Gtk, GLib
@@ -34,7 +27,12 @@ win.show_all()
 def stop(*args):
     Gtk.main_quit()
     return False
-GLib.io_add_watch(sys.stdin, GLib.IO_HUP | GLib.IO_IN, stop)
+if len(sys.argv) > 1:
+    lease = Path(sys.argv[1])
+    GLib.timeout_add(100, lambda: lease.exists() or stop())
+    GLib.timeout_add_seconds(30, stop)
+else:
+    GLib.io_add_watch(sys.stdin, GLib.IO_HUP | GLib.IO_IN, stop)
 win.connect('destroy', stop)
 Gtk.main()
 """
@@ -52,15 +50,28 @@ def test_window(ssh):
         process.wait(timeout=10)
 
 
-def run():
+def run(live=None):
     from PIL import Image, ImageChops, ImageStat
     lab = runpy.run_path(str(Path(__file__).with_name("start")))
-    ssh = ["ssh", *lab["ssh_options"](), lab["DEST"]]
+    if live:
+        import motion_live
+        from functools import partial
+        qmp = partial(lab["qmp"], monitor=live.MONITOR)
+        state = live.LAB
+        session = motion_live.LiveProcess(SESSION_ENV + motion_live.CHECK_SEAT).wait()
+        print(f"Testing Stillo Linux on {session}", flush=True)
+    else:
+        qmp = lab["qmp"]
+        state = lab["STATE"]
+        ssh = ["ssh", *lab["ssh_options"](), lab["DEST"]]
+        session = (state / "session").read_text().strip()
 
     def guest(command):
         return subprocess.check_output([*ssh, command], text=True, timeout=10).strip()
 
     def preference(value):
+        if live:
+            return motion_live.preference(SESSION_ENV, value)
         args = ["gsettings", "reset" if value == "default" else "set", INTERFACE, "enable-animations"]
         if value != "default":
             args.append(value)
@@ -68,7 +79,8 @@ def run():
 
     def capture(head):
         path = folder / "frame.ppm"
-        lab["qmp"]("screendump", {"filename": str(path), "device": "lab-gpu", "head": head})
+        display = {} if live else {"device": "lab-gpu", "head": head}
+        qmp("screendump", {"filename": str(path), **display})
         with Image.open(path) as frame:
             return frame.resize((128, 80), Image.Resampling.BOX)
 
@@ -79,7 +91,7 @@ def run():
         return sum(ImageStat.Stat(ImageChops.difference(a, b)).mean) / 3
 
     def key(*codes):
-        lab["qmp"]("send-key", {"keys": [{"type": "qcode", "data": c} for c in codes], "hold-time": 30})
+        qmp("send-key", {"keys": [{"type": "qcode", "data": c} for c in codes], "hold-time": 30})
 
     def action(head, *codes):
         start = capture(head)
@@ -97,27 +109,31 @@ def run():
                 previous = frame
         return start, end, intermediate
 
-    if guest("pgrep -u $(id -u) '^(swaylock|i3lock)$' || true"):
-        raise RuntimeError("Unlock the lab before measuring motion")
-    query = ("from gi.repository import Gio; "
-             "v=Gio.Settings.new('org.gnome.desktop.interface').get_user_value('enable-animations'); "
-             "print(v.print_(False) if v is not None else 'default')")
-    original = guest(PREFERENCE_ENV + " " + shlex.join(["python3", "-c", query]))
+    if live:
+        original = motion_live.preference(SESSION_ENV)
+    else:
+        if guest("pgrep -u $(id -u) '^(swaylock|i3lock)$' || true"):
+            raise RuntimeError("Unlock the lab before measuring motion")
+        query = ("from gi.repository import Gio; "
+                 "v=Gio.Settings.new('org.gnome.desktop.interface').get_user_value('enable-animations'); "
+                 "print(v.print_(False) if v is not None else 'default')")
+        original = guest(PREFERENCE_ENV + " " + shlex.join(["python3", "-c", query]))
     try:
-        with tempfile.TemporaryDirectory(dir=lab["STATE"]) as temp:
+        with tempfile.TemporaryDirectory(dir=state) as temp:
             folder = Path(temp)
             for mode in ("true", "false"):
                 preference(mode)
-                with test_window(ssh) as app:
+                fixture = motion_live.test_window(SESSION_ENV, WINDOW) if live else test_window(ssh)
+                with fixture as app:
                     head = None
                     until = time.monotonic() + 8
                     while head is None and app.poll() is None and time.monotonic() < until:
-                        for i in range(2):
+                        for i in range(1 if live else 2):
                             if has_window(capture(i)):
                                 head = i
                                 break
                     if head is None:
-                        raise RuntimeError("Test window did not appear on either monitor")
+                        raise RuntimeError("Test window did not appear on the guest display")
                     time.sleep(.45)
                     before, overview, opened = action(head, "meta_l")
                     _, desktop, closed = action(head, "esc")
@@ -126,7 +142,7 @@ def run():
                         raise RuntimeError("Overview, focus restoration or minimization failed")
                     key("meta_l")
                     time.sleep(.55)
-                    if (lab["STATE"] / "session").read_text().strip() == "wayland":
+                    if session == "wayland":
                         key("f6")
                         time.sleep(.1)
                     _, restored, restored_count = action(head, "ret")
@@ -143,5 +159,12 @@ def run():
 
 
 if __name__ == "__main__":
-    argparse.ArgumentParser(description=__doc__).parse_args()
-    run()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--stillo", action="store_true", help="use a diskless Stillo Linux guest with all windows closed")
+    args = parser.parse_args()
+    if args.stillo:
+        from motion_live import diskless
+        with diskless() as live_lab:
+            run(live_lab)
+    else:
+        run()

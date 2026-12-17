@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# Resolve a trusted pair of local archives once for the desktop and ISO builds.
+set -euo pipefail
+dir=$(realpath -e "${1:?Usage: gtk-pair GTK_PACKAGE_DIRECTORY}")
+shopt -s nullglob
+latest=
+version=
+for candidate in "$dir"/stillo-gtk3-[0-9]*-x86_64.pkg.tar.zst; do
+    info=$(pacman -Qp "$candidate")
+    [[ ${info%% *} == stillo-gtk3 ]] || { echo "Unexpected package: $info" >&2; exit 1; }
+    current=${info#* }
+    if [[ -z "$latest" ]] || (( $(vercmp "$current" "$version") > 0 )); then
+        latest=$candidate
+        version=$current
+    fi
+done
+[[ -n "$latest" ]] || { echo "No stillo-gtk3 package in $dir" >&2; exit 1; }
+shim="$dir/stillo-gtk-layer-shell-$version-x86_64.pkg.tar.zst"
+if [[ ! -f $shim || $(pacman -Qp "$shim") != "stillo-gtk-layer-shell $version" ]]; then
+    echo "Missing or mismatched layer-shell package for $version" >&2
+    exit 1
+fi
+printf '%s\n' "$latest" "$shim"

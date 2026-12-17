@@ -94,6 +94,8 @@ def rank(words, title, url):
 
 
 def self_test():
+    from unittest.mock import Mock, patch
+
     with tempfile.TemporaryDirectory() as tmp:
         db = os.path.join(tmp, "places.sqlite")
         with sqlite3.connect(db) as c:
@@ -118,6 +120,16 @@ def self_test():
             f.write("# comment\nHost web1 web2\n  User me\nHost *.internal !x\nInclude %s/extra\n" % tmp)
         assert read_ssh(conf) == ["web1", "web2", "included-box"], read_ssh(conf)
     assert matches(["docs", "example"], "Example docs", "https://example.org")
+    # A settings change must invalidate the cache even in the first five minutes of boot.
+    with patch.object(time, "monotonic", return_value=12):
+        plugin = Mock(settings={"firefox": False, "chromium": False, "ssh": True})
+        provider = Bookmarks(plugin)
+        provider.discover()
+        assert provider.files
+        plugin.settings["ssh"] = False
+        plugin.on_settings_changed.call_args.args[0](["ssh"])
+        provider.discover()
+        assert not provider.files
     print("all passed")
     return 0
 
@@ -127,12 +139,12 @@ class Bookmarks:
         self.plugin = plugin
         self.cache = {}       # path -> (mtime, entries)
         self.files = []
-        self.found_at = 0
+        self.found_at = None
         plugin.search(self.search, self.activate)
-        plugin.on_settings_changed(lambda keys: setattr(self, "found_at", 0))
+        plugin.on_settings_changed(lambda keys: setattr(self, "found_at", None))
 
     def discover(self):
-        if time.monotonic() - self.found_at < 300 and self.files:
+        if self.found_at is not None and time.monotonic() - self.found_at < 300 and self.files:
             return
         settings = self.plugin.settings
         files = []

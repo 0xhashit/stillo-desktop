@@ -477,7 +477,7 @@ static void style(GtkWidget *w, const char *name) {
     gtk_style_context_add_class(gtk_widget_get_style_context(w), name);
 }
 
-static const char notice_css[] =
+const char fg_clipboard_notice_css[] =
     ".fg-clip-notice {background:alpha(@stillo_bg,0.94);color:@stillo_ink;border:1px solid alpha(@stillo_ink,0.10);"
     "border-radius:14px;padding:8px 8px 8px 10px;box-shadow:0 8px 24px rgba(0,0,0,0.22),0 1px 3px rgba(0,0,0,0.12);}"
     ".fg-light .fg-clip-notice {background:alpha(@stillo_bg,0.96);border-color:alpha(black,0.08);"
@@ -674,17 +674,15 @@ static void changed(GSettings *settings, const char *key, gpointer data) {
     update();
 }
 
-void fg_clipboard_guard_init(void) {
+gboolean fg_clipboard_guard_supported(void) {
     GSettingsSchemaSource *schemas = g_settings_schema_source_get_default();
     GSettingsSchema *schema = schemas ? g_settings_schema_source_lookup(schemas, "org.stillo.desktop", TRUE) : NULL;
     gboolean usable = schema && g_settings_schema_has_key(schema, "clipboard-clean-lookalikes");
     if (schema) g_settings_schema_unref(schema);
-    if (!usable) return;
-    GtkCssProvider *css = gtk_css_provider_new();
-    gtk_css_provider_load_from_data(css, notice_css, -1, NULL);
-    gtk_style_context_add_provider_for_screen(gdk_screen_get_default(), GTK_STYLE_PROVIDER(css),
-                                              GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
-    g_object_unref(css);
+    return usable;
+}
+
+void fg_clipboard_guard_init(void) {
     prefs = g_settings_new("org.stillo.desktop");
     g_signal_connect(prefs, "changed::clipboard-clean", G_CALLBACK(changed), NULL);
     update();

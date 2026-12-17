@@ -11,7 +11,12 @@
     padding = 13
     horizontal_padding = 16
     icon_position = left
-    max_icon_size = 36
+    min_icon_size = 44
+    max_icon_size = 44
+    icon_corner_radius = 10
+    text_icon_padding = 13
+    enable_recursive_icon_lookup = true
+    icon_theme = "Adwaita"
     # Left click runs the default action (it reaches the sending app), middle click picks another action.
     mouse_left_click = do_action, close_current
     mouse_middle_click = context
@@ -39,4 +44,4 @@
 # Enabled by Settings → Notifications when "Show message text" is off.
 [stillo-private]
     enabled = false
-    format = "<b>%a</b>\nNew notification"
+    format = "<span size='small' alpha='62%'>%a</span>\n<b>New notification</b>"

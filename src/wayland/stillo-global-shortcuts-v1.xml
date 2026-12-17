@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<protocol name="stillo_global_shortcuts_v1">
+  <copyright>
+    Part of Stillo. Same license as the rest of the source tree.
+  </copyright>
+  <description summary="key combinations that reach an app while another app has the focus">
+    Stillo's GlobalShortcuts portal (xdg-desktop-portal-stillo) registers the key combinations that the
+    person allowed an app to use everywhere, such as Discord's push to talk. The compositor reports only
+    when one of those combinations goes down and comes up again, never any other key. The key still reaches
+    the focused app as usual. The compositor offers this global only to the portal program itself.
+  </description>
+
+  <interface name="stillo_global_shortcuts_v1" version="1">
+    <request name="add">
+      <description summary="watch a key combination">
+        Adding an id that is already watched replaces its combination.
+      </description>
+      <arg name="id" type="uint" summary="chosen by the client"/>
+      <arg name="keysym" type="uint" summary="the key's unshifted XKB keysym, lower case for letters"/>
+      <arg name="modifiers" type="uint" summary="1 Shift, 4 Ctrl, 8 Alt, 64 Super; the others must be up"/>
+    </request>
+    <request name="remove">
+      <arg name="id" type="uint"/>
+    </request>
+    <request name="destroy" type="destructor"/>
+    <event name="pressed">
+      <arg name="id" type="uint"/>
+      <arg name="time" type="uint" summary="milliseconds, undefined base"/>
+    </event>
+    <event name="released">
+      <description summary="the key of a pressed combination came up"/>
+      <arg name="id" type="uint"/>
+      <arg name="time" type="uint" summary="milliseconds, undefined base"/>
+    </event>
+  </interface>
+</protocol>

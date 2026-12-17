@@ -8,6 +8,10 @@
 #   packaging/arch/build-package --nodeps   # extra flags go to makepkg
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
+if [[ -n ${STILLO_GTK_PACKAGES:-} ]]; then
+  STILLO_GTK_PACKAGES=$(realpath -e "$STILLO_GTK_PACKAGES")
+  export STILLO_GTK_PACKAGES
+fi
 cd "$here"
 
 export STILLO_JOBS="${STILLO_JOBS:-4}"
@@ -82,6 +86,13 @@ echo "  and $drivers (optional hardware detection and drivers)"
 echo "  and $backup (optional Backups: file backups and restore points before updates)"
 echo "  and $notes (Stillo Notes)"
 echo "  and $apps (installs all of the apps above except the login screen)"
+if [[ -n ${STILLO_GTK_PACKAGES:-} ]]; then
+  pair=$("$here/gtk-pair" "$STILLO_GTK_PACKAGES")
+  mapfile -t toolkit <<< "$pair"
+  echo "Try the fork on a fresh Stillo Linux live boot from the desktop checkout"
+  printf '  ./vm/start stillo --gtk %q --layer-shell %q --desktop-package %q\n' "${toolkit[0]}" "${toolkit[1]}" "$pkg"
+  exit 0
+fi
 echo "Install or upgrade the desktop with every Stillo app:"
 echo "  sudo pacman -U $pkg $terminal $files $monitor $backup $drivers $calendar $agent $notes $apps"
 echo "Or only the desktop:"

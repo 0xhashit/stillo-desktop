@@ -28,6 +28,8 @@ executable('stillo-greeter-config', ['config-helper.c'],
   install: true, install_dir: greeter_libexec)
 
 greeter_conf = configuration_data()
+greeter_conf.set('GREETER_USER', system_backend == 'apt' ? '_greetd' : 'greeter')
+greeter_conf.set('GREETER_VT', system_backend == 'apt' ? 7 : 1)
 greeter_conf.set('LIBEXEC', greeter_libexec)
 greeter_conf.set('BINDIR', get_option('prefix') / get_option('bindir'))
 greeter_conf.set('DATADIR', get_option('prefix') / get_option('datadir'))
@@ -43,7 +45,11 @@ configure_file(input: '../../data/greeter/greetd.toml.in', output: 'greetd.toml'
                install: true, install_dir: get_option('datadir') / 'stillo/greeter')
 configure_file(input: '../../data/greeter/org.stillo.greeter.policy.in', output: 'org.stillo.greeter.policy',
                configuration: greeter_conf, install: true, install_dir: get_option('datadir') / 'polkit-1/actions')
-install_data('../../data/pam/stillo-greeter', install_dir: get_option('sysconfdir') / 'pam.d')
-install_data('../../data/greeter/greeter.conf', install_dir: get_option('sysconfdir') / 'stillo')
-install_data('../../data/greeter/stillo-greeter.tmpfiles', rename: 'stillo-greeter.conf',
+greeter_pam = system_backend == 'apt' ? 'stillo-greeter-apt' : 'stillo-greeter'
+install_data('../../data/pam/' + greeter_pam, rename: 'stillo-greeter', install_dir: get_option('sysconfdir') / 'pam.d')
+configure_file(input: '../../data/greeter/greeter.conf', output: 'greeter.conf',
+               configuration: {'ACCENT': ubuntu_theme ? '#e95420' : '#0a84ff'},
+               install: true, install_dir: get_option('sysconfdir') / 'stillo')
+configure_file(input: '../../data/greeter/stillo-greeter.tmpfiles', output: 'stillo-greeter.conf',
+               configuration: greeter_conf, install: true,
              install_dir: get_option('prefix') / 'lib/tmpfiles.d')

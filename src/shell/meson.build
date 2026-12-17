@@ -1,5 +1,5 @@
 shell_deps = [
-  dependency('gtk+-3.0'),
+  motion_dep,
   dependency('gtk-layer-shell-0', version: '>=0.6'),
   dependency('gio-unix-2.0'),
   dependency('x11'),
@@ -49,15 +49,18 @@ toplevel_protocol += [
                 output: 'xdg-output-unstable-v1-protocol.c',
                 command: [shell_scanner, 'private-code', '@INPUT@', '@OUTPUT@']),
 ]
-shell_args = ['-DSTILLO_DATA_DIR="' + (get_option('prefix') / get_option('datadir') / 'stillo') + '"'] + dynamic_args
+shell_args = ['-DSTILLO_DATA_DIR="' + (get_option('prefix') / get_option('datadir') / 'stillo') + '"',
+              '-DSTILLO_LIBEXEC="' + (get_option('prefix') / get_option('libexecdir') / 'stillo') + '"'] + dynamic_args
 shell_deps += [heif_dep]
 menu_dep = dependency('dbusmenu-gtk3-0.4', required: false)
 if menu_dep.found()
   shell_deps += [menu_dep]
   shell_args += ['-DHAVE_DBUSMENU']
 endif
-executable('stillo-shell', ['main.c', 'access.c', 'session.c', 'launcher.c', 'overview-motion.c', 'filesearch.c', 'tray.c', 'x11-previews.c', 'xsettings.c', 'dock.c', 'pinned-apps.c', 'tasks.c', 'profiles.c', 'profile-links.c', 'plugin-search.c', 'quick-settings.c', 'status-panel.c', 'status-network.c', 'status-sound.c', 'status-bluetooth.c', 'status-phone.c', 'phone.c', 'phone-clipboard.c', 'clipboard-guard.c', 'clip-clean.c', 'night-light.c', 'notification-center.c', 'outside-catcher.c', 'calendar-events.c', 'banners.c', 'plugin-shortcuts.c', 'media-keys.c', 'desktop-widgets.c', '../plugins/api.c', 'outputs.c', 'background.c', 'dynamic.c', 'badges.c', '../plugins/supervisor.c'] + toplevel_protocol,
+executable('stillo-shell', ['hover-probe.c', 'main.c', 'access.c', 'session.c', 'launcher.c', 'overview-motion.c', 'panel-motion.c', 'filesearch.c', 'tray.c', 'x11-previews.c', 'xsettings.c', 'dock.c', 'pinned-apps.c', 'tasks.c', 'profiles.c', 'profile-links.c', 'plugin-search.c', 'quick-settings.c', 'status-panel.c', 'status-network.c', 'status-sound.c', 'status-bluetooth.c', 'status-battery.c', 'status-phone.c', 'phone.c', 'phone-clipboard.c', 'clipboard-guard.c', 'clip-clean.c', 'night-light.c', 'notification-center.c', 'outside-catcher.c', 'calendar-events.c', 'banners.c', 'notification-apps.c', 'plugin-shortcuts.c', 'media-keys.c', 'desktop-widgets.c', '../plugins/api.c', 'outputs.c', 'background.c', 'dynamic.c', 'badges.c', '../plugins/supervisor.c'] + toplevel_protocol,
   dependencies: shell_deps, c_args: shell_args, install: true)
+
+install_data('stillo-notification-sound', install_dir: get_option('libexecdir') / 'stillo', install_mode: 'rwxr-xr-x')
 
 executable('stillo-window-menu', 'window-menu.c',
   dependencies: [dependency('gtk+-3.0'), dependency('gtk+-wayland-3.0'), dependency('gtk-layer-shell-0', version: '>=0.6')],
@@ -82,3 +85,13 @@ clip_clean_test = executable('test-clip-clean', ['../../tests/clip-clean.c', 'cl
                              dependencies: dependency('glib-2.0'), include_directories: include_directories('.'),
                              build_by_default: false)
 test('clipboard cleaning removes hidden characters and keeps real text', clip_clean_test)
+
+xvfb_run = find_program('xvfb-run', required: false)
+if xvfb_run.found() and dbus_run_session.found()
+  animation_test = executable('test-shell-animation', ['../../tests/shell-animation.c', 'overview-motion.c', 'panel-motion.c'],
+                              dependencies: motion_dep, include_directories: include_directories('.'),
+                              build_by_default: false)
+  test('shell panel reversal and reduced motion', dbus_run_session,
+       args: ['--', xvfb_run.full_path(), '-a', animation_test],
+       env: ['GDK_BACKEND=x11', 'GSETTINGS_BACKEND=memory', 'NO_AT_BRIDGE=1'])
+endif

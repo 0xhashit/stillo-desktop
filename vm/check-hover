@@ -1,0 +1,178 @@
+#!/usr/bin/env python3
+"""Measure the live Stillo panel's restyle and frame pacing under real QEMU tablet input."""
+import argparse
+from functools import partial
+import math
+from pathlib import Path
+import runpy
+import statistics
+import time
+from typing import NamedTuple
+
+from motion_live import CHECK_SEAT, SESSION_ENV, LiveProcess, diskless
+
+PROBE = SESSION_ENV + """
+import time
+if not Path('/run/stillo-hover-test').exists():
+    sys.exit('Boot a fresh diskless guest with --verify-gtk or a current --desktop-package first')
+directory = Path(os.environ['XDG_RUNTIME_DIR'])
+request, ready, result = [directory / ('stillo-hover.' + name) for name in ('request', 'ready', 'result')]
+def await_file(path, timeout):
+    deadline = time.monotonic() + timeout
+    while not path.exists():
+        if time.monotonic() > deadline:
+            sys.exit('No reply from the live hover probe. Check the desktop package and panel')
+        time.sleep(.025)
+    print(path.read_text())
+if sys.argv[1] == 'start':
+    for path in (request, ready, result):
+        path.unlink(missing_ok=True)
+    request.touch(mode=0o600)
+    await_file(ready, 2)
+else:
+    try:
+        if ready.exists():
+            await_file(result, 7)
+    finally:
+        for path in (request, ready, result):
+            path.unlink(missing_ok=True)
+"""
+
+
+def pointer(qmp, x, y, width, height):
+    events = [{"type": "abs", "data": {"axis": axis, "value": round(pos * 32767 / (size - 1))}}
+              for axis, pos, size in (("x", x, width), ("y", y, height))]
+    qmp("input-send-event", {"events": events})
+
+
+def sweep(qmp, x, y, width, height):
+    if not (0 < x < width // 4 and 0 < y < height // 4):
+        raise RuntimeError("Unexpected panel geometry on the single-head guest")
+    # Keep hover transitions active throughout the run. Alternate between the
+    # launcher and empty panel space. The timeout in the shell is five seconds.
+    deadline = time.monotonic() + 3.5
+    sent = 0
+    try:
+        while time.monotonic() < deadline:
+            pointer(qmp, x if sent % 2 == 0 else width // 4, y, width, height)
+            sent += 1
+            time.sleep(.011)
+    finally:
+        pointer(qmp, width // 2, height // 2, width, height)
+    return sent
+
+
+class Frame(NamedTuple):
+    crossings: int
+    layout: int
+    paint: int
+    present: int
+    refresh: int
+    start: int
+    counter: int
+
+
+def gaps(frames, field, refresh_us):
+    # A tick without a draw or feedback breaks adjacency on that timeline.
+    intervals = [field(b) - field(a) for a, b in zip(frames, frames[1:])
+                 if field(b) > field(a) > 0]
+    return sum(t > 1.5 * refresh_us for t in intervals), len(intervals)
+
+
+def pacing(frames, hz, label):
+    period = 1e6 / hz
+    ticks, pairs = gaps(frames, lambda f: f.start, period)
+    paint, paints = gaps(frames, lambda f: f.paint, period)
+    present, presents = gaps(frames, lambda f: f.present, period)
+    # Check every paint pair lacking usable feedback. Sparse presentation
+    # timestamps must not hide stalls elsewhere in the sample.
+    fallback = sum(b.paint > a.paint > 0 and b.paint - a.paint > 1.5 * period
+                   and not b.present > a.present > 0 for a, b in zip(frames, frames[1:]))
+    # A steady 50 Hz clock has no intervals above 25 ms but still misses 60 Hz.
+    expected = math.floor((frames[-1].start - frames[0].start) / period + .5)
+    shortfall = max(0, expected - pairs)
+    print(f"{label} at {hz:.2f} Hz, gaps > {1.5 * period / 1000:.2f} ms")
+    print(f"  GTK clock: {ticks}/{pairs} gaps, {shortfall} ticks short over the sample")
+    print(f"  GTK paint: {paint}/{paints} gaps, {fallback} without adjacent presentation feedback")
+    print(f"  GDK presentation: {present}/{presents} gaps" if presents else
+          "  GDK presentation: unavailable for adjacent ticks")
+    return bool(ticks or shortfall or present or fallback)
+
+
+def report(text, refresh_mhz, sent, native=False):
+    # One row per continuous GDK tick. All timestamps are in microseconds.
+    frames = []
+    for row in text.splitlines():
+        fields = row.split()
+        if len(fields) != len(Frame._fields):
+            raise RuntimeError("Missing continuous hover timings. Boot the matching desktop package")
+        frames.append(Frame(*map(int, fields)))
+    active = [i for i, frame in enumerate(frames) if frame.crossings]
+    if not active:
+        raise RuntimeError("No panel hover crossings reached GTK")
+    frames = frames[active[0]:active[-1] + 1]
+    if any(b.counter != a.counter + 1 or not b.start > a.start > 0
+           for a, b in zip(frames, frames[1:])):
+        raise RuntimeError("Incomplete or non-monotonic hover clock sample")
+
+    samples = sorted(f.layout for f in frames if f.crossings and f.layout >= 0)
+    painted = sum(f.paint > 0 for f in frames)
+    if len(samples) < 40 or painted < 40:
+        raise RuntimeError(f"Too few hover frames ({len(samples)} layouts, {painted} paints from {sent} inputs)")
+    p95 = samples[math.ceil(.95 * len(samples)) - 1]
+    refreshes = [f.refresh for f in frames if f.refresh > 0]
+    native_hz = refresh_mhz / 1000 if refresh_mhz else 1e6 / statistics.median(refreshes) if refreshes else 0
+    elapsed = (frames[-1].start - frames[0].start) / 1e6
+    rate = (len(frames) - 1) / elapsed
+    stamps = [f.present for f in frames if f.present > 0]
+    coalesced = sum(max(0, f.crossings - 1) for f in frames)
+    idle = sum(not f.crossings and not f.paint for f in frames)
+    print(f"{sent} inputs, {sum(f.crossings for f in frames)} GTK hover crossings, "
+          f"{coalesced} extra crossings within ticks")
+    print(f"Observed GTK clock: {len(frames)} ticks over {elapsed:.3f} s ({rate:.2f} Hz), "
+          f"{painted} panel paints, {idle} idle ticks, {len(frames) - painted - idle} hover ticks without paint")
+    print(f"GDK presentation timestamps: {len(stamps)}/{painted} paints "
+          f"({painted - len(stamps)} missing, timestamps may be estimated)")
+    if len(stamps) > 1 and stamps[-1] > stamps[0]:
+        print(f"Observed feedback rate: {(len(stamps) - 1) * 1e6 / (stamps[-1] - stamps[0]):.2f} Hz")
+    if native_hz and rate > 1.5 * native_hz:
+        print("Clock exceeds 1.5× nominal refresh. Virtual callbacks cannot establish scanout cadence.")
+    print(f"Panel update through layout including CSS: {len(samples)} samples, "
+          f"median {statistics.median(samples)/1000:.3f} ms, p95 {p95/1000:.3f} ms (target ≤ 4 ms)")
+    slow = pacing(frames, 60, "Required")
+    if native_hz:
+        label = "Monitor" if refresh_mhz else "Estimated from GDK"
+        native_slow = pacing(frames, native_hz, label + (" (required)" if native else " (diagnostic)"))
+    else:
+        print("Monitor refresh unavailable")
+        if native:
+            raise RuntimeError("Cannot check native frame budget without a refresh rate")
+        native_slow = False
+    if p95 > 4000 or slow or (native and native_slow):
+        raise RuntimeError("Hover timing exceeded the frame budget")
+
+
+def run(native):
+    with diskless() as live:
+        session = LiveProcess(SESSION_ENV + CHECK_SEAT).wait()
+        print(f"Testing Stillo Linux panel hover on {session}", flush=True)
+        lab = runpy.run_path(str(Path(__file__).with_name("start")))
+        qmp = partial(lab["qmp"], monitor=live.MONITOR)
+        try:
+            target = LiveProcess(PROBE, "start").wait()
+            x, y, width, height, refresh = map(int, target.split())
+            sent = sweep(qmp, x, y, width, height)
+        finally:
+            result = LiveProcess(PROBE, "finish").wait()
+        report(result, refresh, sent, native)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--stillo", action="store_true", required=True, help="use a diskless Stillo GTK test guest")
+    parser.add_argument("--native", action="store_true", help="also enforce the monitor rate in addition to 60 Hz")
+    args = parser.parse_args()
+    try:
+        run(args.native)
+    except (OSError, ValueError, RuntimeError) as error:
+        parser.exit(1, f"check-hover: {error}\n")

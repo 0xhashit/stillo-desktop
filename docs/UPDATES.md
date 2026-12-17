@@ -1,11 +1,20 @@
-# Software updates on Stillo Linux
+# Software updates on Stillo
 
-Stillo Linux installs updates by itself, picks a kernel that changes slowly, and asks for a restart only
-when it suits you. All of this lives in the `stillo-updates` package. Only the Stillo Linux image installs
-it. The Stillo desktop on another distribution (Manjaro, plain Arch) never gets it, and Settings shows no
-Software Update page there.
+The complete desktop includes `stillo-updates`. Settings reads the helper's status and offers controls
+for the running distribution. Existing Arch-family installations start with notifications only.
+Ubuntu and Debian retain the system policy until you make an explicit choice.
 
-## What happens
+## Ubuntu and Debian
+
+Check refreshes APT and reads the native package cache with python-apt. Update Now installs upgrades
+with new dependencies allowed and removals blocked. APT handles locks and keeps local configuration.
+Unattended upgrades uses the distribution schedule. Security selects security origins for the current
+release. All adds the base, updates and Stillo origins. Off stops automatic installation. System default
+removes Stillo's policy in `/etc/apt/apt.conf.d/92stillo-policy`. The Stillo timer reads cached candidates.
+Kernel buttons add an available standard or Ubuntu HWE kernel alongside installed kernels. Restart
+notices follow the distribution's reboot marker and the driver helper.
+
+## Arch and Manjaro
 
 - **Every six hours** `stillo-updates.timer` runs `/usr/lib/stillo/stillo-updates run` as root, at low CPU
   and disk priority. It reads the Arch Linux news, then lists available updates with `checkupdates` (in its
@@ -13,7 +22,7 @@ Software Update page there.
   security fixes among them with `arch-audit --upgradable`.
 - **Settings → Software Update → Install automatically** decides what happens next:
   - **Off**: nothing is installed. You still get a notification when updates are ready.
-  - **Security updates** (the default): on a day when an update fixes a known vulnerability or brings a
+  - **Security updates** (the installer default): on a day when an update fixes a known vulnerability or brings a
     new kernel, everything is installed. Other days, nothing is installed and you are told.
   - **All updates**: everything is installed as it comes.
 - **Notifications** (`stillo-updates-notify.path` in each user's systemd manager): "N updates are ready"

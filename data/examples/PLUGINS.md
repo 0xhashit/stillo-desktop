@@ -172,6 +172,8 @@ Unit=minutes
 | `Default` | The value until the user changes it: `true` or `false`, a choice's value, a number, or text. |
 | `Choices` | For `choice`: `value:Label` pairs separated by `;`. A value without a label is shown as written. |
 | `Min`, `Max`, `Step`, `Unit` | For `number`: the range, the step of the arrows, and a word shown after the box. |
+| `Group` | Puts the row in a titled group of its own, such as `Notifications`. Rows with the same `Group` share it, in manifest order; rows without one go under **Settings**. Translatable. |
+| `Placeholder` | For `text`: grey text shown while the box is empty, such as `All repositories`. Translatable. |
 
 Settings saves the values in `~/.config/stillo/plugins/<Id>.ini`, under `[Settings]`. The desktop passes that path in `STILLO_PLUGIN_SETTINGS`. The helper libraries read it, fill in defaults from the manifest, convert the values to the declared type and watch the file, so a plugin sees changes immediately. A **Reset** row on the plugin's page deletes the file.
 
@@ -251,7 +253,7 @@ The desktop draws the widget on frosted glass over the wallpaper, in the Stillo 
 
 Sizes are `small` (one grid cell), `medium` (two cells wide), `large` (two by two), `wide` (four cells wide) and `extra-large` (four by two). A wide or extra-large widget with a headline, gauges, chart or rows and also items or sections puts the first on the left and the list on the right, which suits an overview with a lot to show. `size` is the plugin's suggestion and `sizes` lists the ones the user may pick in Settings or with a right click on the widget. `on_activate(item_id)` runs on a click, with the item's ID or `""` for the widget itself. In JavaScript: `plugin.widget(id, title, {icon, size, sizes, tint, onActivate})`, `widget.update({headline, headlineIcon, caption, gauges, rows, items, sections, chart, chartLabel, footnote})`, `new Stillo.Gauge(label, value, fraction)`, `new Stillo.Row(label, value, {icon, id})` `new Stillo.Item(id, title, detail)` and `new Stillo.Section(title, items, {badge})`.
 
-Users manage widgets in **Settings → Widgets**: whether they show, the corner they line up from, and for each plugin its widgets' sizes. They drag widgets on the desktop to move them, also onto another display, where a widget keeps its place; while that display is unplugged its widgets wait on the main display. They can lock them in place from the desktop's right-click menu or Settings. A plugin that also has a top-bar item (`Provides=top-bar;desktop-widgets`) shows in the top bar until the user picks **Desktop** or **Both** under **Show in**; the desktop then hides the top-bar items or the widgets that are not wanted, so the plugin itself does not need to know. Weather and the Resource Monitor work this way; News shows on the desktop only.
+Users manage widgets in **Settings → Widgets**: whether they show, the corner they line up from, and for each plugin its widgets' sizes. They drag widgets on the desktop to move them, also onto another display, where a widget keeps its place; while that display is unplugged its widgets wait on the main display. Dragging a widget's edge or corner resizes it to any number of grid cells, also past the sizes it offers, so a widget should fill whatever room it gets: a taller widget shows more items, a wider one more columns. Widgets snap to a grid whose spacing the user picks in Settings, and while one is moved or resized a faint grid and an outline show where it lands. They can lock them in place from the desktop's right-click menu or Settings. A plugin that also has a top-bar item (`Provides=top-bar;desktop-widgets`) shows in the top bar until the user picks **Desktop** or **Both** under **Show in**; the desktop then hides the top-bar items or the widgets that are not wanted, so the plugin itself does not need to know. Weather and the Resource Monitor work this way; News shows on the desktop only.
 
 ### Settings
 
@@ -358,7 +360,7 @@ Search terms arrive folded to lower case and split into words. The library shows
 
 A widget ID uses letters, digits, `-` and `_`. Its content dictionary has these optional keys, matching the helper fields above: `title` (s), `icon` (s), `tint` (s), `size` (s: `small`, `medium`, `large`, `wide` or `extra-large`), `sizes` (as), `headline` (s), `headline-icon` (s), `caption` (s), `gauges` (`a(ssd)`: label, value, fraction), `rows` (`a(sss)`: icon, label, value), `row-ids` (as: one ID per row, in order; an empty string leaves that row unclickable; hosts that do not know the key ignore it), `items` (`a(sss)`: ID, title, detail), `sections` (`a(ssa(sss))`: title, badge, items), `chart` (ad), `chart-label` (s) and `footnote` (s). Unknown keys are ignored, so later hosts can add more. Emit `WidgetsChanged()` whenever the content changes; the desktop then calls `GetWidgets()` again. Updating a few times a minute at most keeps the desktop idle. `Activate(widget, item)` reports a click, with an item ID from `items` or `sections`, a row ID from `row-ids`, or an empty string for the widget itself.
 
-The user's choices are in `org.stillo.desktop.widgets`: `show-widgets`, `corner`, `placement` (plugin ID to `top-bar`, `desktop` or `both`), `hidden`, `sizes`, `positions` and `locked`. A plugin may read `placement` to skip work for a place it is not shown in, but does not need to.
+The user's choices are in `org.stillo.desktop.widgets`: `show-widgets`, `corner`, `placement` (plugin ID to `top-bar`, `desktop` or `both`), `hidden`, `sizes`, `positions`, `locked`, `spacing` and `show-grid`. A plugin may read `placement` to skip work for a place it is not shown in, but does not need to.
 
 ### Top-bar items
 
@@ -373,7 +375,7 @@ Later v1 hosts add these methods. Check for them before use, because older hosts
 - `Diagnostics()` returns `a(sss)` tuples of subject, severity (`error`, `warning` or `info`) and message. The subject is a plugin ID, or the manifest path when no usable ID exists. It explains skipped manifests (for example "Written for plugin API 2"), ignored shortcut or setting groups, missing `TryExec` programs, crashes with their exit status or signal, and provider faults.
 - `Retry(id)` starts an enabled plugin that has stopped, without toggling it off and on.
 - `Providers(capability)` lists the running plugins that offer `search`, `quick-settings`, `shortcuts`, `desktop-widgets` or another capability word.
-- `Describe(id) → a{sv}` returns `icon` (s), `runtime` (s: Python, JavaScript, C, Shell or empty), `provides` (as), `directory` (s), `settings-file` (s), `shortcuts` (`a(sss)`: action, name, suggested binding) and `settings` (`aa{sv}`, one dictionary per `[Setting]` group with `key`, `type`, `name`, `description`, `default`, and when given `choices` `a(ss)`, `min`, `max`, `step` (d) and `unit`).
+- `Describe(id) → a{sv}` returns `icon` (s), `runtime` (s: Python, JavaScript, C, Shell or empty), `provides` (as), `directory` (s), `settings-file` (s), `shortcuts` (`a(sss)`: action, name, suggested binding) and `settings` (`aa{sv}`, one dictionary per `[Setting]` group with `key`, `type`, `name`, `description`, `default`, and when given `choices` `a(ss)`, `min`, `max`, `step` (d), `unit`, `group` and `placeholder`).
 
 ```sh
 gdbus call --session -d org.stillo.Plugins -o /org/stillo/Plugins -m org.stillo.Plugins1.List
@@ -392,15 +394,3 @@ Install code from authors you trust. Plugins run with the logged-in user's acces
 The v1 contract covers the manifest fields and argument parsing above, environment names, and the D-Bus method, signal and tuple signatures. An additive release can introduce optional manifest keys or new interface members. Existing keys, methods, result shapes, IDs and action meanings keep their v1 behaviour. A breaking change requires a new major version and an explicit migration path. When a new major ships, hosts keep loading every earlier major they supported, so an installed v1 plugin keeps working after the upgrade. The helper libraries follow the same rule: new functions may appear, and existing ones keep their behaviour. Third-party GTK, interpreter and system-package dependencies have their own compatibility policies.
 
 Run `meson test -C build 'plugin v1 compatibility' --print-errorlogs` before releasing a host update. The test starts an isolated D-Bus and loads unchanged external v1 fixtures written in Python, C and (when GJS is installed) JavaScript. It checks their arguments and environment and applies unknown additive metadata without a restart. It also rejects an incompatible major and checks each diagnostic, then exercises crash, `Retry`, disable and the optional capabilities through Keep Awake, and `Describe` with settings and icons. The fixtures are frozen: `compat-v1/FROZEN` records their checksums and the test fails if one changes. Add a new fixture for new behaviour instead of editing one. The test needs Python 3 and D-Bus tools, and PyGObject for the capability part.
-
-### Plugins written for Fagran
-
-Stillo was called Fagran when plugin API v1 was released. Plugins written then keep working without changes:
-
-- Manifests with a `[Fagran Plugin]` group are read like `[Stillo Plugin]`, and `~/.local/share/fagran/plugins/` and `/usr/share/fagran/plugins/` are still searched.
-- The plugin gets `FAGRAN_PLUGIN_ID`, `FAGRAN_PLUGIN_API_VERSION` and `FAGRAN_PLUGIN_SETTINGS` as well, with the same values as the `STILLO_*` variables.
-- `import fagran` and `imports.fagran` load the same helper library as `import stillo` and `imports.stillo`.
-- The shell calls `org.fagran.SearchProvider1`, `org.fagran.QuickSettings1` and `org.fagran.Shortcuts1` at their `/org/fagran/...` paths when a plugin does not answer under the `org.stillo` names, and listens for `ItemsChanged` under both.
-- The plugin host also answers as `org.fagran.Plugins1` on `org.fagran.Plugins` at `/org/fagran/Plugins`.
-
-New plugins should use the Stillo names. The frozen fixtures in `compat-v1/` are such Fagran-era plugins, and the `plugin v1 compatibility` test runs them unchanged.

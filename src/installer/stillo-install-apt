@@ -1,0 +1,183 @@
+#!/usr/bin/python3 -I
+"""APT stages of the Stillo installer, invoked by the privileged wizard after target confirmation."""
+import os
+from pathlib import Path
+import re
+import runpy
+import subprocess as sp
+import sys
+from gi.repository import GLib
+
+ROOT = Path("/mnt")
+MEDIA = Path("/run/live/medium")
+IMAGE = MEDIA / "live/filesystem.squashfs"
+LIB = Path(__file__).parent
+ON_IMAGE = set("mousepad galculator ristretto atril xarchiver parole gnome-disk-utility baobab gnome-logs".split())
+APPS = {key: key for key in ("thunderbird transmission-gtk foliate keepassxc gimp inkscape shotwell celluloid "
+                           "rhythmbox audacity obs-studio simple-scan fwupd orca flatpak gnome-boxes ufw").split()}
+APPS.update({"epiphany": "epiphany-browser", "libreoffice-fresh": "libreoffice", "cups": "cups system-config-printer"})
+
+
+def run(*cmd, stdin=None):
+    result = sp.run(cmd, input=stdin, text=True, stdout=sp.PIPE, stderr=sp.PIPE)
+    if result.returncode:
+        # Never report chpasswd's input, even on failure.
+        reason = "" if stdin is not None else result.stderr[-350:].strip()
+        raise ValueError(f"{cmd[2] if cmd[0] == 'chroot' else cmd[0]} failed. {reason}")
+    return result.stdout.strip()
+
+
+def target(*cmd, **kw):
+    return run("chroot", ROOT, *cmd, **kw)
+
+
+def packages(plan):
+    names = []
+    for app in plan["add"].replace(",", " ").split():
+        if app not in APPS:
+            raise ValueError("An app is unavailable for this image.")
+        names.extend(APPS[app].split())
+    for name in plan["extra"].replace(",", " ").split():
+        if not re.fullmatch(r"[a-z0-9][a-z0-9.+-]{0,98}[a-z0-9]", name):
+            raise ValueError("Use exact APT package names.")
+        names.append(name)
+    removed = plan["remove"].replace(",", " ").split()
+    if not set(removed) <= ON_IMAGE:
+        raise ValueError("Only optional included apps can be removed.")
+    return names, removed
+
+
+def validate(plan, platform):
+    if not platform["live"] or platform["packages"] != "apt" or not IMAGE.is_file():
+        raise ValueError("Boot from a Stillo APT installation image.")
+    suite = platform["codename"]
+    if suite not in ("resolute", "noble", "trixie") or run("unsquashfs", "-cat", IMAGE, "etc/stillo-base") != suite:
+        raise ValueError("The live system and installation image do not match.")
+    if platform["secure_boot"] is not False:
+        raise ValueError("This image needs Secure Boot disabled for installation.")
+    if plan["filesystem"] not in ("ext4", "btrfs", "xfs") or plan["swap"] not in ("file", "none"):
+        raise ValueError("Unsupported disk layout.")
+    if plan["bootloader"] != "grub" or plan["updates"] not in ("off", "security", "all"):
+        raise ValueError("Choose GRUB and a supported update policy.")
+    if not re.fullmatch(r"[a-zA-Z0-9_@.-]+", plan["language"]):
+        raise ValueError("Choose a supported language.")
+    if not re.fullmatch(r"[a-zA-Z0-9_+-]+(/[a-zA-Z0-9_+-]+)*", plan["timezone"]):
+        raise ValueError("Choose a valid time zone.")
+    for key in ("layout", "variant"):
+        if not re.fullmatch(r"[a-zA-Z0-9_()-]*", plan[key]):
+            raise ValueError("Choose a valid keyboard layout.")
+    packages(plan)
+
+
+def uuid(device):
+    return run("blkid", "-s", "UUID", "-o", "value", device)
+
+
+def write(name, text):
+    path = ROOT / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.unlink(missing_ok=True)
+    path.write_text(text)
+
+
+def copy(plan, encrypted):
+    disk = plan["disk"]
+    stem = disk + ("p" if disk[-1].isdigit() else "")
+    esp, system, boot = stem + "1", stem + "2", stem + "4"
+    source = "/dev/mapper/stillo" if encrypted else system
+    if run("findmnt", "-n", "-o", "UUID", "--mountpoint", ROOT) != uuid(source):
+        raise ValueError("Unexpected root filesystem.")
+    run("mkfs.ext4", "-F", boot)
+    (ROOT / "boot").mkdir(exist_ok=True)
+    run("mount", boot, ROOT / "boot")
+    run("unsquashfs", "-no-progress", "-f", "-d", ROOT, IMAGE)
+    (ROOT / "boot/efi").mkdir(exist_ok=True)
+    run("mount", "-o", "umask=0077", esp, ROOT / "boot/efi")
+    write("etc/fstab", f"UUID={uuid(source)} / {plan['filesystem']} defaults 0 1\n"
+          f"UUID={uuid(boot)} /boot ext4 defaults 0 2\nUUID={uuid(esp)} /boot/efi vfat umask=0077 0 2\n")
+    if encrypted:
+        write("etc/crypttab", f"stillo UUID={uuid(system)} none luks,initramfs\n")
+
+
+def configure(plan, autologin, suite):
+    if not ROOT.is_mount() or (ROOT / "etc/stillo-base").read_text().strip() != suite:
+        raise ValueError("The installation target does not match the live release.")
+    for name in ("dev", "sys", "proc", "run"):
+        run("mount", "--rbind", "/" + name, ROOT / name)
+        run("mount", "--make-rslave", ROOT / name)
+    # The image build deliberately keeps the base release's os-release and apt sources.
+    for name in ("etc/sudoers.d/stillo-live", "etc/greetd/config.toml", "usr/local/bin/stillo-live-session"):
+        (ROOT / name).unlink(missing_ok=True)
+    # The live session outside the target has the same UID. Delete only the target account.
+    target("userdel", "-f", "-r", "live")
+    user = plan["username"]
+    target("useradd", "-m", "-G", "sudo", "-s", "/bin/bash", "-c", plan["full_name"], user)
+    target("chpasswd", stdin=user + ":" + plan["password"] + "\n")
+    write("etc/hostname", plan["hostname"] + "\n")
+    write("etc/hosts", "127.0.0.1 localhost\n::1 localhost\n127.0.1.1 " + plan["hostname"] + "\n")
+    target("ln", "-sfn", "/usr/share/zoneinfo/" + plan["timezone"], "/etc/localtime")
+    write("etc/locale.gen", plan["language"] + " UTF-8\n")
+    target("locale-gen")
+    write("etc/default/locale", "LANG=" + plan["language"] + "\n")
+    write("etc/default/keyboard", f'XKBMODEL="pc105"\nXKBLAYOUT="{plan["layout"]}"\nXKBVARIANT="{plan["variant"]}"\n')
+    write("etc/environment", f'XKB_DEFAULT_LAYOUT={plan["layout"]}\nXKB_DEFAULT_VARIANT={plan["variant"]}\n')
+    if suite in ("noble", "resolute") and plan.get("light") == "true":
+        # Set the Stillo session default without using the live user's running dconf service.
+        schemas = "usr/share/glib-2.0/schemas"
+        write(f"{schemas}/95-stillo-installer.gschema.override",
+              "[org.gnome.desktop.interface:Stillo]\ncolor-scheme='prefer-light'\n"
+              "gtk-theme='Stillo-Ubuntu-Light'\nicon-theme='Yaru'\n")
+        target("glib-compile-schemas", "/" + schemas)
+        greeter = "etc/stillo/greeter.conf"
+        write(greeter, re.sub(r"(?m)^appearance=.*$", "appearance=light", (ROOT / greeter).read_text()))
+    target("stillo-greeter-setup", "enable")
+    if autologin:
+        target("/usr/lib/stillo/stillo-greeter-config", "autologin", user, "stillo-wayland")
+    target("/usr/lib/stillo/stillo-updates", "set", "mode", plan["updates"])
+    added, removed = packages(plan)
+    if removed:
+        target("apt-get", "-y", "remove", *removed)
+    try:
+        target("apt-get", "-o", "Acquire::Retries=0", "-o", "APT::Update::Error-Mode=any", "update")
+        if added:
+            target("apt-get", "--no-remove", "-y", "install", *added)
+        target("/usr/lib/stillo/stillo-drivers", "recommended")
+    except ValueError as error:
+        print("Check optional apps and drivers after login.", error)
+    target("dpkg", "--configure", "-a")
+    if target("dpkg", "--audit"):
+        raise ValueError("The installed system has unfinished package changes.")
+    (ROOT / "etc/stillo-live").unlink()
+    target("update-initramfs", "-u", "-k", "all")
+    if Path("/sys/firmware/efi").exists():
+        target("grub-install", "--target=x86_64-efi", "--efi-directory=/boot/efi", "--bootloader-id=Stillo")
+    else:
+        target("grub-install", "--target=i386-pc", plan["disk"])
+    target("update-grub")
+    run("sync")
+
+
+def main():
+    if os.getuid() != 0:
+        raise ValueError("Use the Stillo installation wizard.")
+    os.environ.update(PATH="/usr/sbin:/usr/bin:/sbin:/bin", DEBIAN_FRONTEND="noninteractive", LC_ALL="C")
+    info = runpy.run_path(str(LIB / "stillo-platform"))["current"]()
+    data = sys.stdin.buffer.read(65536)
+    file = GLib.KeyFile.new()
+    file.load_from_data(data.decode(), len(data), GLib.KeyFileFlags.NONE)
+    plan = {key: file.get_string("plan", key) for key in file.get_keys("plan")[0]}
+    validate(plan, info)
+    stage = sys.argv[1]
+    if stage == "copy":
+        copy(plan, file.get_boolean("plan", "encrypt"))
+    elif stage == "configure":
+        configure(plan, file.get_boolean("plan", "autologin"), info["codename"])
+    elif stage != "check":
+        raise ValueError("Unknown installation stage.")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, KeyError, ValueError, GLib.Error) as error:
+        sys.exit(str(error))

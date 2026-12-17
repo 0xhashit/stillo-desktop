@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <title>Stillo on Ubuntu</title>
+  <circle cx="64" cy="64" r="64" fill="#e95420"/>
+  <g fill="#fff">
+    <path opacity=".6" d="M53 39v-3a10 10 0 0 1 10-10h30a10 10 0 0 1 10 10v19a10 10 0 0 1-10 10h-2V55a16 16 0 0 0-16-16Z"/>
+    <path opacity=".8" d="M39 58v-3a10 10 0 0 1 10-10h26a10 10 0 0 1 10 10v18a10 10 0 0 1-10 10h-2v-9a16 16 0 0 0-16-16Z"/>
+    <rect x="22" y="64" width="45" height="36" rx="10"/>
+  </g>
+</svg>

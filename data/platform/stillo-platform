@@ -1,0 +1,79 @@
+#!/usr/bin/python3 -I
+"""Identify the running distribution independently of which foreign tools are installed."""
+import json
+import os
+import platform
+import sys
+from pathlib import Path
+
+PROFILES = {
+    "arch": ("arch", "pacman"), "manjaro": ("arch", "pacman"),
+    "endeavouros": ("arch", "pacman"), "ubuntu": ("debian", "apt"), "debian": ("debian", "apt")
+}
+
+
+def detect(release, exists):
+    name = release.get("ID", "unknown")
+    parents = release.get("ID_LIKE", "").split()
+    base = name
+    if base not in PROFILES:
+        known = [p for p in parents if p in PROFILES]
+        # An unknown derivative must have one unambiguous family.
+        base = known[0] if len({PROFILES[p][0] for p in known}) == 1 else ""
+    family, backend = PROFILES.get(base, ("unknown", "unknown"))
+    if backend == "apt":
+        tools = ["/usr/bin/apt-get", "/usr/bin/dpkg-query", "/var/lib/dpkg/status"]
+    elif backend == "pacman":
+        tools = ["/usr/bin/pacman", "/var/lib/pacman/local"]
+    else:
+        tools = []
+    if not all(exists(s) for s in tools):
+        backend = "unknown"
+    drivers = "unknown"
+    if backend == "apt":
+        drivers = "ubuntu" if base == "ubuntu" else "debian"
+    elif backend == "pacman":
+        drivers = "mhwd" if base == "manjaro" and exists("/usr/bin/mhwd") else "stillo"
+    return dict(distribution=name, base=base, family=family, packages=backend, drivers=drivers,
+                version=release.get("VERSION_ID", ""),
+                codename=release.get("UBUNTU_CODENAME") or release.get("VERSION_CODENAME", ""),
+                live=exists("/etc/stillo-live"), secure_boot=secure_boot() if exists("/sys/firmware/efi") else False)
+
+
+def secure_boot(variables=Path("/sys/firmware/efi/efivars")):
+    # Plain UEFI firmware (including non-secure OVMF) may not implement SecureBoot.
+    # Require evidence of a readable EFI store before treating a missing variable as unsupported.
+    try:
+        paths = list(variables.iterdir())
+    except OSError:
+        return None
+    guid = "-8be4df61-93ca-11d2-aa0d-00e098032b8c"
+    path = variables / ("SecureBoot" + guid)
+    if path not in paths:
+        return False if variables / ("BootOrder" + guid) in paths else None
+    if path in paths:
+        try:
+            value = path.read_bytes()[4:5]
+            if value in (b"\x00", b"\x01"):
+                return value == b"\x01"
+        except OSError:
+            pass
+    return None
+
+
+def current():
+    try:
+        release = platform.freedesktop_os_release()
+    except OSError:
+        release = {}
+    return detect(release, os.path.exists)
+
+
+if __name__ == "__main__":
+    info = current()
+    if len(sys.argv) == 1:
+        print(json.dumps(info, sort_keys=True))
+    elif len(sys.argv) == 2 and sys.argv[1] in info:
+        print(info[sys.argv[1]])
+    else:
+        sys.exit("Usage: stillo-platform [field]")

@@ -56,6 +56,8 @@ void fg_detail_header(const char *title, void (*back)(void));
 void fg_detail_header_from(const char *title, const char *parent_title, void (*back)(void));
 gboolean fg_indexing(void);
 void fg_index_sub(const char *sub);
+/* While indexing: the row just added is a shortcut with these accelerators, found by typing or pressing them. */
+void fg_index_keys(const char *const *accelerators);
 void fg_subpages(Page page, void (*open)(const char *sub));
 /* Runs once when another page is chosen, such as to stop a Bluetooth search. */
 void fg_on_leave(void (*hook)(void));
@@ -65,14 +67,19 @@ void fg_rebuild(void);
 void fg_refresh_later(void);
 void fg_network_page(GtkWidget *body, Page page);
 void fg_devices_page(GtkWidget *body, Page page);
+void fg_power_page(GtkWidget *body, GSettings *desktop);
 void fg_phone_page(GtkWidget *body, GSettings *desktop);
 void fg_sound_page(GtkWidget *body);
 void fg_notifications_page(GtkWidget *body, GSettings *desktop);
+/* Open one app's notification choices when Notifications is shown next (--notification-app KEY). */
+void fg_notifications_select(const char *key);
 void fg_lock_screen_page(GtkWidget *body, GSettings *desktop);
 void fg_login_screen_page(GtkWidget *body);
 void fg_plugins_page(GtkWidget *body, GSettings *desktop);
 /* Open the page of one plugin when Settings > Plugins is shown next (stillo-settings --plugin ID). */
 void fg_plugins_select(const char *id);
+/* A plugin's own [Setting] rows, grouped as on its Plugins page, for another page that embeds them. */
+gboolean fg_plugin_settings(GtkWidget *body, const char *id, const char *const *skip);
 /* Settings > Widgets (widgets.c): where plugin widgets sit on the desktop and which ones show. */
 void fg_widgets_page(GtkWidget *body);
 void fg_widgets_select(const char *plugin);
@@ -98,6 +105,8 @@ gboolean fg_terminal_available(void);
 void fg_notes_page(GtkWidget *body);
 gboolean fg_notes_available(void);
 void fg_shortcuts_page(GtkWidget *body);
+/* Settings > Keyboard: shortcuts apps may use while another app has the focus (app-shortcuts.c). */
+void fg_app_shortcuts_section(GtkWidget *body);
 /* Settings > Software Update (updates.c): only on Stillo Linux, where the stillo-updates package is installed. */
 void fg_updates_page(GtkWidget *body);
 gboolean fg_updates_available(void);

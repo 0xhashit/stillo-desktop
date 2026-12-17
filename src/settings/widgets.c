@@ -452,15 +452,24 @@ static void source_page(GtkWidget *body, const Source *s) {
             }
             char *key = g_strdup_printf("%s/%s", s->id, id);
             const char *chosen = NULL;
-            if (g_variant_lookup(sizes, key, "&s", &chosen) && g_strv_contains(offered_sizes, chosen)) size = chosen;
+            /* A size dragged on the desktop is stored as grid cells, such as "6x3". */
+            int custom_cols = 0, custom_rows = 0;
+            char custom_end = 0;
+            gboolean custom = g_variant_lookup(sizes, key, "&s", &chosen) &&
+                              sscanf(chosen, "%dx%d%c", &custom_cols, &custom_rows, &custom_end) == 2;
+            if (chosen && (custom || g_strv_contains(offered_sizes, chosen))) size = chosen;
             GtkWidget *line = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
-            if (g_strv_length((char **)offered_sizes) > 1) {
+            if (g_strv_length((char **)offered_sizes) > 1 || custom) {
                 GtkWidget *combo = gtk_combo_box_text_new();
                 static const char *const names[][2] = {{"small", "Small"},     {"medium", "Medium"}, {"large", "Large"},
                                                        {"wide", "Wide"},       {"extra-large", "Extra Large"}};
                 for (guint n = 0; n < G_N_ELEMENTS(names); n++)
                     if (g_strv_contains(offered_sizes, names[n][0]))
                         gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(combo), names[n][0], names[n][1]);
+                if (custom) {
+                    g_autofree char *label = g_strdup_printf("Custom (%d × %d)", custom_cols, custom_rows);
+                    gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(combo), size, label);
+                }
                 gtk_combo_box_set_active_id(GTK_COMBO_BOX(combo), size);
                 g_signal_connect_data(combo, "changed", G_CALLBACK(size_changed), g_strdup(key),
                                       free_key, 0);
@@ -554,10 +563,26 @@ void fg_widgets_page(GtkWidget *body) {
     g_autoptr(GVariant) moved = g_settings_get_value(widget_settings(), "positions");
     gtk_widget_set_sensitive(reset, g_variant_n_children(moved) > 0);
     g_signal_connect(reset, "clicked", G_CALLBACK(reset_positions), NULL);
-    fg_row(card, "Arrangement", "Drag a widget on the desktop to move it. Reset lines them all up again.", reset);
+    fg_row(card, "Arrangement", "Drag a widget on the desktop to move it, or its edge to resize it. Reset lines them all up again.", reset);
     GtkWidget *lock = gtk_switch_new();
     g_settings_bind(widget_settings(), "locked", lock, "active", G_SETTINGS_BIND_DEFAULT);
-    fg_row(card, "Lock widgets", "Widgets stay where they are and can't be dragged. Clicks still open them.", lock);
+    fg_row(card, "Lock widgets", "Widgets stay where they are and can't be moved or resized. Clicks still open them.", lock);
+    g_autoptr(GSettingsSchema) schema = NULL;
+    g_object_get(widget_settings(), "settings-schema", &schema, NULL);
+    if (g_settings_schema_has_key(schema, "spacing")) {
+        GtkWidget *spacing = gtk_combo_box_text_new();
+        static const char *const gaps[][2] = {{"compact", "Compact"}, {"standard", "Standard"}, {"roomy", "Roomy"}};
+        for (guint n = 0; n < G_N_ELEMENTS(gaps); n++)
+            gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(spacing), gaps[n][0], gaps[n][1]);
+        g_settings_bind(widget_settings(), "spacing", spacing, "active-id", G_SETTINGS_BIND_DEFAULT);
+        fg_row(card, "Spacing", "The space between widgets on the grid.", spacing);
+    }
+    if (g_settings_schema_has_key(schema, "show-grid")) {
+        GtkWidget *grid = gtk_switch_new();
+        g_settings_bind(widget_settings(), "show-grid", grid, "active", G_SETTINGS_BIND_DEFAULT);
+        fg_row(card, "Show grid while arranging",
+               "Free spaces show faintly, and an outline marks where a widget will land.", grid);
+    }
 
     card = fg_group(body, "Widgets");
     if (!sources) {

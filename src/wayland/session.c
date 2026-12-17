@@ -104,7 +104,7 @@ static bool fixed_size(struct Window *w) {
 
 static void offer(struct Window *w) {
     if (w->xdg)
-        w->settle_serial = wlr_xdg_toplevel_set_size(w->xdg, w->wanted.width, w->wanted.height);
+        w->settle_serial = wlr_xdg_toplevel_set_size(w->xdg, w->wanted.width, MAX(1, w->wanted.height - w->bar));
     else
         wlr_xwayland_surface_configure(w->x11, w->wanted.x, w->wanted.y + w->bar, w->wanted.width,
                                        MAX(1, w->wanted.height - w->bar)); /* wanted is the frame, title bar included */

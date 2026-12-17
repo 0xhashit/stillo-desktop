@@ -5,7 +5,15 @@ modules in step with every installed kernel. It is its own package. With it inst
 page in the Hardware section, the app library gets a **Drivers** entry that opens that page, and Software Update shows a
 Drivers row. Stillo Linux installs it; on Manjaro or Arch install it with `pacman -U`.
 
-## What it does
+## Ubuntu and Debian
+
+Settings reads the same status on all systems. Ubuntu maps `ubuntu-drivers devices` choices to PCI
+addresses. Debian uses `nvidia-detect` when available and matches firmware by hardware vendor.
+Both use APT for installation, check for missing DKMS headers, and show restart prompts. A Debian
+system may need non-free and non-free-firmware enabled for some devices. Stillo never enables those
+components on an existing system. Secure Boot can require manual key enrollment.
+
+## Arch and Manjaro
 
 - **Detection.** Every PCI and USB device from sysfs, named with `lspci` and hwdata's `usb.ids`, with the kernel
   driver bound to it. The main page shows graphics, Wi-Fi, Ethernet, Bluetooth, sound, cameras, fingerprint readers and

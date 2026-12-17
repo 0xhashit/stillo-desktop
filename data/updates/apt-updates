@@ -1,0 +1,195 @@
+#!/usr/bin/python3 -I
+"""APT implementation of the Stillo updates command and Settings status protocol."""
+import fcntl
+import os
+from pathlib import Path
+import runpy
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+
+STATE = Path("/var/lib/stillo-updates")
+RUN = Path("/run/stillo-updates")
+POLICY = Path("/etc/apt/apt.conf.d/92stillo-policy")
+LOG = Path("/var/log/stillo-updates.log")
+PLATFORM = runpy.run_path(str(Path(__file__).with_name("stillo-platform")))["current"]()
+
+
+def atomic(path, text):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, delete=False) as f:
+        f.write(text)
+        os.fchmod(f.fileno(), 0o644)
+    os.replace(f.name, path)
+
+
+def emit(message):
+    print(message, flush=True)
+
+
+def config():
+    if POLICY.exists():
+        value = POLICY.read_text().partition("\n")[0].removeprefix("// stillo mode ")
+        if value in ("off", "security", "all"):
+            return value
+    return "system"
+
+
+def policy(mode, base, suite):
+    if mode not in ("security", "all", "off"):
+        raise ValueError("Invalid update policy.")
+    if (base, suite) not in {("ubuntu", "noble"), ("ubuntu", "resolute"), ("debian", "trixie")}:
+        raise ValueError("This release uses the distribution's update policy.")
+    enabled = int(mode != "off")
+    result = (f'// stillo mode {mode}\nAPT::Periodic::Enable "1";\n'
+              f'APT::Periodic::Update-Package-Lists "1";\nAPT::Periodic::Unattended-Upgrade "{enabled}";\n')
+    if not enabled:
+        return result
+    origins = [("Ubuntu", suite + "-security"), ("UbuntuESM", suite + "-infra-security"),
+               ("UbuntuESMApps", suite + "-apps-security")] if base == "ubuntu" else [("Debian", suite + "-security")]
+    if mode == "all":
+        origins.extend([(base.capitalize(), suite), (base.capitalize(), suite + "-updates"), ("Stillo", suite)])
+    # Match Debian codenames, Ubuntu pockets. Never trust arbitrary PPAs.
+    result += '#clear Unattended-Upgrade::Allowed-Origins;\n#clear Unattended-Upgrade::Origins-Pattern;\n'
+    result += 'Unattended-Upgrade::Origins-Pattern {\n'
+    for origin, pocket in origins:
+        field = "codename" if origin == "Debian" else "archive"
+        result += f'  "origin={origin},{field}={pocket}";\n'
+    return result + '};\n'
+
+
+def notify(kind, title, body):
+    if not (STATE / "mute").exists():
+        atomic(RUN / "notice", f"kind={kind}\ntitle={title}\nbody={body}\nid={time.time_ns()}\n")
+
+
+def restart_needed():
+    return Path("/run/reboot-required").exists() or Path("/run/stillo-drivers/restart").exists()
+
+
+def mark(quiet=False):
+    if restart_needed() and not quiet:
+        notify("restart", "Restart to finish updating", "Restart when it suits you.")
+
+
+def status():
+    emit("backend=apt")
+    emit("mode=" + config())
+    emit("notify=" + ("no" if (STATE / "mute").exists() else "yes"))
+    emit("running_kernel=" + os.uname().release)
+    if restart_needed():
+        emit("restart_need=system\nrestart_method=reboot\nrestart_detail=System packages or drivers have changed.")
+    if (STATE / "apt-status").exists():
+        print((STATE / "apt-status").read_text(), end="")
+    if (STATE / "failed").exists():
+        emit("last_result=failed")
+    if Path("/usr/bin/flatpak").exists():
+        emit("flatpak=yes")
+
+
+def apt_get(*args):
+    with LOG.open("a") as log:
+        command = ["apt-get", "-o", "DPkg::Lock::Timeout=120", "-o", "APT::Update::Error-Mode=any",
+                   "-o", "Dpkg::Options::=--force-confold", "--no-remove", "-y", *args]
+        if args[0] != "update" and Path("/run/systemd/system").is_dir():
+            command = ["systemd-inhibit", "--what=shutdown:sleep", "--who=Stillo", "--why=Installing packages", *command]
+        subprocess.run(command, env=dict(os.environ, DEBIAN_FRONTEND="noninteractive"),
+                       stdout=log, stderr=log, check=True)
+
+
+def kernels(cache):
+    packages = {"generic": "linux-generic", "hwe": "linux-generic-hwe-" + PLATFORM["version"]}
+    if PLATFORM["base"] == "debian":
+        packages = {"generic": "linux-image-amd64"}
+    return {k: v for k, v in packages.items() if v in cache and cache[v].candidate}
+
+
+def refresh(notices=False):
+    import apt
+    cache = apt.Cache()
+    updates = []
+    for package in cache:
+        if not (package.is_installed and package.is_upgradable):
+            continue
+        version = package.candidate
+        updates.append(f"update={package.name} {package.installed.version} -> {version.version}")
+        if any(o.trusted and (o.archive.endswith("-security") or o.label == "Debian-Security")
+               for o in version.origins):
+            updates.append("security_fix=" + package.name)
+    if notices and updates:
+        notify("available", "Software updates are available", "Open Software Update to review the packages.")
+    for key, name in kernels(cache).items():
+        if not cache[name].is_installed:
+            updates.append(f"kernel_{key}={name}")
+    updates.append(f"last_check={int(time.time())}")
+    atomic(STATE / "apt-status", "\n".join(updates) + "\n")
+    (STATE / "failed").unlink(missing_ok=True)
+
+
+def main(args):
+    if PLATFORM["packages"] != "apt":
+        raise ValueError("This system does not use APT.")
+    if args == ["status"]:
+        return status()
+    if args == ["restart"]:
+        return subprocess.run(["systemctl", "reboot"], check=True)
+    if os.geteuid() != 0:
+        raise ValueError("Administrator permission is required.")
+    if args in (["mark"], ["mark", "quiet"]):
+        # Called from dpkg while the parent holds both locks. Never re-enter APT.
+        if not PLATFORM["live"]:
+            mark("quiet" in args)
+        return
+    RUN.mkdir(parents=True, exist_ok=True)
+    with (RUN / "lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if len(args) == 3 and args[:2] == ["set", "mode"]:
+            if args[2] == "system":
+                POLICY.unlink(missing_ok=True)
+            else:
+                atomic(POLICY, policy(args[2], PLATFORM["base"], PLATFORM["codename"]))
+        elif len(args) == 3 and args[:2] == ["set", "notify"] and args[2] in ("yes", "no"):
+            if args[2] == "yes":
+                (STATE / "mute").unlink(missing_ok=True)
+            else:
+                atomic(STATE / "mute", "")
+        elif args in (["run"], ["check"], ["upgrade"]) or (len(args) == 2 and args[0] == "kernel"):
+            if PLATFORM["live"]:
+                raise ValueError("Restart into the installed system before updating.")
+            emit("PROGRESS 0.1 Checking package lists")
+            # apt-daily and unattended-upgrades own automatic refresh and installation.
+            if args != ["run"]:
+                apt_get("update")
+            if args != ["run"] and any(shutil.disk_usage(path).free < minimum for path, minimum in
+                                          [("/", 2 * 1024**3), ("/boot", 150 * 1024**2)]) and args != ["check"]:
+                raise ValueError("Free at least 2 GB on the system disk and 150 MB on the boot partition.")
+            if args == ["upgrade"]:
+                emit("PROGRESS 0.3 Installing updates")
+                apt_get("upgrade", "--with-new-pkgs")
+                if Path("/usr/bin/flatpak").exists():
+                    subprocess.run(["flatpak", "update", "--system", "--noninteractive", "-y"], check=True)
+            elif args[0] == "kernel":
+                import apt
+                package = kernels(apt.Cache()).get(args[1])
+                if not package:
+                    raise ValueError("That kernel is unavailable on this system.")
+                apt_get("install", package)
+            emit("PROGRESS 0.9 Reading available updates")
+            refresh(args == ["run"])
+            mark()
+        else:
+            raise ValueError("Unsupported software update action.")
+    emit("DONE")
+
+
+if __name__ == "__main__":
+    os.environ["PATH"] = "/usr/sbin:/usr/bin:/sbin:/bin"
+    try:
+        main(sys.argv[1:])
+    except (OSError, ValueError, ImportError, SystemError, subprocess.SubprocessError) as error:
+        if os.geteuid() == 0 and isinstance(error, subprocess.CalledProcessError):
+            atomic(STATE / "failed", "yes\n")
+        emit("ERROR " + ("Another update is running." if isinstance(error, BlockingIOError) else str(error)))
+        sys.exit(1)

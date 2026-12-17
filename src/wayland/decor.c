@@ -1,4 +1,4 @@
-/* Title bars for X11 apps (under Xwayland) that bring no frame of their own: VLC, xterm, Qt5 apps and
+/* Title bars for native xdg-decoration clients and X11 apps that bring no frame of their own: VLC, xterm, Qt5 apps and
  * the like. The Xorg session draws the same bars from its window manager (src/x11/decor.c); here the
  * compositor shows the bar as a scene buffer above the app's surface, inside the window's node.
  *
@@ -13,6 +13,7 @@
 #include <math.h>
 #include <string.h>
 #include <wlr/types/wlr_cursor.h>
+#include <wlr/types/wlr_xdg_decoration_v1.h>
 #include <wlr/util/edges.h>
 #include <wlr/xwayland.h>
 
@@ -35,7 +36,56 @@ static struct Decor *hovered, *pending, *last_click;
 static double press_x, press_y;
 static uint32_t last_click_time;
 
+/* wlroots delivers a request before the first surface commit. Wait until the
+ * xdg_surface is initialized, then send the mode in its first configure.
+ * The bar itself follows the client's acknowledged mode on surface commit. */
+void fg_wl_decor_configure(struct Window *w) {
+    if (!w->xdg_decor || !w->xdg->base->initialized) return;
+    enum wlr_xdg_toplevel_decoration_v1_mode mode = w->xdg_decor->requested_mode;
+    if (mode == WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_NONE)
+        mode = WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE;
+    wlr_xdg_toplevel_decoration_v1_set_mode(w->xdg_decor, mode);
+}
+
+static void requested_mode(struct wl_listener *listener, void *data) {
+    (void)data;
+    struct Window *w = wl_container_of(listener, w, decor_mode);
+    fg_wl_decor_configure(w);
+}
+
+void fg_wl_decor_forget(struct Window *w) {
+    if (!w->xdg_decor) return;
+    wl_list_remove(&w->decor_mode.link);
+    wl_list_remove(&w->decor_destroy.link);
+    w->xdg_decor = NULL;
+}
+
+static void decoration_gone(struct wl_listener *listener, void *data) {
+    (void)data;
+    struct Window *w = wl_container_of(listener, w, decor_destroy);
+    fg_wl_decor_forget(w);
+    fg_wl_decor_refresh(w);
+}
+
+void fg_wl_new_decoration(struct wl_listener *listener, void *data) {
+    struct Desktop *d = wl_container_of(listener, d, new_decoration);
+    struct wlr_xdg_toplevel_decoration_v1 *decoration = data;
+    struct Window *w;
+    wl_list_for_each(w, &d->views, link) {
+        if (w->xdg != decoration->toplevel) continue;
+        w->xdg_decor = decoration;
+        watch(&decoration->events.request_mode, &w->decor_mode, requested_mode);
+        watch(&decoration->events.destroy, &w->decor_destroy, decoration_gone);
+        if (w->mapped) fg_wl_decor_attach(w);
+        fg_wl_decor_configure(w);
+        return;
+    }
+}
+
 static bool wanted(struct Window *w) {
+    if (w->xdg)
+        return w->xdg_decor && !w->xdg->scheduled.fullscreen &&
+               w->xdg_decor->current.mode == WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE;
     struct wlr_xwayland_surface *x = w->x11;
     if (!x || x->override_redirect || x->fullscreen || x->decorations != WLR_XWAYLAND_SURFACE_DECORATIONS_ALL)
         return false;
@@ -64,12 +114,13 @@ static void drop_bar(struct Decor *c) {
 static void paint(struct Decor *c) {
     struct Window *w = c->window;
     if (!c->bar) return;
-    int width = MAX(1, w->x11->width);
+    int width = MAX(1, fg_wl_geometry(w).width);
     double scale = output_scale(w->desktop);
     bool active = w->desktop->focused == w;
     bool maximized = w->fixed && w->zone == FG_ZONE_MAXIMIZE;
     bool rounded = !w->fixed && !w->pip;
-    const char *title = w->x11->title ? w->x11->title : "";
+    const char *title = w->xdg ? w->xdg->title : w->x11->title;
+    if (!title) title = "";
     if (c->width == width && c->scale == scale && c->active == active && c->maximized == maximized &&
         c->rounded == rounded && c->painted_hover == c->hover && c->painted_pressed == c->pressed && c->title &&
         strcmp(c->title, title) == 0)
@@ -129,14 +180,18 @@ static void type_changed(struct wl_listener *listener, void *data) {
 }
 
 void fg_wl_decor_attach(struct Window *w) {
-    if (!w->x11 || w->x11->override_redirect || w->decor) return;
+    if ((w->x11 && w->x11->override_redirect) || w->decor) return;
     struct Decor *c = calloc(1, sizeof(*c));
     if (!c) return;
     c->window = w;
     w->decor = c;
-    watch(&w->x11->events.set_title, &c->set_title, title_changed);
-    watch(&w->x11->events.set_decorations, &c->set_decorations, decorations_changed);
-    watch(&w->x11->events.set_window_type, &c->set_window_type, type_changed);
+    if (w->xdg) {
+        watch(&w->xdg->events.set_title, &c->set_title, title_changed);
+    } else {
+        watch(&w->x11->events.set_title, &c->set_title, title_changed);
+        watch(&w->x11->events.set_decorations, &c->set_decorations, decorations_changed);
+        watch(&w->x11->events.set_window_type, &c->set_window_type, type_changed);
+    }
     wl_list_insert(&all, &c->link);
     fg_wl_decor_refresh(w);
 }
@@ -146,8 +201,12 @@ void fg_wl_decor_detach(struct Window *w) {
     if (!c) return;
     drop_bar(c);
     wl_list_remove(&c->set_title.link);
-    wl_list_remove(&c->set_decorations.link);
-    wl_list_remove(&c->set_window_type.link);
+    if (w->x11) {
+        wl_list_remove(&c->set_decorations.link);
+        wl_list_remove(&c->set_window_type.link);
+    } else if (w->content && w->bar) {
+        wlr_scene_node_set_position(&w->content->node, 0, 0);
+    }
     wl_list_remove(&c->link);
     g_free(c->title);
     free(c);
@@ -167,7 +226,7 @@ static struct Decor *under_pointer(struct Desktop *d, double *bx, double *by) {
 }
 
 static FgDecorButton button_at(struct Decor *c, double x, double y) {
-    int width = c->window->x11->width;
+    int width = c->width;
     for (FgDecorButton b = FG_DECOR_MINIMIZE; b <= FG_DECOR_CLOSE; b++) {
         FgRect r = fg_wl_titlebar_button(width, b);
         if (x >= r.x - FG_DECOR_GAP / 2 && x < r.x + r.width + FG_DECOR_GAP / 2 && y >= 0 && y < FG_DECOR_HEIGHT)
@@ -330,6 +389,7 @@ bool fg_wl_decor_release(struct Desktop *d) {
         struct Window *w = c->window;
         if (which == FG_DECOR_MINIMIZE) fg_wl_minimize(w, true, true);
         else if (which == FG_DECOR_MAXIMIZE) toggle_maximize(w);
+        else if (w->xdg) wlr_xdg_toplevel_send_close(w->xdg);
         else wlr_xwayland_surface_close(w->x11);
         return true;
     }

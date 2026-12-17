@@ -24,7 +24,6 @@ Choices made:
 - **stillo-updates is left out.** It is Stillo Linux's own updater and does nothing useful on plain Arch.
 - **Services are not turned on by install scripts.** Arch packages must not enable services. stillo-backup and
   stillo-drivers print the `systemctl enable` lines instead (Stillo Linux's own packages still enable them).
-- **No `replaces=fagran`.** Nobody outside beast ever had a `fagran` package.
 
 ## Checked on beast (2026-12-13)
 

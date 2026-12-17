@@ -11,6 +11,7 @@
 #include <wlr/types/wlr_pointer.h>
 #include <wlr/types/wlr_pointer_constraints_v1.h>
 #include <wlr/types/wlr_primary_selection.h>
+#include <wlr/types/wlr_xcursor_manager.h>
 #include <wlr/backend/session.h>
 #include <wlr/util/edges.h>
 #include <xkbcommon/xkbcommon.h>
@@ -421,9 +422,15 @@ static void set_cursor_shape(struct wl_listener *listener, void *data) {
     struct Desktop *d = wl_container_of(listener, d, set_cursor_shape);
     struct wlr_cursor_shape_manager_v1_request_set_shape_event *e = data;
     if (d->constraint && d->constraint->type == WLR_POINTER_CONSTRAINT_V1_LOCKED) return;
-    if (e->device_type == WLR_CURSOR_SHAPE_MANAGER_V1_DEVICE_TYPE_POINTER &&
-        e->seat_client == d->seat->pointer_state.focused_client)
-        wlr_cursor_set_xcursor(d->cursor, d->xcursors, wlr_cursor_shape_v1_name(e->shape));
+    if (e->device_type != WLR_CURSOR_SHAPE_MANAGER_V1_DEVICE_TYPE_POINTER ||
+        e->seat_client != d->seat->pointer_state.focused_client) return;
+    const char *name = wlr_cursor_shape_v1_name(e->shape);
+    /* Older XCursor themes may predate the two version 2 names. */
+    if (e->shape == WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_DND_ASK && !wlr_xcursor_manager_get_xcursor(d->xcursors, name, 1))
+        name = "help";
+    if (e->shape == WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_ALL_RESIZE && !wlr_xcursor_manager_get_xcursor(d->xcursors, name, 1))
+        name = "move";
+    wlr_cursor_set_xcursor(d->cursor, d->xcursors, name);
 }
 
 static void set_selection(struct wl_listener *listener, void *data) {
@@ -532,7 +539,9 @@ static bool keymap_names(char *signature, size_t size, GString *layouts, GString
     g_string_assign(options, joined);
     keymap_layouts = MAX(count, 1u);
     snprintf(signature, size, "%s|%s|%s", layouts->str, variants->str, options->str);
-    return count > 0;
+    /* XKB options alone (Settings > Keyboard's Command and Option swap) still count: they apply on top of the
+     * default layout. */
+    return count > 0 || options->len > 0;
 }
 
 static struct xkb_keymap *configured_keymap(void) {
@@ -541,7 +550,8 @@ static struct xkb_keymap *configured_keymap(void) {
     g_autoptr(GString) layouts = g_string_new(NULL), variants = g_string_new(NULL), options = g_string_new(NULL);
     struct xkb_keymap *keymap = NULL;
     if (keymap_names(keymap_applied, sizeof keymap_applied, layouts, variants, options)) {
-        struct xkb_rule_names names = {.layout = layouts->str, .variant = variants->str,
+        struct xkb_rule_names names = {.layout = layouts->len ? layouts->str : NULL,
+                                       .variant = layouts->len ? variants->str : NULL,
                                        .options = options->len ? options->str : NULL};
         keymap = xkb_keymap_new_from_names(ctx, &names, XKB_KEYMAP_COMPILE_NO_FLAGS);
         if (!keymap) g_warning("Keyboard layouts %s (%s) could not be loaded", layouts->str, variants->str);
@@ -557,18 +567,35 @@ static struct xkb_keymap *configured_keymap(void) {
 }
 
 /* Called at most once a second, from key presses: a changed setting gives every keyboard the new layouts. */
+static struct wl_event_source *keymap_pending;
+
+static void apply_keymap(void *data) {
+    struct Desktop *d = data;
+    keymap_pending = NULL;
+    struct xkb_keymap *keymap = configured_keymap();
+    if (!keymap) return;
+    struct Keyboard *k;
+    wl_list_for_each(k, &d->keyboards, link) {
+        /* A new keymap starts with every lock off, but the keyboard's lights stay as they were: keep Caps Lock and
+         * Num Lock as they are, which also keeps the lights right. */
+        uint32_t locked = k->keyboard->modifiers.locked;
+        if (!wlr_keyboard_set_keymap(k->keyboard, keymap)) continue;
+        struct wlr_keyboard_modifiers *m = &k->keyboard->modifiers;
+        wlr_keyboard_notify_modifiers(k->keyboard, m->depressed, m->latched, locked, 0);
+    }
+    xkb_keymap_unref(keymap);
+}
+
 static void refresh_keymap(struct Desktop *d) {
     char signature[sizeof keymap_applied];
     g_autoptr(GString) layouts = g_string_new(NULL), variants = g_string_new(NULL), options = g_string_new(NULL);
     unsigned before = keymap_layouts;
     if (!keymap_names(signature, sizeof signature, layouts, variants, options)) strcpy(signature, "");
     keymap_layouts = before;
-    if (strcmp(signature, keymap_applied) == 0) return;
-    struct xkb_keymap *keymap = configured_keymap();
-    if (!keymap) return;
-    struct Keyboard *k;
-    wl_list_for_each(k, &d->keyboards, link) wlr_keyboard_set_keymap(k->keyboard, keymap);
-    xkb_keymap_unref(keymap);
+    if (strcmp(signature, keymap_applied) == 0 || keymap_pending) return;
+    /* Never in the middle of a key event: wlroots re-presses the held keys into the new keymap and then applies
+     * the key being handled a second time, which left Caps Lock (or Shift) on without its light. */
+    keymap_pending = wl_event_loop_add_idle(wl_display_get_event_loop(d->display), apply_keymap, d);
 }
 
 static void next_layout(struct Desktop *d, struct wlr_keyboard *pressed) {
@@ -633,8 +660,11 @@ static void key(struct wl_listener *listener, void *data) {
     wlr_seat_set_keyboard(d->seat, kb);
     xkb_keysym_t sym = xkb_state_key_get_one_sym(kb->xkb_state, e->keycode + 8);
     bool pressed = e->state == WL_KEYBOARD_KEY_STATE_PRESSED;
+    /* Shortcuts the person let an app use everywhere (push to talk): reported, and still passed on below. */
+    if (e->keycode <= KEY_MAX) fg_wl_global_keys_key(d, kb, e->keycode, pressed, e->time_msec);
     /* Enter picks a menu item or follows a link as a click does: an app it hands work to may come forward. */
-    if (pressed && (sym == XKB_KEY_Return || sym == XKB_KEY_KP_Enter)) d->window_press_usec = g_get_monotonic_time();
+    if (!d->locked && pressed && (sym == XKB_KEY_Return || sym == XKB_KEY_KP_Enter))
+        d->window_press_usec = g_get_monotonic_time();
     /* The key that lights dark displays on the lock screen only wakes them: it is not typed. */
     if (fg_wl_lock_activity(d) && pressed)
         return;
@@ -655,6 +685,17 @@ static void key(struct wl_listener *listener, void *data) {
     }
     if (d->locked) {
         k->super_alone = false;
+        /* Super+Space still switches the keyboard layout, so a password can be typed in the right one. */
+        if (pressed && sym == XKB_KEY_space && wlr_keyboard_get_modifiers(kb) == WLR_MODIFIER_LOGO && keymap_layouts > 1 &&
+            e->keycode <= KEY_MAX) {
+            k->handled[e->keycode] = true;
+            next_layout(d, kb);
+            return;
+        }
+        if (e->keycode <= KEY_MAX && k->handled[e->keycode] && !pressed) {
+            k->handled[e->keycode] = false;
+            return;
+        }
         if (e->keycode <= KEY_MAX) k->handled[e->keycode] = false;
         if (fg_wl_is_lock_surface(d, d->seat->keyboard_state.focused_surface))
             wlr_seat_keyboard_send_key(d->seat, e->time_msec, e->keycode, e->state);
@@ -688,7 +729,10 @@ static void key(struct wl_listener *listener, void *data) {
         !shortcuts_inhibited(d) && !d->overview)
         fg_toggle_agent();
     if ((sym == XKB_KEY_Super_L || sym == XKB_KEY_Super_R) && !shortcuts_inhibited(d)) {
-        if (pressed) k->super_alone = wlr_keyboard_get_modifiers(kb) == 0;
+        /* Caps Lock or Num Lock being on must not stop a lone tap from opening the overview. */
+        if (pressed)
+            k->super_alone = (wlr_keyboard_get_modifiers(kb) &
+                              (WLR_MODIFIER_SHIFT | WLR_MODIFIER_CTRL | WLR_MODIFIER_ALT | WLR_MODIFIER_LOGO)) == 0;
         else { if (k->super_alone) fg_wl_overview_toggle(d); k->super_alone = false; }
     } else if (pressed) {
         k->super_alone = false;
@@ -729,7 +773,8 @@ static void key(struct wl_listener *listener, void *data) {
             return;
         }
         if (d->overview && fg_wl_on_search(d, d->seat->keyboard_state.focused_surface)) {
-            wlr_seat_keyboard_notify_key(d->seat, e->time_msec, e->keycode, e->state);
+            if (!fg_wl_text_input_key(kb, e))
+                wlr_seat_keyboard_notify_key(d->seat, e->time_msec, e->keycode, e->state);
             return;
         }
         if (d->overview) {
@@ -752,7 +797,8 @@ static void key(struct wl_listener *listener, void *data) {
         k->handled[e->keycode] = false;
         return;
     }
-    wlr_seat_keyboard_notify_key(d->seat, e->time_msec, e->keycode, e->state);
+    if (!fg_wl_text_input_key(kb, e))
+        wlr_seat_keyboard_notify_key(d->seat, e->time_msec, e->keycode, e->state);
 }
 
 static void modifiers(struct wl_listener *listener, void *data) {
@@ -763,7 +809,8 @@ static void modifiers(struct wl_listener *listener, void *data) {
     if (d->locked) {
         if (fg_wl_is_lock_surface(d, d->seat->keyboard_state.focused_surface))
             wlr_seat_keyboard_send_modifiers(d->seat, &k->keyboard->modifiers);
-    } else wlr_seat_keyboard_notify_modifiers(d->seat, &k->keyboard->modifiers);
+    } else if (!fg_wl_text_input_modifiers(k->keyboard))
+        wlr_seat_keyboard_notify_modifiers(d->seat, &k->keyboard->modifiers);
     if (d->switcher) fg_wl_switcher_modifiers(d, wlr_keyboard_get_modifiers(k->keyboard));
 }
 
@@ -917,7 +964,7 @@ void fg_wl_setup_input(struct Desktop *d) {
     watch(&d->cursor->events.axis, &d->axis, axis);
     watch(&d->cursor->events.frame, &d->frame, frame);
     watch(&d->seat->events.request_set_cursor, &d->set_cursor, set_cursor);
-    struct wlr_cursor_shape_manager_v1 *shapes = wlr_cursor_shape_manager_v1_create(d->display, 1);
+    struct wlr_cursor_shape_manager_v1 *shapes = wlr_cursor_shape_manager_v1_create(d->display, 2);
     if (shapes) watch(&shapes->events.request_set_shape, &d->set_cursor_shape, set_cursor_shape);
     else wl_list_init(&d->set_cursor_shape.link);
     watch(&d->seat->events.request_set_selection, &d->set_selection, set_selection);

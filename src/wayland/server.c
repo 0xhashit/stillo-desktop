@@ -4,6 +4,7 @@
 #include <glib.h>
 #include <pthread.h>
 #include <signal.h>
+#include <wlr/backend/drm.h>
 #include <wlr/backend/session.h>
 #include <wlr/backend/x11.h>
 #include <errno.h>
@@ -21,6 +22,8 @@
 #include <wlr/types/wlr_data_device.h>
 #include <wlr/types/wlr_ext_data_control_v1.h>
 #include <wlr/types/wlr_primary_selection_v1.h>
+#include <wlr/types/wlr_presentation_time.h>
+#include <wlr/types/wlr_xdg_decoration_v1.h>
 #include <wlr/types/wlr_subcompositor.h>
 #include <wlr/types/wlr_viewporter.h>
 #include <wlr/types/wlr_fractional_scale_v1.h>
@@ -118,11 +121,10 @@ static void frame_stats(struct wlr_output *out, gint64 spent) {
     frames = slow = 0;
 }
 
-static void output_frame(struct wl_listener *listener, void *data) {
-    (void)data;
-    struct Monitor *m = wl_container_of(listener, m, frame);
+static void render_frame(struct Monitor *m) {
     gint64 started = g_get_monotonic_time();
     bool moving = !m->desktop->locked && fg_wl_motion_frame(m->desktop, g_get_monotonic_time());
+    fg_wl_text_input_arrange();
     /* wlroots 0.18+ skips the commit when nothing is damaged, so only a frame that is actually
      * committed can carry the first locked picture. */
     bool first_locked_frame = m->desktop->locked && !m->lock_presented && !m->lock_frame_queued &&
@@ -145,6 +147,45 @@ static void output_frame(struct wl_listener *listener, void *data) {
     clock_gettime(CLOCK_MONOTONIC, &now);
     wlr_scene_output_send_frame_done(m->scene, &now);
     if (moving) wlr_output_schedule_frame(m->output);
+}
+
+static int virtual_refresh(struct Monitor *m) {
+    if ((m->desktop->locked && !m->lock_presented) ||
+        m->output->adaptive_sync_status != WLR_OUTPUT_ADAPTIVE_SYNC_DISABLED) return 0;
+    return m->output->refresh;
+}
+
+static void virtual_present(struct wl_listener *listener, void *data) {
+    struct Monitor *m = wl_container_of(listener, m, virtual_present);
+    struct wlr_output_event_present *event = data;
+    if (event->presented)
+        fg_virtual_present(&m->pacing, virtual_refresh(m), g_get_monotonic_time());
+}
+
+static int delayed_frame(void *data) {
+    struct Monitor *m = data;
+    m->frame_delayed = false;
+    if (m->output->enabled && !m->output->frame_pending) render_frame(m);
+    return 0;
+}
+
+static void output_frame(struct wl_listener *listener, void *data) {
+    (void)data;
+    struct Monitor *m = wl_container_of(listener, m, frame);
+    if (m->frame_timer) {
+        int delay = fg_virtual_delay_ms(&m->pacing, virtual_refresh(m), g_get_monotonic_time());
+        if (delay > 0) {
+            if (m->frame_delayed) return;
+            if (wl_event_source_timer_update(m->frame_timer, delay) == 0) {
+                m->frame_delayed = true;
+                return;
+            }
+        } else if (m->frame_delayed) {
+            wl_event_source_timer_update(m->frame_timer, 0);
+            m->frame_delayed = false;
+        }
+    }
+    render_frame(m);
 }
 
 static void output_request(struct wl_listener *listener, void *data) {
@@ -255,6 +296,10 @@ static void output_destroy(struct wl_listener *listener, void *data) {
     fg_wl_lock_arrange(m->desktop);
     fg_wl_publish_outputs(m->desktop);
     m->output->data = NULL;
+    if (m->frame_timer) {
+        wl_event_source_remove(m->frame_timer);
+        wl_list_remove(&m->virtual_present.link);
+    }
     wl_list_remove(&m->frame.link);
     wl_list_remove(&m->request.link);
     wl_list_remove(&m->present.link);
@@ -321,6 +366,10 @@ static void new_output(struct wl_listener *listener, void *data) {
         ? wlr_output_layout_add(d->layout, out, before->x, before->y)
         : wlr_output_layout_add_auto(d->layout, out);
     wlr_scene_output_layout_add_output(d->scene_layout, lo, m->scene);
+    if (wlr_output_is_drm(out) && g_str_has_prefix(out->name, "Virtual-")) {
+        m->frame_timer = wl_event_loop_add_timer(out->event_loop, delayed_frame, m);
+        if (m->frame_timer) watch(&out->events.present, &m->virtual_present, virtual_present);
+    }
     watch(&out->events.present, &m->present, fg_wl_lock_present);
     watch(&out->events.frame, &m->frame, output_frame);
     watch(&out->events.request_state, &m->request, output_request);
@@ -558,6 +607,10 @@ int fg_wayland_run(void) {
     }
     d.backend = wlr_backend_autocreate(wl_display_get_event_loop(d.display), &d.session);
     if (!d.backend) return 1;
+    if (d.session && !getenv("WLR_RENDERER") && fg_virtio_2d_only("/sys")) {
+        wlr_log(WLR_INFO, "Stillo: using Pixman for 2D virtio graphics");
+        setenv("WLR_RENDERER", "pixman", 0);
+    }
     d.renderer = create_renderer(d.backend);
     if (!d.renderer || !wlr_renderer_init_wl_display(d.renderer, d.display)) return 1;
     d.allocator = wlr_allocator_autocreate(d.backend, d.renderer);
@@ -574,6 +627,8 @@ int fg_wayland_run(void) {
     wlr_data_control_manager_v1_create(d.display);
     wlr_ext_data_control_manager_v1_create(d.display, 1);
     wlr_viewporter_create(d.display);
+    /* Scene surfaces report real output presentation and discard events automatically. */
+    wlr_presentation_create(d.display, d.backend, 2);
     /* Clients that know it (GTK 4, Firefox, Chromium) draw at 1.5 directly instead of at 2 scaled down. The scene
      * tells each surface its display's scale. */
     wlr_fractional_scale_manager_v1_create(d.display, 1);
@@ -600,6 +655,7 @@ int fg_wayland_run(void) {
     d.lock_tree = wlr_scene_tree_create(&d.scene->tree);
     fg_wl_lock_init(&d);
     d.seat = wlr_seat_create(d.display, "seat0");
+    fg_wl_text_input_init(&d);
     d.cursor = wlr_cursor_create();
     wlr_cursor_attach_output_layout(d.cursor, d.layout);
     d.xcursors = wlr_xcursor_manager_create(NULL, 24);
@@ -615,12 +671,15 @@ int fg_wayland_run(void) {
      * opened in a browser that is already running) is raised instead of staying behind (activation.c). */
     fg_wl_activation_init(&d);
     struct wlr_xdg_shell *xdg = wlr_xdg_shell_create(d.display, 3);
+    struct wlr_xdg_decoration_manager_v1 *decorations = wlr_xdg_decoration_manager_v1_create(d.display);
+    if (decorations) watch(&decorations->events.new_toplevel_decoration, &d.new_decoration, fg_wl_new_decoration);
     struct wlr_layer_shell_v1 *layer = wlr_layer_shell_v1_create(d.display, 4);
     watch(&xdg->events.new_toplevel, &d.xdg_toplevel, fg_wl_new_xdg_toplevel);
     watch(&xdg->events.new_popup, &d.xdg_popup, fg_wl_new_xdg_popup);
     watch(&layer->events.new_surface, &d.layer, new_layer);
     fg_wl_output_management_init(&d);
     fg_wl_interop_init(&d);
+    fg_wl_global_keys_init(&d);
     fg_wl_toplevels_init(&d);
     watch(&d.layout->events.change, &d.layout_change, layout_changed);
     watch(&d.backend->events.new_output, &d.output, new_output);
@@ -638,15 +697,21 @@ int fg_wayland_run(void) {
         setenv("DISPLAY", x->display_name, 1);
     }
     wlr_cursor_set_xcursor(d.cursor, d.xcursors, "left_ptr");
-    fg_start_shell();
-    fg_wl_session_start(&d);
+    /* A headless protocol test has its own private clients. Do not autostart
+     * applications or restore a user session on that test display. */
+    bool test_display = !d.session && g_strcmp0(getenv("WLR_BACKENDS"), "headless") == 0 &&
+                        g_strcmp0(getenv("STILLO_TEST_NO_SHELL"), "1") == 0;
+    if (!test_display) {
+        fg_start_shell();
+        fg_wl_session_start(&d);
+    }
     wl_display_run(d.display);
     /* Signing out must always end the session, so the login screen gets the displays back: if tearing down
      * hangs (a stuck client, a driver call that never returns), the default action of SIGALRM ends the
      * process and the kernel and logind release the devices. */
     signal(SIGALRM, SIG_DFL);
     alarm(15);
-    fg_wl_session_stop(&d);
+    if (!test_display) fg_wl_session_stop(&d);
     signal(SIGTERM, SIG_DFL);
     signal(SIGINT, SIG_DFL);
     if (quit_source) wl_event_source_remove(quit_source);
@@ -657,10 +722,13 @@ int fg_wayland_run(void) {
     fg_wl_overview_end(&d, NULL);
     fg_wl_borders_finish();
     wl_display_destroy_clients(d.display);
+    fg_wl_text_input_finish();
     fg_wl_interop_finish();
+    fg_wl_global_keys_finish();
     fg_wl_toplevels_finish();
     /* wlroots 0.19+ asserts that nothing still listens to an object it destroys. */
     wl_list_remove(&d.xdg_toplevel.link);
+    if (decorations) wl_list_remove(&d.new_decoration.link);
     wl_list_remove(&d.xdg_popup.link);
     wl_list_remove(&d.layer.link);
     if (x) {

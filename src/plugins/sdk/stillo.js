@@ -517,7 +517,7 @@ var Plugin = class Plugin {
         Gio.bus_own_name_on_connection(this.bus, this.id, Gio.BusNameOwnerFlags.NONE, null, () => this.quit());
         let signalAdd;
         try { // GJS 1.80 moved this to GLibUnix; older releases only have the GLib name
-            signalAdd = imports.gi.GLibUnix.signal_add;
+            signalAdd = imports.gi.GLibUnix.signal_add ?? GLib.unix_signal_add;
         } catch (e) {
             signalAdd = GLib.unix_signal_add;
         }

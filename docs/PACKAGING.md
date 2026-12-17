@@ -4,6 +4,14 @@ This page describes what a distribution package of Stillo installs, what it need
 
 The Wayland compositor needs wlroots 0.20. wlroots 0.20 installs versioned names: `wlroots-0.20.pc` and headers under `include/wlroots-0.20`. Ubuntu 24.04, the lab guest, has no wlroots 0.20 package, so the guest builds it from source into `/opt/wlroots-0.20` (see `vm/guest/wlroots`).
 
+## Supported package backends
+
+`data/platform/stillo-platform` resolves os-release ID and ID_LIKE against the native tools and package
+database. Missing or ambiguous systems cannot start privileged transactions. Meson selects native hooks
+automatically. Package builders set `-Dsystem_backend=apt` or `-Dsystem_backend=pacman` explicitly.
+The [Debian packaging guide](../packaging/debian/README.md) covers the Ubuntu and Debian build matrix.
+Build from a complete assembled tree, including the optional app sources.
+
 ## What `meson install` installs
 
 - Programs: `stillo-core`, `stillo-shell`, `stillo-settings`, `stillo-displays`, `stillo-terminal`, `stillo-tray-bridge`, `stillo-choose` and `stillo-resource-monitor`, the optional resource monitor plugin.

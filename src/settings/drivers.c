@@ -627,7 +627,9 @@ static void summary_section(GtkWidget *body) {
     const char *backend = get(status, "backend", "stillo");
     g_autofree char *source = g_strdup_printf(
         "%s · %s", get(status, "distro", "Linux"),
-        g_str_equal(backend, "mhwd") ? "detected with Manjaro's hardware database" : "detected by Stillo");
+        g_str_equal(backend, "mhwd") ? "detected with Manjaro's hardware database" :
+        g_str_equal(backend, "ubuntu") ? "detected with Ubuntu Drivers" :
+        g_str_equal(backend, "debian") ? "detected on Debian" : "detected by Stillo");
 
     GtkWidget *tile = fg_tile("preferences-system-symbolic", "blue");
     gtk_style_context_add_class(gtk_widget_get_style_context(tile), "fg-hero-tile");

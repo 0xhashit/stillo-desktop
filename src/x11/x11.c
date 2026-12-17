@@ -3,6 +3,7 @@
 #include "motion.h"
 #include "decor.h"
 #include "gestures.h"
+#include "xkb-options.h"
 #include "switcher.h"
 #include <xcb/composite.h>
 #include "../core/session.h"
@@ -1912,6 +1913,7 @@ static bool initialize(struct WM *wm)
         g_signal_connect(wm->key_prefs, "changed", G_CALLBACK(bindings_changed), wm);
     }
     g_signal_connect(wm->desktop_prefs, "changed", G_CALLBACK(desktop_changed), wm);
+    fg_x11_xkb_options_watch();
     xcb_query_tree_reply_t *tree = xcb_query_tree_reply(wm->c, xcb_query_tree(wm->c, wm->root), NULL);
     if (tree) {
         xcb_window_t *ids = xcb_query_tree_children(tree);
@@ -1955,6 +1957,13 @@ static void dispatch(struct WM *wm, xcb_generic_event_t *event)
 {
     unsigned type = event->response_type & 0x7f;
     if (raw_key(wm, event)) return;
+    if (wm->xinput_opcode && type == XCB_GE_GENERIC &&
+        ((const xcb_ge_generic_event_t *)event)->extension == wm->xinput_opcode &&
+        ((const xcb_ge_generic_event_t *)event)->event_type == XCB_INPUT_HIERARCHY &&
+        (((const xcb_input_hierarchy_event_t *)event)->flags &
+         (XCB_INPUT_HIERARCHY_MASK_SLAVE_ADDED | XCB_INPUT_HIERARCHY_MASK_SLAVE_ATTACHED |
+          XCB_INPUT_HIERARCHY_MASK_DEVICE_ENABLED)))
+        fg_x11_xkb_options_keyboard_added(); /* the trackpad preferences below see this event too */
     if (fg_x11_gestures_event(wm->gestures, event)) return;
     if (wm->switcher && (type == XCB_MOTION_NOTIFY || type == XCB_BUTTON_PRESS || type == XCB_EXPOSE)) {
         bool closed;

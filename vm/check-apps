@@ -8,6 +8,58 @@ import tempfile
 import zipfile
 
 
+def check_live_window(session, app):
+    """Run as the live user on an otherwise empty, diskless test seat."""
+    import re
+    import tempfile
+    import time
+    env = dict(os.environ, GDK_BACKEND=session)
+    if session == "wayland":
+        env.pop("DISPLAY", None)
+        env["WAYLAND_DEBUG"] = "client"
+    libraries = [Path(f"/usr/lib/lib{name}-3.so.0").resolve(strict=True) for name in ("gtk", "gdk")]
+    with tempfile.TemporaryFile() as trace:
+        process = subprocess.Popen([app], env=env, stderr=trace, stdout=subprocess.DEVNULL)
+        try:
+            deadline = time.monotonic() + 6
+            while time.monotonic() < deadline and process.poll() is None:
+                time.sleep(.15)
+                maps = Path(f"/proc/{process.pid}/maps").read_text()
+                if not all(f" {lib}\n" in maps for lib in libraries):
+                    continue
+                if session == "wayland":
+                    events = os.pread(trace.fileno(), os.fstat(trace.fileno()).st_size, 0)
+                    mapped = (b".get_toplevel(" in events and b".attach(wl_buffer" in events and
+                              re.search(rb"wl_surface[@#]\d+\.enter\(", events))
+                else:
+                    windows = subprocess.check_output(["xprop", "-root", "_NET_CLIENT_LIST"], text=True)
+                    mapped = any(subprocess.check_output(
+                        ["xprop", "-id", window, "_NET_WM_PID"], text=True).strip().endswith(f"= {process.pid}")
+                        for window in re.findall(r"0x[0-9a-fA-F]+", windows))
+                if mapped:
+                    print(f"{app} mapped on {session} with the installed GTK and GDK")
+                    return
+            sys.exit(f"{app} did not open a native GTK 3 window")
+        finally:
+            process.terminate()
+            try:
+                process.wait(timeout=1)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait()
+
+
+def check_stillo():
+    import inspect
+    from motion_live import CHECK_SEAT, SESSION_ENV, LiveProcess, diskless
+
+    with diskless():
+        source = (SESSION_ENV + CHECK_SEAT + inspect.getsource(check_live_window)
+                  + "\ncheck_live_window(session, sys.argv[1])")
+        for app in ("nm-connection-editor", "stillo-settings"):
+            print(LiveProcess(source, app).wait().splitlines()[-1], flush=True)
+
+
 def guest_session():
     pid = subprocess.check_output(["pgrep", "-u", str(os.getuid()), "-xo", "stillo-shell"], text=True).strip()
     keys = {"DISPLAY", "XAUTHORITY", "WAYLAND_DISPLAY", "XDG_CURRENT_DESKTOP", "XDG_RUNTIME_DIR",
@@ -22,7 +74,9 @@ def guest_session():
 def check_guest():
     guest_session()
     from gi.repository import Gio
-    apps = ("thunar", "org.xfce.orage", "org.stillo.Terminal", "org.stillo.Settings",
+    # The complete build ships Files. The desktop-only checkout uses the fallback in stillo-mimeapps.list.
+    files = "org.stillo.Files" if Path("/usr/bin/stillo-files").exists() else "thunar"
+    apps = (files, "org.xfce.orage", "org.stillo.Terminal", "org.stillo.Settings",
             "org.gnome.Epiphany", "org.xfce.mousepad", "galculator", "org.xfce.ristretto",
             "atril", "xarchiver", "org.xfce.Parole", "xfce4-taskmanager", "org.gnome.DiskUtility",
             "org.gnome.baobab", "org.gnome.Logs")
@@ -31,7 +85,7 @@ def check_guest():
         if not entry or not entry.should_show():
             raise SystemExit(f"Launcher missing or hidden in Stillo: {name}")
     print(f"{len(apps)} visible launchers", flush=True)
-    for mime, app in {"inode/directory": "thunar", "text/calendar": "org.xfce.orage",
+    for mime, app in {"inode/directory": files, "text/calendar": "org.xfce.orage",
                       "text/plain": "org.xfce.mousepad", "application/pdf": "atril",
                       "image/png": "org.xfce.ristretto", "application/zip": "xarchiver",
                       "video/mp4": "org.xfce.Parole", "x-scheme-handler/https": "org.gnome.Epiphany"}.items():
@@ -61,9 +115,14 @@ def check_guest():
 if __name__ == "__main__":
     if sys.argv[1:] == ["--guest"]:
         check_guest()
+    elif sys.argv[1:] == ["--stillo"]:
+        try:
+            check_stillo()
+        except (OSError, RuntimeError) as error:
+            sys.exit(f"Application check failed. {error}")
     elif not sys.argv[1:]:
         source = Path(__file__).resolve()
         result = subprocess.run([source.with_name("start"), "--ssh", "python3 - --guest"], input=source.read_bytes())
         sys.exit(result.returncode)
     else:
-        sys.exit("Usage: ./vm/check-apps")
+        sys.exit("Usage: ./vm/check-apps [--stillo]")

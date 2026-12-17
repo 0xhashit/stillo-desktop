@@ -252,6 +252,11 @@ static gboolean launch(GDesktopAppInfo *app, const char *action, const char *pro
     env = g_environ_setenv(env, FG_APP_PROFILE_ENV, tag, TRUE);
     GPtrArray *args = g_ptr_array_new_with_free_func(g_free);
     for (char **a = argv; *a; a++) g_ptr_array_add(args, g_strdup(*a));
+    /* Two GPUs: Chromium-based apps through Xwayland, also those with their own Electron that read no flags file
+     * (Discord, Slack); see src/core/gpu-quirk.c. */
+    if (g_strcmp0(g_getenv("STILLO_CHROMIUM_X11"), "1") == 0 && !has_switch(argv, "--ozone-platform") &&
+        chromium_like(program_of(argv), 0))
+        g_ptr_array_add(args, g_strdup("--ozone-platform=x11"));
     if (g_strcmp0(profile, main) != 0) {
         g_autofree char *dir = profile_dir(app, profile);
         g_mkdir_with_parents(dir, 0700);

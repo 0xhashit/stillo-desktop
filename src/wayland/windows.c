@@ -12,23 +12,23 @@ struct wlr_surface *fg_wl_surface(struct Window *w) {
 FgRect fg_wl_geometry(struct Window *w) {
     struct wlr_box box = {0};
     if (w->xdg) box = w->xdg->base->geometry;
-    else { box.width = w->x11->width; box.height = w->x11->height + w->bar; } /* the title bar is part of the frame */
-    return (FgRect){w->tree->node.x, w->tree->node.y, box.width, box.height};
+    else { box.width = w->x11->width; box.height = w->x11->height; }
+    return (FgRect){w->tree->node.x, w->tree->node.y, box.width, box.height + w->bar};
 }
 
 void fg_wl_place(struct Window *w, FgRect box) {
     if (box.width < 1) box.width = 1;
     if (box.height < 1) box.height = 1;
+    fg_wl_decor_refresh(w);
     wlr_scene_node_set_position(&w->tree->node, box.x, box.y);
     /* Moving a window must not ask the app to redraw: only a new size is sent to it. A configure per pointer
      * motion had every app repaint its whole window while dragged, which lags on large or scaled screens. */
     if (w->xdg) {
-        if (w->xdg->scheduled.width != box.width || w->xdg->scheduled.height != box.height)
-            wlr_xdg_toplevel_set_size(w->xdg, box.width, box.height);
+        int height = MAX(1, box.height - w->bar);
+        if (w->xdg->scheduled.width != box.width || w->xdg->scheduled.height != height)
+            wlr_xdg_toplevel_set_size(w->xdg, box.width, height);
     } else {
         /* box is the frame; an X11 app with a title bar from us gets the part below the bar. */
-        fg_wl_decor_refresh(w);
-        wlr_scene_node_set_position(&w->tree->node, box.x, box.y);
         wlr_xwayland_surface_configure(w->x11, box.x, box.y + w->bar, box.width, MAX(1, box.height - w->bar));
         fg_wl_decor_refresh(w);
     }
@@ -291,7 +291,10 @@ static void window_map(struct wl_listener *listener, void *data) {
     const FgSavedWindow *saved = fg_wl_session_claim(w);
     if (!(w->x11 && w->x11->override_redirect))
         wlr_scene_node_reparent(&w->tree->node, fg_wl_window_layer(w, false));
-    if (w->x11) {
+    if (w->xdg) {
+        w->content = w->xdg->base->data;
+        if (w->xdg_decor) fg_wl_decor_attach(w);
+    } else {
         w->content = wlr_scene_subsurface_tree_create(w->tree, w->x11->surface);
         fg_wl_decor_attach(w);
         wlr_scene_node_set_position(&w->tree->node, w->x11->x, w->x11->y - w->bar);
@@ -321,8 +324,8 @@ static void window_map(struct wl_listener *listener, void *data) {
         if (w->xdg && (box.width > area.width || box.height > area.height)) {
             struct wlr_xdg_toplevel_state *want = &w->xdg->current;
             int fit_w = MIN(box.width, MAX(area.width, want->min_width));
-            int fit_h = MIN(box.height, MAX(area.height, want->min_height));
-            wlr_xdg_toplevel_set_size(w->xdg, fit_w, fit_h);
+            int fit_h = MIN(box.height, MAX(area.height, want->min_height + w->bar));
+            wlr_xdg_toplevel_set_size(w->xdg, fit_w, MAX(1, fit_h - w->bar));
             box.width = fit_w;
             box.height = fit_h;
         }
@@ -388,6 +391,7 @@ static void window_destroy(struct wl_listener *listener, void *data) {
     (void)data;
     struct Window *w = wl_container_of(listener, w, destroy);
     fg_workspace_forget(&w->desktop->ws, w);
+    fg_wl_decor_forget(w);
     fg_wl_decor_detach(w);
     fg_wl_corners_detach(w);
     fg_wl_borders_detach(w);
@@ -554,8 +558,13 @@ static void xdg_commit(struct wl_listener *listener, void *data) {
     (void)data;
     struct Window *w = wl_container_of(listener, w, commit);
     /* wlroots 0.18+ leaves the first configure to the compositor. A zero size lets the client choose. */
-    if (w->xdg->base->initial_commit) wlr_xdg_toplevel_set_size(w->xdg, 0, 0);
-    else fg_wl_pip_commit(w);
+    if (w->xdg->base->initial_commit) {
+        fg_wl_decor_configure(w);
+        wlr_xdg_toplevel_set_size(w->xdg, 0, 0);
+    } else {
+        fg_wl_decor_refresh(w);
+        fg_wl_pip_commit(w);
+    }
 }
 
 void fg_wl_new_xdg_toplevel(struct wl_listener *listener, void *data) {

@@ -1,0 +1,39 @@
+#!/bin/bash
+# Run in a clean native build guest with the verified wlroots prefix (see README).
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+. /etc/os-release
+case "$ID:$VERSION_CODENAME" in
+    ubuntu:noble|ubuntu:resolute|debian:trixie) ;;
+    *) echo "Use a native noble, resolute or trixie builder." >&2; exit 1 ;;
+esac
+[[ $(dpkg --print-architecture) == amd64 && -e /opt/wlroots-0.20/lib/libwlroots-0.20.so ]]
+out=$PWD/packaging/debian/out/$VERSION_CODENAME
+work=$(mktemp -d)
+trap 'rm -rf -- "$work"' EXIT
+mkdir "$work/stillo"
+tar -cf - --exclude=__pycache__ meson.build meson.options src data tests docs/BACKUP.md LICENSE NOTICE |
+    tar -xf - -C "$work/stillo"
+cp -r packaging/debian/debian "$work/stillo/"
+# Only copy license texts from the archives verified against the wlroots recipe.
+python3 packaging/debian/licenses.py "$work/stillo/debian/licenses"
+cd "$work/stillo"
+version=$(sed -n "s/^project('stillo', *'c', *version: *'\\([^']*\\)'.*/\\1/p" meson.build)
+version="${version}+git$(date -u +%Y%m%d%H%M%S)-1~${VERSION_CODENAME}1"
+cat > debian/changelog <<EOF
+stillo ($version) $VERSION_CODENAME; urgency=medium
+
+  * Build the Stillo desktop and apps for $VERSION_CODENAME.
+
+ -- Stillo <packages@stillo.org>  $(date -R)
+EOF
+if [[ $ID == ubuntu ]]; then
+    sed -i 's/python3-gi, gdisk,/python3-gi, libglib2.0-bin, gdisk,/' debian/control
+    sed -i 's/papirus-icon-theme,/papirus-icon-theme, ubuntu-wallpapers, yaru-theme-icon, fonts-ubuntu,/' debian/control
+    sed -i '/^Recommends: nvidia-detect/d; s/^Depends: stillo, pciutils/Depends: ubuntu-drivers-common, stillo, pciutils/' debian/control
+fi
+export DEB_BUILD_OPTIONS="parallel=${STILLO_JOBS:-2}"
+dpkg-buildpackage -us -uc -b
+mkdir -p "$out"
+cp ../*.deb ../*.changes ../*.buildinfo "$out/"
+echo "Built $version in $out"

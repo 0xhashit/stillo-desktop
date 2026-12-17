@@ -281,6 +281,7 @@ static void new_lock(struct wl_listener *listener, void *data) {
     fg_wl_switcher_cancel(d);
     bool was_locked = d->locked;
     d->locked = true;
+    fg_wl_activation_clear(d);
     d->lock = lock;
     if (!was_locked) {
         d->dark_after = display_off_after();

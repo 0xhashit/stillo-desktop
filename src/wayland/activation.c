@@ -8,7 +8,7 @@
  * behind or minimized while the user waited for it.
  *
  * A window comes forward when the user started it:
- *   - the token came from the shell (dock, launcher, Settings gear), or from the window that had the keyboard
+ *   - the token came from a shell action (dock, launcher, Settings gear), or from the window that had the keyboard
  *     when it was made (a link opened from the focused app);
  *   - the user clicked a notification banner or shell panel a moment ago (the app answers the banner's action);
  *   - hand-off: the user clicked or pressed Enter in a window a moment ago, and the app asking claims no window
@@ -54,10 +54,6 @@ static struct wl_global *global;
 
 static bool recent(int64_t when, int64_t span) {
     return when && g_get_monotonic_time() - when < span;
-}
-
-static bool from_layer(struct wlr_surface *surface) {
-    return surface && wlr_layer_surface_v1_try_from_wlr_surface(wlr_surface_get_root_surface(surface)) != NULL;
 }
 
 static void forget(Token *t) {
@@ -127,9 +123,10 @@ static void token_set_surface(struct wl_client *client, struct wl_resource *reso
  * user's own input (its serial is one the seat gave that app). */
 static bool request_trusted(TokenRequest *r, struct wl_client *client) {
     struct Desktop *d = r->desktop;
+    if (d->locked) return false;
     if (recent(d->layer_press_usec, ACTIVATE_AFTER_PANEL_USEC)) return true;
     if (!r->surface) return false;
-    if (from_layer(r->surface)) return true;
+    /* A layer role alone does not establish that the user acted on it. */
     if (!r->seat) return false;
     struct wlr_seat_client *seat_client = wlr_seat_client_for_wl_client(r->seat, client);
     if (!seat_client || !wlr_seat_client_validate_event_serial(seat_client, r->serial)) return false;
@@ -150,7 +147,7 @@ static void token_commit(struct wl_client *client, struct wl_resource *resource)
     for (int i = 0; i < 4; i++) snprintf(t->name + 8 * i, 9, "%08x", g_random_int());
     t->made = g_get_monotonic_time();
     t->trusted = request_trusted(r, client);
-    t->own_surface = r->surface && !from_layer(r->surface);
+    t->own_surface = r->surface != NULL;
     wl_list_insert(&tokens, &t->link);
     xdg_activation_token_v1_send_done(resource, t->name);
 }
@@ -250,10 +247,14 @@ void fg_wl_activation_init(struct Desktop *d) {
     global = wl_global_create(d->display, &xdg_activation_v1_interface, 1, d, activation_bind);
 }
 
-void fg_wl_activation_finish(struct Desktop *d) {
-    (void)d;
+void fg_wl_activation_clear(struct Desktop *d) {
+    d->layer_press_usec = d->window_press_usec = 0;
     Token *t, *tmp;
     wl_list_for_each_safe(t, tmp, &tokens, link) forget(t);
+}
+
+void fg_wl_activation_finish(struct Desktop *d) {
+    fg_wl_activation_clear(d);
     if (global) wl_global_destroy(global);
     global = NULL;
 }

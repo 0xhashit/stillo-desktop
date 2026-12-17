@@ -6,8 +6,7 @@ pkgbase=stillo
 # `sudo stillo-greeter-setup enable` (see docs/GREETER.md).
 # stillo-calendar, calendar sync and event reminders for Google and Microsoft 365 accounts, is optional too.
 # stillo-terminal, the terminal, is its own package; stillo depends on it, and it runs without the desktop.
-# stillo-updates, automatic updates, the kernel choice and restart prompts, belongs to Stillo Linux (the image);
-# the desktop on another distribution never gets it, and Settings shows no Software Update page without it.
+# stillo-updates provides the Software Update page. Automatic installation starts off on existing systems.
 # stillo-agent, the AI agent overlay (double tap of Shift), is optional; Settings shows its page only with it.
 # stillo-drivers, hardware detection and drivers (mhwd on Manjaro, Stillo's own rules elsewhere), is optional too;
 # Settings shows its Drivers page only with it.
@@ -18,18 +17,13 @@ pkgbase=stillo
 # It took over from stillo-apps (2026-12-13), which pacman swaps for it by itself.
 pkgname=(stillo stillo-terminal stillo-files stillo-greeter stillo-calendar stillo-updates stillo-agent stillo-drivers stillo-monitor stillo-backup
          stillo-notes stillo-desktop)
-pkgver=0.1.0.r20261215.091827
+pkgver=0.1.0.r20261217.103535
 pkgrel=1
 pkgdesc='Lightweight desktop with a native Xorg window manager, a Wayland compositor and a GTK shell'
 arch=('x86_64')
 url='https://stillo.org'
 # Apache-2.0; NOTICE lists the few files under other licenses. The Apache text itself is in the licenses package.
 license=('Apache-2.0')
-# Stillo was called Fagran. It takes the fagran package's place; settings and plugins move over at the
-# first login (src/core/migrate.c), and plugins written for Fagran keep working.
-provides=('fagran')
-conflicts=('fagran')
-replaces=('fagran')
 install=stillo.install
 depends=(
   # compositor and window manager
@@ -43,20 +37,22 @@ depends=(
   # Settings > Users: people's names, pictures and passwords (libxcrypt hashes them; GStreamer runs the camera)
   accountsservice libxcrypt gstreamer gst-plugins-base-libs
   # session services
-  dbus dconf gsettings-desktop-schemas dunst networkmanager libpulse
+  dbus dconf gsettings-desktop-schemas dunst networkmanager libpulse upower
   xdg-desktop-portal xdg-desktop-portal-gtk 'xdg-desktop-portal-wlr>=0.8' polkit-gnome
   # Settings > Displays reads and applies layouts with these
   wlr-randr xorg-xrandr
+  # Xorg session: Settings > Keyboard's XKB options (Swap Command and Option) go to the X server with setxkbmap
+  xorg-setxkbmap
   # screenshots and plugins put images and text on the Wayland clipboard with wl-copy
   wl-clipboard
   # saved passwords and SSH keys: GNOME Keyring (Secret Service, unlocked at login by PAM) and gcr-ssh-agent
   gnome-keyring gcr-4 libsecret
   # locking: stillo-lock checks passwords with PAM; swaylock and i3lock are its fallback
-  pam libxkbcommon-x11 swaylock i3lock
+  python pam libxkbcommon-x11 swaylock i3lock
   # fonts and icons
   inter-font ttf-dejavu papirus-icon-theme
 )
-makedepends=(meson ninja pkgconf glib2-devel wayland-protocols python json-glib gtk-layer-shell vte3
+makedepends=(meson ninja pkgconf glib2-devel wayland-protocols python python-gobject json-glib gtk-layer-shell vte3
              gnome-online-accounts libgoa gtk4 libadwaita libsoup3 libxml2 libical webkit2gtk-4.1
              libarchive poppler-glib)
 optdepends=(
@@ -93,19 +89,36 @@ prepare() {
   rm -rf "$srcdir/$pkgname"
   mkdir -p "$srcdir/$pkgname"
   tar -C "$_tree" -cf - \
-      --exclude=./.vm --exclude=./build --exclude='./build-*' --exclude=./.agents \
+      --exclude=./.vm --exclude=./build --exclude='./build-*' --exclude=./.agents --exclude=./.aws --exclude=./.codex --exclude=./.git --exclude=./.claude \
       --exclude=./src/installer/screenshots --exclude=./iso/work --exclude=./iso/out --exclude=./iso/repo \
       --exclude=./packaging --exclude='__pycache__' . \
     | tar -C "$srcdir/$pkgname" -xf -
 }
 
 build() {
+  if [[ -n ${STILLO_GTK_PACKAGES:-} ]]; then
+    # Compile against the local fork without changing the build machine.
+    local pair archive
+    pair=$("$_tree/packaging/arch/gtk-pair" "$STILLO_GTK_PACKAGES")
+    mkdir -p "$srcdir/toolkit"
+    while IFS= read -r archive; do
+      bsdtar -xf "$archive" -C "$srcdir/toolkit" usr/include usr/lib
+    done <<< "$pair"
+    local pc="$srcdir/toolkit/usr/lib/pkgconfig"
+    # pkgconf derives the prefix from each .pc file's relocated path.
+    sed -i 's|^prefix=/usr$|prefix=${pcfiledir}/../..|' "$pc"/*.pc
+    export PKG_CONFIG_PATH="$pc${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
+    pkg-config --exists gtk+-stillo-3.0
+  fi
   # The same options as arch-meson. Jobs default to 4 to keep memory use down.
   meson setup "$srcdir/build" "$srcdir/$pkgname" \
-    --prefix /usr --libexecdir lib --sbindir bin \
+    -Dsystem_backend=pacman --prefix /usr --libexecdir lib --sbindir bin \
     --buildtype plain --auto-features enabled --wrap-mode nodownload \
     -D b_pie=true -D python.bytecompile=1
   meson compile -C "$srcdir/build" -j "${STILLO_JOBS:-4}"
+  if [[ -n ${STILLO_GTK_PACKAGES:-} ]]; then
+    readelf -V "$srcdir/build/src/shell/stillo-shell" | grep 'Name: STILLO_GTK_1'
+  fi
 }
 
 # What belongs to the login screen package; everything else is the desktop.
@@ -161,6 +174,8 @@ _agent_files=(
   usr/share/applications/org.stillo.Agent.desktop usr/share/dbus-1/services/org.stillo.Agent.service
   usr/share/glib-2.0/schemas/org.stillo.agent.gschema.xml
   usr/share/icons/hicolor/scalable/apps/org.stillo.Agent.svg usr/share/icons/hicolor/scalable/status/stillo-agent-symbolic.svg
+  usr/bin/stillo-flint usr/bin/stillo-flint-setup usr/lib/systemd/user/stillo-flint.slice
+  usr/lib/systemd/system/srv-stillo-flint.mount usr/share/polkit-1/actions/org.stillo.agent.flint.policy
 )
 # What belongs to Backups (file backups with restic, and system restore points before updates).
 _backup_files=(
@@ -196,6 +211,10 @@ package_stillo() {
   # The terminal is built here too but ships as stillo-terminal; it is not in the shared depends because
   # that list must be installed before a build, and stillo-terminal comes out of this one.
   depends+=(stillo-terminal)
+  # Standalone applications keep their gtk3 dependency on every distribution.
+  if readelf -V "$srcdir/build/src/shell/stillo-shell" | grep 'Name: STILLO_GTK_1' >/dev/null; then
+    depends+=(stillo-gtk3 stillo-gtk-layer-shell)
+  fi
   meson install -C "$srcdir/build" --destdir "$pkgdir" --no-rebuild
   local f
   for f in "${_greeter_files[@]}" "${_calendar_files[@]}" "${_terminal_files[@]}" "${_files_files[@]}" "${_updates_files[@]}" "${_agent_files[@]}" "${_drivers_files[@]}" "${_monitor_files[@]}" "${_backup_files[@]}" "${_notes_files[@]}"; do rm -rf "${pkgdir:?}/$f"; done
@@ -258,7 +277,7 @@ package_stillo-desktop() {
   pkgdesc='The Stillo desktop with all its apps: Terminal, Files, Notes, System Monitor, Backups, Drivers, Calendar sync and Agent'
   # Unversioned on purpose: one app can then be updated on its own without breaking this metapackage.
   # A new app added here is installed by the next pacman -Syu.
-  depends=(stillo stillo-terminal stillo-files stillo-monitor stillo-backup stillo-notes stillo-drivers stillo-calendar stillo-agent)
+  depends=(stillo stillo-terminal stillo-files stillo-monitor stillo-backup stillo-notes stillo-drivers stillo-calendar stillo-agent stillo-updates)
   optdepends=('stillo-greeter: the Stillo login screen (turned on with stillo-greeter-setup enable)')
   provides=(stillo-apps)
   conflicts=(stillo-apps)
@@ -403,6 +422,8 @@ package_stillo-agent() {
     'libpulse: voice input (parecord records the microphone)'
     'curl: downloading the Vosk voice model'
     'gnome-keyring: keeps API keys (any Secret Service provider works)'
+    'e2fsprogs: stillo-flint-setup formats the bounded storage for the agent'\''s computer'
+    'polkit: stillo-flint-setup asks for the administrator password for its storage step'
   )
   provides=()
   conflicts=()

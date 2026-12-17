@@ -46,10 +46,10 @@ def run(*args, **kwargs):
     return subprocess.run(args, check=True, **kwargs)
 
 
-def qmp(command, arguments=None):
+def qmp(command, arguments=None, *, monitor=QMP):
     with socket.socket(socket.AF_UNIX) as sock:
         sock.settimeout(4)
-        sock.connect(str(QMP))
+        sock.connect(str(monitor))
         with sock.makefile("rwb") as stream:
             if "QMP" not in json.loads(stream.readline()):
                 raise RuntimeError("Unexpected QEMU monitor greeting")
@@ -66,9 +66,9 @@ def qmp(command, arguments=None):
             return reply["return"]
 
 
-def running():
+def running(*, monitor=QMP):
     try:
-        return qmp("query-status")["status"] in ("running", "paused", "prelaunch", "shutdown")
+        return qmp("query-status", monitor=monitor)["status"] in ("running", "paused", "prelaunch", "shutdown")
     except (FileNotFoundError, ConnectionRefusedError):
         return False
 
@@ -106,7 +106,7 @@ def make_seed():
             f"{source} {dest} {mode}\n" for source, dest, mode in GUEST_FILES))
         # Send only the build inputs. VM keys, disk images and developer state stay on the host.
         with tarfile.open(tmp / "source.tar", "w") as archive:
-            for name in ("meson.build", "src", "tests", "data"):
+            for name in ("meson.build", "meson.options", "src", "tests", "data", "docs/BACKUP.md"):
                 archive.add(ROOT / name, arcname=name)
         seed = tmp / "seed.iso"
         run("genisoimage", "-quiet", "-output", seed, "-volid", "cidata",
@@ -202,16 +202,20 @@ def wait_desktop():
     raise RuntimeError(f"Desktop login timed out. Inspect {STATE}/serial.log or use ./vm/start --ssh")
 
 
-def viewer_cmd():
+def viewer_cmd(spice=SPICE):
     for program in ("remote-viewer", "spicy"):
         if shutil.which(program):
-            uri = "spice+unix://" + str(SPICE)
+            uri = "spice+unix://" + str(spice)
             return [program, uri] if program == "remote-viewer" else [program, "--uri=" + uri]
     raise RuntimeError("Install virt-viewer (remote-viewer) or spice-gtk (spicy) to open the desktop")
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    if sys.argv[1:2] == ["stillo"]:
+        import stillo_linux
+        return stillo_linux.main(sys.argv[2:], qmp, running, viewer_cmd)
+    parser = argparse.ArgumentParser(description=__doc__,
+                                     epilog="For the Stillo Linux ISO lab, use ./vm/start stillo --help")
     parser.add_argument("session", nargs="?", choices=["wayland", "x11"])
     commands = parser.add_mutually_exclusive_group()
     commands.add_argument("--headless", action="store_true", help="boot and verify automatic desktop login without a viewer")

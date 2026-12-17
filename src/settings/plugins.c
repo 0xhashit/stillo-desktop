@@ -530,6 +530,9 @@ static GtkWidget *setting_control(GVariant *setting, const char *file, const cha
     } else {
         control = gtk_entry_new();
         gtk_entry_set_text(GTK_ENTRY(control), value);
+        const char *placeholder = NULL;
+        if (g_variant_lookup(setting, "placeholder", "&s", &placeholder))
+            gtk_entry_set_placeholder_text(GTK_ENTRY(control), placeholder);
         gtk_entry_set_width_chars(GTK_ENTRY(control), 22);
         g_object_set_data_full(G_OBJECT(control), "binding", binding(file, key), binding_destroy);
         g_signal_connect(control, "changed", G_CALLBACK(text_changed), NULL);
@@ -583,6 +586,45 @@ static GtkWidget *key_caps(const char *accelerator) {
     return box;
 }
 
+/* The manifest's [Setting] rows, in manifest order. A setting with a Group= goes in a titled group of that
+ * name, made the first time the name comes up; the others share a group called Settings. Keys in skip are
+ * left out (a page that shows them its own way). Returns the card of the last row, or NULL when none shows. */
+static GtkWidget *settings_groups(GtkWidget *body, GVariant *settings, const char *file, const char *const *skip) {
+    if (!settings || !g_variant_n_children(settings) || !file || !*file) return NULL;
+    g_autoptr(GHashTable) cards = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
+    GtkWidget *last = NULL;
+    for (gsize n = 0; n < g_variant_n_children(settings); n++) {
+        g_autoptr(GVariant) setting = g_variant_get_child_value(settings, n);
+        const char *key = "", *name = "", *description = "", *group = "Settings";
+        g_variant_lookup(setting, "key", "&s", &key);
+        if (skip && g_strv_contains(skip, key)) continue;
+        g_variant_lookup(setting, "name", "&s", &name);
+        g_variant_lookup(setting, "description", "&s", &description);
+        g_variant_lookup(setting, "group", "&s", &group);
+        GtkWidget *card = g_hash_table_lookup(cards, group);
+        if (!card) {
+            card = fg_group(body, group);
+            g_hash_table_insert(cards, g_strdup(group), card);
+        }
+        fg_row(card, name, *description ? description : NULL, setting_control(setting, file, name));
+        last = card;
+    }
+    return last;
+}
+
+gboolean fg_plugin_settings(GtkWidget *body, const char *id, const char *const *skip) {
+    if (!bus) bus = g_bus_get_sync(G_BUS_TYPE_SESSION, NULL, NULL);
+    GVariant *reply = bus ? g_dbus_connection_call_sync(bus, SERVICE, OBJECT, API, "Describe", g_variant_new("(s)", id),
+        G_VARIANT_TYPE("(a{sv})"), G_DBUS_CALL_FLAGS_NO_AUTO_START, 300, NULL, NULL) : NULL;
+    if (!reply) return FALSE;
+    g_autoptr(GVariant) info = g_variant_get_child_value(reply, 0);
+    g_variant_unref(reply);
+    g_autoptr(GVariant) settings = g_variant_lookup_value(info, "settings", G_VARIANT_TYPE("aa{sv}"));
+    const char *file = "";
+    g_variant_lookup(info, "settings-file", "&s", &file);
+    return settings_groups(body, settings, file, skip) != NULL;
+}
+
 static void plugin_page(GtkWidget *body, const Plugin *p) {
     fg_detail_header(p->name, close_plugin);
     /* The plugin itself: its tile, name, what it does and the switch. */
@@ -630,21 +672,12 @@ static void plugin_page(GtkWidget *body, const Plugin *p) {
 
     g_autoptr(GVariant) settings = p->info ? g_variant_lookup_value(p->info, "settings", G_VARIANT_TYPE("aa{sv}")) : NULL;
     const char *file = info_string(p, "settings-file");
-    if (settings && g_variant_n_children(settings) && *file) {
-        card = fg_group(body, "Settings");
-        for (gsize n = 0; n < g_variant_n_children(settings); n++) {
-            g_autoptr(GVariant) setting = g_variant_get_child_value(settings, n);
-            const char *name, *description = "";
-            g_variant_lookup(setting, "name", "&s", &name);
-            g_variant_lookup(setting, "description", "&s", &description);
-            fg_row(card, name, *description ? description : NULL, setting_control(setting, file, name));
-        }
-        if (g_file_test(file, G_FILE_TEST_EXISTS)) {
-            GtkWidget *reset = gtk_button_new_with_label("Reset");
-            g_object_set_data_full(G_OBJECT(reset), "file", g_strdup(file), g_free);
-            g_signal_connect(reset, "clicked", G_CALLBACK(reset_settings), g_object_get_data(G_OBJECT(reset), "file"));
-            fg_row(card, "Restore the plugin's defaults", NULL, reset);
-        }
+    GtkWidget *last = settings_groups(body, settings, file, NULL);
+    if (last && g_file_test(file, G_FILE_TEST_EXISTS)) {
+        GtkWidget *reset = gtk_button_new_with_label("Reset");
+        g_object_set_data_full(G_OBJECT(reset), "file", g_strdup(file), g_free);
+        g_signal_connect(reset, "clicked", G_CALLBACK(reset_settings), g_object_get_data(G_OBJECT(reset), "file"));
+        fg_row(last, "Restore the plugin's defaults", NULL, reset);
     }
 
     g_autoptr(GVariant) shortcuts = p->info ? g_variant_lookup_value(p->info, "shortcuts", G_VARIANT_TYPE("a(sss)")) : NULL;
@@ -656,6 +689,8 @@ static void plugin_page(GtkWidget *body, const Plugin *p) {
         while (g_variant_iter_next(&iter, "(&s&s&s)", &action, &name, &suggested)) {
             g_autofree char *keys = effective_binding(p->id, action, suggested);
             fg_row(card, name, NULL, key_caps(keys));
+            const char *const found[] = {keys, NULL};
+            if (keys && *keys) fg_index_keys(found);
         }
         GtkWidget *hint = gtk_label_new("Built-in shortcuts win when the keys are already taken.");
         gtk_label_set_xalign(GTK_LABEL(hint), 0);

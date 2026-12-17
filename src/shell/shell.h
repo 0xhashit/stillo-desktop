@@ -4,6 +4,9 @@
 #include <gtk/gtk.h>
 #include <gio/gdesktopappinfo.h>
 
+/* Each component owns its rules. main.c groups the static sheets by GTK provider priority. */
+extern const char fg_clipboard_notice_css[], fg_dock_css[], fg_notification_css[], fg_status_css[];
+
 /* True inside a Stillo session. XDG_CURRENT_DESKTOP is "Stillo:GNOME" there (the GNOME entry lets browsers and
  * Electron apps find the GNOME Keyring), and "Stillo" in older sessions and labs. */
 static inline gboolean fg_stillo_session(void) {
@@ -12,6 +15,7 @@ static inline gboolean fg_stillo_session(void) {
 }
 
 gboolean fg_shell_launch(GAppInfo *app, GtkWidget *from);
+void fg_hover_probe_install(GtkWidget *bar, GtkWidget *launcher, GdkMonitor *monitor);
 void fg_launcher_toggle(GdkMonitor *monitor);
 void fg_launcher_close(void);
 void fg_launcher_init(GDBusConnection *bus);
@@ -68,6 +72,8 @@ GPtrArray *fg_calendar_events_between(gint64 from, gint64 to); /* borrowed event
 /* Notification banners: writes the dunst drop-in from Settings > Notifications and the light or dark mode. */
 void fg_banners_init(gboolean light);
 void fg_banners_set_light(gboolean light);
+/* An app sent a notification: Settings > Notifications lists it from then on (banners.c). */
+void fg_banners_record(const char *appname, const char *entry);
 guint fg_notification_unseen_for(const char *app, gint64 since);
 typedef struct {
     gint64 count;
@@ -82,6 +88,7 @@ void fg_badge_seen(GAppInfo *app);
 void fg_notification_watch_unseen(void (*callback)(gpointer), gpointer data);
 void fg_plugin_shortcuts_init(void);
 /* Removes hidden characters from copied text (clipboard-guard.c), per Settings > Clipboard. */
+gboolean fg_clipboard_guard_supported(void);
 void fg_clipboard_guard_init(void);
 /* Media keys and headset buttons to the MPRIS player in use (media-keys.c), published with the plugin shortcuts. */
 void fg_media_keys_init(GDBusConnection *bus);

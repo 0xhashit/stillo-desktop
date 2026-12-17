@@ -86,7 +86,7 @@ const char *install_check_password(const char *password, const char *again) {
 char **install_describe(const InstallPlan *plan) {
     GPtrArray *lines = g_ptr_array_new();
     const char *disk = plan->disk && *plan->disk ? plan->disk : "the chosen disk";
-    g_ptr_array_add(lines, g_strdup_printf("Erase %s and give it an EFI partition and a Stillo partition.", disk));
+    g_ptr_array_add(lines, g_strdup_printf("Erase %s and create the partitions for Stillo.", disk));
     if (plan->encrypt)
         g_ptr_array_add(lines, g_strdup("Encrypt the Stillo partition with LUKS2."));
     g_ptr_array_add(lines, g_strdup_printf("Create a %s filesystem.", plan->filesystem ? plan->filesystem : "ext4"));
@@ -140,6 +140,21 @@ static char *output_of(const char *const argv[]) {
     return out;
 }
 
+static const char *install_backend(void) {
+    static char *value;
+    if (!value) {
+        const char *args[] = {STILLO_LIBEXEC "/stillo-platform", "packages", NULL};
+        value = output_of(args);
+        if (!value)
+            value = g_strdup("unknown");
+    }
+    return value;
+}
+
+gboolean install_uses_apt(void) {
+    return g_str_equal(install_backend(), "apt");
+}
+
 static char *parent_disk(const char *source) {
     if (!source || source[0] != '/')
         return NULL;
@@ -174,6 +189,8 @@ static char *disk_of_mount(const char *mountpoint) {
 }
 
 char *install_protected_disk(void) {
+    if (g_file_test("/run/live/medium/live/filesystem.squashfs", G_FILE_TEST_IS_REGULAR))
+        return disk_of_mount("/run/live/medium");
     if (g_file_test("/run/archiso/bootmnt", G_FILE_TEST_IS_DIR)) {
         char *media = disk_of_mount("/run/archiso/bootmnt");
         if (media)
@@ -342,6 +359,66 @@ static gboolean make_swap(const InstallPlan *plan, GError **error) {
     return append_file("/mnt/etc/fstab", "/swapfile none swap defaults 0 0\n", error);
 }
 
+static gboolean console_keymap_exists(const char *root, const char *name) {
+    static const char *const dirs[] = {"qwerty", "qwertz", "azerty", "dvorak", "colemak", "bepo", "neo", "fgGIod", "carpalx", "olpc"};
+    for (size_t i = 0; i < G_N_ELEMENTS(dirs); i++) {
+        g_autofree char *path = g_strdup_printf("%s/usr/share/kbd/keymaps/i386/%s/%s.map.gz", root, dirs[i], name);
+        if (g_file_test(path, G_FILE_TEST_EXISTS))
+            return TRUE;
+    }
+    return FALSE;
+}
+
+/* The text console (and so the disk passphrase prompt in the initramfs, which reads vconsole.conf) has its own
+ * keymap names. systemd's kbd-model-map pairs them with XKB layouts, the table localectl uses: the exact variant
+ * first, then the layout's plain entry, then any entry of the layout. A few layouts it leaves out get the
+ * console keymap of the same keyboard. Anything else falls back to a keymap named like the layout, then "us". */
+char *install_console_keymap(const char *root, const char *layout, const char *variant) {
+    /* kbd's plain "de" puts a backslash where the German keyboard has ß, so a passphrase with ß typed on the
+     * desktop never matched at the disk prompt; de-latin1 is the keymap that agrees with XKB's "de". */
+    static const char *const extra[][2] = {{"de", "de-latin1"}, {"at", "de-latin1"}, {"ch", "sg-latin1"}, {"gb", "uk"},
+                                           {"latam", "la-latin1"}};
+    const char *want = variant && *variant ? variant : "-";
+    g_autofree char *table_path = g_strdup_printf("%s/usr/share/systemd/kbd-model-map", root);
+    g_autofree char *table = NULL;
+    g_autofree char *exact = NULL, *plain = NULL, *any = NULL;
+    if (g_file_get_contents(table_path, &table, NULL, NULL)) {
+        g_auto(GStrv) lines = g_strsplit(table, "\n", -1);
+        for (int i = 0; lines[i]; i++) {
+            if (lines[i][0] == '#')
+                continue;
+            g_auto(GStrv) f = g_regex_split_simple("\\s+", g_strstrip(lines[i]), 0, 0);
+            if (g_strv_length(f) < 4 || !console_keymap_exists(root, f[0]))
+                continue;
+            g_auto(GStrv) first = g_strsplit(f[1], ",", 2);
+            if (g_strcmp0(first[0], layout) != 0)
+                continue;
+            g_auto(GStrv) first_variant = g_strsplit(f[3], ",", 2);
+            if (!exact && g_strcmp0(first_variant[0], want) == 0)
+                exact = g_strdup(f[0]);
+            /* Among the plain entries, the keymap named like the layout ("it", not "it2") is the usual one. */
+            if (g_strcmp0(first_variant[0], "-") == 0 && (!plain || (g_strcmp0(f[0], layout) == 0 && g_strcmp0(plain, layout) != 0))) {
+                g_free(plain);
+                plain = g_strdup(f[0]);
+            }
+            if (!any)
+                any = g_strdup(f[0]);
+        }
+    }
+    if (exact && *want != '-')
+        return g_steal_pointer(&exact);
+    for (size_t i = 0; i < G_N_ELEMENTS(extra); i++)
+        if (g_strcmp0(extra[i][0], layout) == 0 && console_keymap_exists(root, extra[i][1]))
+            return g_strdup(extra[i][1]);
+    if (exact)
+        return g_steal_pointer(&exact);
+    if (plain)
+        return g_steal_pointer(&plain);
+    if (any)
+        return g_steal_pointer(&any);
+    return g_strdup(console_keymap_exists(root, layout) ? layout : "us");
+}
+
 /* Locale, time zone, keyboard and host name of the copied system. */
 static gboolean configure_system(const InstallPlan *plan, GError **error) {
     const char *language = plan->language ? plan->language : "en_US.UTF-8";
@@ -368,9 +445,10 @@ static gboolean configure_system(const InstallPlan *plan, GError **error) {
     const char *variant = plan->variant ? plan->variant : "";
     if (!g_regex_match_simple("^[A-Za-z0-9_()-]*$", layout, 0, 0) || !g_regex_match_simple("^[A-Za-z0-9_()-]*$", variant, 0, 0))
         return fail(error, "That keyboard layout is not valid.");
-    /* The text console only knows its own keymap names; use the layout's when one exists. */
-    g_autofree char *kbd = g_strdup_printf("/mnt/usr/share/kbd/keymaps/i386/qwerty/%s.map.gz", layout);
-    g_autofree char *vconsole = g_strdup_printf("KEYMAP=%s\n", g_file_test(kbd, G_FILE_TEST_EXISTS) ? layout : "us");
+    /* The text console only knows its own keymap names. Before, only qwerty/ was searched, so German, Swiss,
+     * French and every other non-QWERTY layout got "us" at the disk passphrase prompt and on the text console. */
+    g_autofree char *keymap = install_console_keymap("/mnt", layout, variant);
+    g_autofree char *vconsole = g_strdup_printf("KEYMAP=%s\n", keymap);
     g_autofree char *x11 = g_strdup_printf("Section \"InputClass\"\n    Identifier \"system-keyboard\"\n"
                                            "    MatchIsKeyboard \"on\"\n    Option \"XkbLayout\" \"%s\"\n%s%s%sEndSection\n",
                                            layout, *variant ? "    Option \"XkbVariant\" \"" : "", variant,
@@ -647,8 +725,6 @@ static GPtrArray *plan_packages(const char *ids, gboolean on_image, GPtrArray **
     return names;
 }
 
-static char *pacman_reason(const char *message);
-
 /* Drivers (stillo-drivers) installs what this computer's hardware needs: the graphics driver, firmware, VM guest
  * tools. It needs fresh package lists and a whole upgrade first, never a partial one. Offline, it offers them after
  * the first start instead. */
@@ -660,9 +736,8 @@ static void install_drivers(void (*progress)(const char *, double, gpointer), gp
     const char *upgrade[] = {"arch-chroot", "/mnt", "pacman", "-Syu", "--needed", "--noconfirm", NULL};
     const char *drivers[] = {"arch-chroot", "/mnt", "/usr/lib/stillo/stillo-drivers", "recommended", NULL};
     if (!run_cmd(&error, "Download the package lists", upgrade) || !run_cmd(&error, "Add drivers", drivers)) {
-        g_autofree char *reason = pacman_reason(error->message);
-        warn("Drivers for this computer were not added; Settings > Drivers offers them after the first start. (%s)",
-             reason);
+        g_autofree char *reason = install_pacman_reason(error->message);
+        warn("Additional drivers could not be installed. %s. After startup, try again in Settings > Drivers.", reason);
         g_clear_error(&error);
     }
     const char *wl[] = {"arch-chroot", "/mnt", "pacman", "-Qq", "broadcom-wl", NULL};
@@ -696,29 +771,53 @@ static gboolean chroot_pacman(GError **error, const char *what, const char *cons
     return ok;
 }
 
-/* pacman's error lines without the "error: " prefix, so a warning reads plainly. Falls back to the last line. */
-static char *pacman_reason(const char *message) {
+/* An offline pacman can report the same DNS failure for hundreds of mirrors.
+ * Keep distinct errors, including the final cause, without flooding the UI. */
+char *install_pacman_reason(const char *message) {
     g_auto(GStrv) lines = g_strsplit(message ? message : "", "\n", -1);
-    GString *out = g_string_new(NULL);
+    const char *first = NULL, *last = NULL;
+    gboolean offline = FALSE;
     for (int i = 0; lines[i]; i++) {
-        const char *at = strstr(lines[i], "error: ");
+        char *at = strstr(lines[i], "error: ");
+        if (strstr(lines[i], "Could not resolve host") || strstr(lines[i], "Temporary failure in name resolution") ||
+            strstr(lines[i], "Network is unreachable")) {
+            offline = TRUE;
+            continue;
+        }
         if (!at)
             continue;
-        if (out->len)
-            g_string_append(out, "; ");
-        g_string_append(out, g_strstrip(lines[i] + (at - lines[i]) + 7));
+        const char *reason = g_strstrip(at + 7);
+        if (!*reason || (offline && g_str_has_prefix(reason, "failed to synchronize all databases")))
+            continue;
+        if (!first)
+            first = reason;
+        last = reason;
     }
-    if (!out->len) {
+    if (!first && offline)
+        return g_strdup("Stillo could not reach the package mirrors. Check your internet connection");
+    if (!first) {
         int n = g_strv_length(lines);
         while (n > 0 && !*g_strstrip(lines[n - 1]))
             n--;
-        const char *last = n > 0 ? lines[n - 1] : "pacman failed";
+        last = n > 0 ? lines[n - 1] : "pacman failed";
         /* yay and makepkg start their lines with arrows. */
         while (*last == '-' || *last == '=' || *last == '>' || *last == ' ')
             last++;
-        g_string_append(out, *last ? last : "pacman failed");
+        first = *last ? last : "pacman failed";
+        last = first;
     }
-    return g_string_free(out, FALSE);
+    g_autofree char *summary = strcmp(first, last) ? g_strconcat(first, ". ", last, NULL) : NULL;
+    char *text = g_utf8_make_valid(summary ? summary : first, -1);
+    g_strdelimit(text, "\r", ' ');
+    /* Keep both ends of a long diagnostic within 320 bytes, including the ellipsis. */
+    size_t len = strlen(text);
+    if (len > 320) {
+        char *end = g_utf8_find_prev_char(text, text + 159);
+        char *tail = g_utf8_find_next_char(text + len - 160, NULL);
+        memmove(end + 3, tail, strlen(tail) + 1);
+        memcpy(end, "…", 3);
+    }
+    return text;
 }
 
 static char *joined(GPtrArray *names) {
@@ -784,7 +883,7 @@ static void install_aur(const InstallPlan *plan, GPtrArray *names) {
         for (guint i = 0; i < names->len; i++) {
             GPtrArray one = {.pdata = &names->pdata[i], .len = 1};
             if (!run_yay(&error, plan, &one)) {
-                g_autofree char *reason = pacman_reason(error->message);
+                g_autofree char *reason = install_pacman_reason(error->message);
                 warn("Could not build %s from the AUR: %s", (char *)names->pdata[i], reason);
                 g_clear_error(&error);
             }
@@ -857,7 +956,7 @@ static void install_apps(const InstallPlan *plan, void (*progress)(const char *,
      * package. */
     const char *sync[] = {"arch-chroot", "/mnt", "pacman", "-Sy", "--noconfirm", NULL};
     if (!run_cmd(&error, "Download the package lists", sync)) {
-        g_autofree char *reason = pacman_reason(error->message);
+        g_autofree char *reason = install_pacman_reason(error->message);
         warn("Could not download apps. Check the internet connection, then install them later. (%s)", reason);
         g_clear_error(&error);
         nvidia_added = FALSE;
@@ -883,14 +982,14 @@ static void install_apps(const InstallPlan *plan, void (*progress)(const char *,
     gboolean added = chroot_pacman(&error, "Download apps", options, all);
     if (!added && extra->len) {
         g_autofree char *names = joined(extra);
-        g_autofree char *reason = pacman_reason(error->message);
+        g_autofree char *reason = install_pacman_reason(error->message);
         warn("Could not install %s: %s.", names, reason);
         g_clear_error(&error);
         added = chroot_pacman(&error, "Download apps", options, add);
     }
     if (!added) {
         g_autofree char *names = joined(all->len ? all : aur);
-        g_autofree char *reason = pacman_reason(error ? error->message : NULL);
+        g_autofree char *reason = install_pacman_reason(error ? error->message : NULL);
         warn("Could not download %s. Check the internet connection, then install them later. (%s)", names, reason);
         g_clear_error(&error);
         nvidia_added = FALSE;
@@ -912,6 +1011,28 @@ static void install_apps(const InstallPlan *plan, void (*progress)(const char *,
     }
 }
 
+/* A trusted, read-only media marker and the target squashfs must agree with the live system.
+ * Validate the entire plan before partitioning. Credentials travel only through a pipe. */
+static gboolean apt_stage(const InstallPlan *plan, const char *stage, GError **error) {
+    g_autoptr(GSubprocess) proc = g_subprocess_new(G_SUBPROCESS_FLAGS_STDIN_PIPE | G_SUBPROCESS_FLAGS_STDOUT_PIPE |
+        G_SUBPROCESS_FLAGS_STDERR_PIPE, error, STILLO_LIBEXEC "/stillo-install-apt", stage, NULL);
+    if (!proc)
+        return FALSE;
+    InstallPlan safe = *plan;
+    safe.passphrase = NULL;
+    g_autofree char *data = install_plan_serialize(&safe);
+    g_autofree char *output = NULL, *err = NULL;
+    gboolean ok = g_subprocess_communicate_utf8(proc, data, NULL, &output, &err, error);
+    explicit_bzero(data, strlen(data));
+    if (!ok)
+        return FALSE;
+    if (!g_subprocess_get_successful(proc))
+        return fail(error, err && *err ? g_strstrip(err) : "The APT installation step failed.");
+    if (output && *output)
+        warn("%s", g_strstrip(output));
+    return TRUE;
+}
+
 static gboolean install_steps(const InstallPlan *plan, void (*progress)(const char *, double, gpointer), gpointer user,
                               const char *esp, const char *root, const char **mapper, GError **error) {
     step(progress, user, "Preparing the disk", 0.03);
@@ -922,7 +1043,9 @@ static gboolean install_steps(const InstallPlan *plan, void (*progress)(const ch
     /* GRUB on a BIOS machine needs a small BIOS boot partition on a GPT disk. */
     const char *bios_part[] = {"sgdisk", "-n", "3:0:+1M", "-t", "3:ef02", "-c", "3:BIOS", plan->disk, NULL};
     const char *sys_bios[] = {"sgdisk", "-n", "2:0:-2M", "-t", "2:8300", "-c", "2:Stillo", plan->disk, NULL};
+    const char *boot[] = {"sgdisk", "-n", "4:0:+2G", "-t", "4:8300", "-c", "4:Boot", plan->disk, NULL};
     if (!run_cmd(error, "Clear the disk", zap) || !run_cmd(error, "Create the EFI partition", efi) ||
+        (install_uses_apt() && !run_cmd(error, "Create the boot partition", boot)) ||
         !run_cmd(error, "Create the Stillo partition", bios ? sys_bios : sys))
         return FALSE;
     if (bios && !run_cmd(error, "Create the BIOS boot partition", bios_part))
@@ -969,6 +1092,13 @@ static gboolean install_steps(const InstallPlan *plan, void (*progress)(const ch
     if (!run_cmd(error, "Mount Stillo", mount_root))
         return FALSE;
     g_mkdir_with_parents("/mnt/boot", 0755);
+    if (install_uses_apt()) {
+        step(progress, user, "Copying the live image", 0.30);
+        if (!apt_stage(plan, "copy", error) || !make_swap(plan, error))
+            return FALSE;
+        step(progress, user, "Configuring accounts, packages and GRUB", 0.65);
+        return apt_stage(plan, "configure", error);
+    }
     if (!run_cmd(error, "Mount the EFI partition", mount_esp))
         return FALSE;
 
@@ -1022,6 +1152,12 @@ static gboolean install_steps(const InstallPlan *plan, void (*progress)(const ch
 gboolean install_run(const InstallPlan *plan, void (*progress)(const char *, double, gpointer), gpointer user, GError **error) {
     if (!target_allowed(plan, error))
         return FALSE;
+    if (install_uses_apt()) {
+        if (!apt_stage(plan, "check", error))
+            return FALSE;
+    } else if (!g_str_equal(install_backend(), "pacman")) {
+        return fail(error, "Cannot identify a supported installation system.");
+    }
     g_autofree char *esp = part_path(plan->disk, 1);
     g_autofree char *root = part_path(plan->disk, 2);
     const char *mapper = root;
@@ -1055,6 +1191,7 @@ char *install_plan_serialize(const InstallPlan *plan) {
     }
     g_key_file_set_boolean(file, "plan", "encrypt", plan->encrypt);
     g_key_file_set_boolean(file, "plan", "autologin", plan->autologin);
+    g_key_file_set_boolean(file, "plan", "light", plan->light);
     char *text = g_key_file_to_data(file, NULL, NULL);
     g_key_file_free(file);
     return text;
@@ -1086,6 +1223,7 @@ int install_apply_main(void) {
         }
         plan.encrypt = g_key_file_get_boolean(file, "plan", "encrypt", NULL);
         plan.autologin = g_key_file_get_boolean(file, "plan", "autologin", NULL);
+        plan.light = g_key_file_get_boolean(file, "plan", "light", NULL);
         ok = install_run(&plan, print_progress, NULL, &error);
     }
     if (ok) {

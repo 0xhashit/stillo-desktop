@@ -16,17 +16,20 @@ core_deps = [
 # The apps (Terminal, System Monitor, Files, Agent, Backups, Drivers) also live in their own repositories. A
 # checkout of the desktop alone builds without them; with their folders in place the whole family builds here.
 fs = import('fs')
+subdir('data/platform')
 subdir('src/wayland')
-executable('stillo-core', ['src/core/main.c', 'src/core/layout.c', 'src/core/bindings.c', 'src/core/session.c', 'src/core/pip.c', 'src/core/window-menu.c', 'src/core/gesture.c', 'src/core/double-tap.c', 'src/core/migrate.c', 'src/core/browser-guard.c', 'src/core/profile-style.c', 'src/core/switcher.c', 'src/core/switcher-paint.c', 'src/x11/x11.c', 'src/x11/switcher.c', 'src/x11/motion.c', 'src/x11/decor.c', 'src/x11/gestures.c'] + fg_wayland_sources,
+executable('stillo-core', ['src/core/main.c', 'src/core/layout.c', 'src/core/bindings.c', 'src/core/session.c', 'src/core/pip.c', 'src/core/window-menu.c', 'src/core/gesture.c', 'src/core/double-tap.c', 'src/core/migrate.c', 'src/core/browser-guard.c', 'src/core/gpu-quirk.c', 'src/core/profile-style.c', 'src/core/switcher.c', 'src/core/switcher-paint.c', 'src/x11/x11.c', 'src/x11/switcher.c', 'src/x11/motion.c', 'src/x11/decor.c', 'src/x11/gestures.c', 'src/x11/xkb-options.c'] + fg_wayland_sources,
            dependencies: core_deps, c_args: ['-DWLR_USE_UNSTABLE',
              '-DSTILLO_CONFIG_DIR="' + (get_option('prefix') / get_option('datadir') / 'stillo/xdg') + '"',
              '-DSTILLO_DCONF_PROFILE="' + (get_option('prefix') / get_option('datadir') / 'stillo/dconf-profile') + '"',
              '-DSTILLO_BINDIR="' + (get_option('prefix') / get_option('bindir')) + '"',
-             '-DSTILLO_LIBDIR="' + (get_option('prefix') / get_option('libdir')) + '"'],
+             '-DSTILLO_LIBDIR="' + (get_option('prefix') / get_option('libdir')) + '"',
+             '-DSTILLO_LIBEXEC="' + (get_option('prefix') / get_option('libexecdir') / 'stillo') + '"'],
            include_directories: include_directories('src/wayland'), install_rpath: core_rpath, install: true)
 # macOS .heic dynamic wallpapers are read when libheif is there.
 heif_dep = dependency('libheif', required: false)
 dynamic_args = heif_dep.found() ? ['-DHAVE_LIBHEIF'] : []
+subdir('src/motion')
 subdir('src/shell')
 subdir('src/tray-bridge')
 foreach app : ['src/terminal', 'src/monitor']
@@ -44,6 +47,7 @@ subdir('src/installer')
 subdir('src/displays')
 subdir('src/choose')
 subdir('src/share-picker')
+subdir('src/portal')
 subdir('src/screenshot')
 subdir('src/lock')
 # The login screen is optional: build it only when its extra libraries are present.
@@ -96,6 +100,7 @@ if backup_deps_ok
   subdir('src/backup')
   subdir('data/backup')
 endif
+subdir('data/keyboard')
 subdir('data/themes')
 subdir('data/examples')
 subdir('data/defaults')
@@ -111,7 +116,8 @@ install_data('data/sessions/stillo-x11.desktop', install_dir: get_option('datadi
 install_data('data/art/logo.png', 'data/art/wallpaper-dark.jpg', 'data/art/wallpaper-light.jpg',
              install_dir: get_option('datadir') / 'stillo')
 # The Stillo mark as an app icon, for launchers, About pages and the login screen.
-install_data('data/art/icons/stillo.svg', install_dir: get_option('datadir') / 'icons/hicolor/scalable/apps')
+stillo_mark = ubuntu_theme ? 'data/art/icons/stillo-ubuntu.svg' : 'data/art/icons/stillo.svg'
+install_data(stillo_mark, install_dir: get_option('datadir') / 'icons/hicolor/scalable/apps', rename: 'stillo.svg')
 install_data('data/art/icons/stillo-symbolic.svg', install_dir: get_option('datadir') / 'icons/hicolor/symbolic/apps')
 # Wallpapers for the Background picker, which lists $XDG_DATA_DIRS/backgrounds.
 install_subdir('data/backgrounds', install_dir: get_option('datadir') / 'backgrounds' / 'stillo',
@@ -162,6 +168,10 @@ browser_guard_test = executable('test-browser-guard', 'tests/browser-guard.c', '
                                 dependencies: dependency('gio-2.0'), include_directories: include_directories('src/core'),
                                 build_by_default: false)
 test('browser login databases are copied before a session starts', browser_guard_test)
+gpu_quirk_test = executable('test-gpu-quirk', 'tests/gpu-quirk.c', 'src/core/gpu-quirk.c',
+                            dependencies: dependency('gio-2.0'), include_directories: include_directories('src/core'),
+                            build_by_default: false)
+test('Chromium and Electron use Xwayland on machines with two GPUs', gpu_quirk_test)
 plugin_api_test = executable('test-plugin-api', 'tests/plugin-api.c', 'src/plugins/api.c',
                              dependencies: dependency('gio-2.0'), build_by_default: false)
 test('plugins written for Fagran answer under their old names', find_program('dbus-run-session'),
@@ -169,3 +179,4 @@ test('plugins written for Fagran answer under their old names', find_program('db
 plugin_header_test = executable('test-plugin-header', 'tests/plugin-header.c', dependencies: dependency('gio-2.0'),
                                 c_args: ['-Wall', '-Wextra'], build_by_default: false)
 test('C plugins read their settings through stillo-plugin.h', plugin_header_test)
+test('distribution detection and APT integration', find_program('python3'), args: ['-I', files('tests/distributions.py')])

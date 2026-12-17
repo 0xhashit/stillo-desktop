@@ -1,9 +1,8 @@
 post_install() {
-  echo ">> Stillo is installed (it replaces fagran). Choose Stillo or Stillo on Xorg on the login screen. Settings and plugins from Fagran move over at the first login."
+  echo ">> Stillo is installed. Choose Stillo or Stillo on Xorg on the login screen."
 }
 
 post_upgrade() {
-  # Upgrades from the fagran package arrive through replaces/conflicts and run post_install instead.
   :
 }
 

@@ -13,8 +13,10 @@
 /* libical 4 renamed the duration helper. */
 #if defined(ICAL_MAJOR_VERSION) && ICAL_MAJOR_VERSION >= 4
 #define duration_seconds(d) icaldurationtype_as_seconds(d)
+#define ICAL_SPAN_CONST const
 #else
 #define duration_seconds(d) icaldurationtype_as_int(d)
+#define ICAL_SPAN_CONST
 #endif
 
 G_DEFINE_QUARK(stillo-calendar-error-quark, st_error)
@@ -95,7 +97,7 @@ static void add_occurrence(Expand *x, gint64 start, gint64 end) {
     g_free(uid);
 }
 
-static void occurrence(icalcomponent *comp, const struct icaltime_span *span, void *data) {
+static void occurrence(icalcomponent *comp, ICAL_SPAN_CONST struct icaltime_span *span, void *data) {
     (void)comp;
     Expand *x = data;
     gint64 start = (gint64)span->start, end = (gint64)span->end;

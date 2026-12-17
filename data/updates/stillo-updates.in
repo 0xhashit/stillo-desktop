@@ -2,8 +2,8 @@
 # Stillo Linux software updates: automatic security updates, full updates from Settings, the kernel choice
 # (long-term support or the latest kernel) and the "restart when convenient" prompt after a kernel update.
 #
-# Part of the stillo-updates package, which only the Stillo Linux image installs. The Stillo desktop on
-# another distribution does not have it, and Settings shows no Software Update page there.
+# Part of stillo-updates. The shared entry point delegates APT transactions to apt-updates.
+# The commands below describe the pacman backend.
 #
 # As root (the daily timer, pacman hooks, or Settings through pkexec):
 #   run                     the daily timer: check, then install updates automatically when the mode says so
@@ -35,7 +35,7 @@ sync_db=$state_dir/db
 self=$(readlink -f "$0")
 
 # Settings writes only these keys; anything else in the file is left alone.
-mode=security
+mode=off
 notify=yes
 fast_restart=yes
 kernel=lts
@@ -139,6 +139,7 @@ nvidia_for() {
 # /etc/kernel/cmdline. GRUB rereads /boot on grub-mkconfig.
 cmd_boot_entries() {
     need_root
+    [[ $distribution == stillo ]] || return 0
     read_conf
     local esp=${STILLO_ESP:-/boot}
     local preferred
@@ -184,6 +185,7 @@ cmd_boot_entries() {
 
 cmd_kernel() {
     need_root
+    [[ $distribution == stillo ]] || die "Use your distribution's kernel manager."
     local want=${1:-}
     [[ $want =~ ^(lts|mainline|both)$ ]] || die "Choose lts, mainline or both."
     take_lock
@@ -256,6 +258,7 @@ userspace_stale() {
 # kexec skips the firmware and the boot loader. Only when nothing makes that unsafe: the proprietary and open
 # NVIDIA modules do not reset the GPU for a kexec'd kernel, and a locked-down kernel refuses unsigned images.
 kexec_safe() {
+    [[ $distribution == stillo ]] || return 1
     [[ $fast_restart == yes ]] || return 1
     command -v kexec >/dev/null || return 1
     [[ -d /sys/module/nvidia ]] && return 1
@@ -306,7 +309,7 @@ cmd_mark() {
     if [[ -z $need ]]; then
         rm -f "$restart_file"
         [[ -f $notice_file ]] && grep -q '^kind=restart' "$notice_file" && rm -f "$notice_file"
-        [[ $(cat /sys/kernel/kexec_loaded 2>/dev/null) == 1 ]] && kexec --unload 2>/dev/null
+        [[ $distribution == stillo && $(cat /sys/kernel/kexec_loaded 2>/dev/null) == 1 ]] && kexec --unload 2>/dev/null
         return 0
     fi
     local since; since=$(sed -n 's/^since=//p' "$restart_file" 2>/dev/null)
@@ -399,6 +402,7 @@ pacman_upgrade() {
 # hold back the very fix they announce.
 news_url=https://archlinux.org/feeds/news/
 cmd_news() {
+    [[ $distribution != manjaro ]] || return 0
     local feed=$state_dir/news.xml
     mkdir -p "$state_dir"
     curl -fsSL --max-time 30 -o "$feed.tmp" "$news_url" 2>>"$log" || { rm -f "$feed.tmp"; return 1; }
@@ -653,6 +657,8 @@ cmd_set() {
 
 cmd_status() {
     read_conf
+    echo "backend=pacman"
+    echo "distribution=$distribution"
     echo "mode=$mode"
     echo "notify=$notify"
     echo "fast_restart=$fast_restart"
@@ -720,6 +726,15 @@ cmd_notify() {
     exit 0
 }
 
+backend=$(@LIBEXEC@/stillo-platform packages)
+case "$backend" in
+    apt)
+        if [[ ${1:-} != notify ]]; then
+            exec @LIBEXEC@/apt-updates "$@"
+        fi ;;
+    pacman) distribution=$(@LIBEXEC@/stillo-platform distribution) ;;
+    *) die "Cannot identify a supported package manager." ;;
+esac
 case ${1:-} in
     run) cmd_run ;;
     check) need_root; take_lock 60; cmd_news; cmd_check && echo DONE ;;

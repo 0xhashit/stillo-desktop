@@ -26,7 +26,7 @@ static void test_removes(void) {
     expect("left‎right‏", "leftright", NULL, FG_CLEAN_DIRECTION, 2);
     /* ASCII smuggled as Unicode tags */
     expect("Hi\U000E0049\U000E0047\U000E004E\U000E004F\U000E0052\U000E0045!", "Hi!", NULL, FG_CLEAN_TAG, 6);
-    expect("a\x01\x02" "b\x7F" "c\u0085d\r\n", "abcd\r\n", NULL, FG_CLEAN_CONTROL, 4);
+    expect("a\x01\x02" "b\x7F" "c\xC2\x85" "d\r\n", "abcd\r\n", NULL, FG_CLEAN_CONTROL, 4);
     expect("hy­phen", "hyphen", NULL, FG_CLEAN_SOFT_HYPHEN, 1);
     expect("nameㅤ⁢x͏", "namex", NULL, FG_CLEAN_INVISIBLE, 3);
     /* data hidden in variation selectors after an emoji, and selectors on plain letters */

@@ -24,9 +24,7 @@
 #ifndef STILLO_GREETER_RUN
 #define STILLO_GREETER_RUN "/usr/lib/stillo/stillo-greeter-run"
 #endif
-#ifndef STILLO_DATA_DIR
-#define STILLO_DATA_DIR "/usr/share/stillo"
-#endif
+#include "../core/appearance.h"
 #define GROUP "Greeter"
 
 typedef struct {
@@ -55,6 +53,7 @@ static FgUser manual_user;
 static FgSession *chosen_session;
 static char **layouts;      /* xkb layout(variant) names offered */
 static char *chosen_layout;
+static gboolean layout_picked; /* chosen on this screen: a user's remembered layout no longer overrides it */
 static gboolean greetd_ok, prompting, starting;
 static char *prompt_type;
 static GPid screen_reader, osk;
@@ -143,12 +142,19 @@ static void split_layout(const char *name, char **layout, char **variant) {
     *variant = close ? g_strndup(open + 1, (gsize)(close - open - 1)) : NULL;
 }
 
-static char *layout_description(const char *name) {
+static struct rxkb_context *layout_registry(void) {
     static struct rxkb_context *registry;
-    if (!registry) {
+    static gboolean tried;
+    if (!tried) {
+        tried = TRUE;
         registry = rxkb_context_new(RXKB_CONTEXT_NO_FLAGS);
         if (registry && !rxkb_context_parse_default_ruleset(registry)) g_clear_pointer(&registry, rxkb_context_unref);
     }
+    return registry;
+}
+
+static char *layout_description(const char *name) {
+    struct rxkb_context *registry = layout_registry();
     g_autofree char *layout = NULL, *variant = NULL;
     split_layout(name, &layout, &variant);
     for (struct rxkb_layout *l = registry ? rxkb_layout_first(registry) : NULL; l; l = rxkb_layout_next(l)) {
@@ -603,7 +609,7 @@ static void conversation(const FgGreetdReply *reply, gpointer data) {
         set_waiting(FALSE);
         clear_entry();
         if (g_strcmp0(reply->error_type, "auth_error") == 0) {
-            set_message(selected == &manual_user ? "Incorrect user name or password." : "Incorrect password. Try again.", TRUE);
+            set_message(selected == &manual_user ? "Incorrect user name or password." : "Incorrect password", TRUE);
             shake();
         } else {
             set_message(reply->description && *reply->description ? reply->description : "Login failed.", TRUE);
@@ -654,7 +660,7 @@ static void pick_defaults(FgUser *user) {
     if (!chosen_session && sessions->len) chosen_session = g_ptr_array_index(sessions, 0);
     update_session_label();
     g_autofree char *layout = group ? state_get(group, "layout") : NULL;
-    if (layout && g_strv_contains((const char *const *)layouts, layout)) apply_layout(layout);
+    if (layout && !layout_picked) apply_layout(layout); /* checked by apply_layout; may be from "Other Layouts" */
 }
 
 static void created(const FgGreetdReply *reply, gpointer data) {
@@ -819,21 +825,142 @@ static void session_chosen(GtkButton *button, gpointer data) {
 }
 
 static void layout_chosen(GtkButton *button, gpointer data) {
+    layout_picked = TRUE;
     apply_layout(data);
     close_popover(GTK_WIDGET(button));
     if (prompting) gtk_widget_grab_focus(entry);
 }
 
+/* "Other Layouts": every layout the xkb registry knows, filtered by a search field, for a keyboard that
+ * Settings does not list (a guest's, or a Mac keyboard on a fresh install). */
+static GtkWidget *other_search, *other_list;
+
+static void other_chosen(GtkListBox *box, GtkListBoxRow *row, gpointer data) {
+    (void)box; (void)data;
+    const char *name = g_object_get_data(G_OBJECT(row), "layout");
+    layout_picked = TRUE;
+    apply_layout(name);
+    close_popover(GTK_WIDGET(row));
+    if (prompting) gtk_widget_grab_focus(entry);
+}
+
+static gboolean other_filter(GtkListBoxRow *row, gpointer data) {
+    (void)data;
+    const char *query = gtk_entry_get_text(GTK_ENTRY(other_search));
+    if (!*query) return TRUE;
+    const char *haystack = g_object_get_data(G_OBJECT(row), "search");
+    if (!haystack) return FALSE;
+    /* Every word must match somewhere: "german mac" finds "German (Macintosh)". */
+    g_autofree char *needle = g_utf8_casefold(query, -1);
+    g_auto(GStrv) words = g_strsplit_set(needle, " ()", -1);
+    for (int i = 0; words[i]; i++)
+        if (*words[i] && !strstr(haystack, words[i])) return FALSE;
+    return TRUE;
+}
+
+static void other_search_changed(GtkSearchEntry *search, gpointer data) {
+    (void)search; (void)data;
+    gtk_list_box_invalidate_filter(GTK_LIST_BOX(other_list));
+}
+
+static void other_activate(GtkEntry *search, gpointer data) {
+    (void)search; (void)data;
+    /* Enter picks the first match. */
+    for (int i = 0;; i++) {
+        GtkListBoxRow *row = gtk_list_box_get_row_at_index(GTK_LIST_BOX(other_list), i);
+        if (!row) return;
+        if (gtk_widget_get_child_visible(GTK_WIDGET(row))) { other_chosen(NULL, row, NULL); return; }
+    }
+}
+
+static gboolean other_focus(gpointer data) {
+    (void)data;
+    gtk_entry_set_text(GTK_ENTRY(other_search), "");
+    gtk_widget_grab_focus(other_search);
+    return G_SOURCE_REMOVE;
+}
+
+static void other_popover_shown(void) {
+    g_idle_add(other_focus, NULL);
+}
+
+static void add_other_layouts(GtkWidget *box) {
+    struct rxkb_context *registry = layout_registry();
+    if (!registry) return;
+    gtk_container_add(GTK_CONTAINER(box), gtk_separator_new(GTK_ORIENTATION_HORIZONTAL));
+    other_search = gtk_search_entry_new();
+    gtk_entry_set_placeholder_text(GTK_ENTRY(other_search), "Other Layouts");
+    gtk_style_context_add_class(gtk_widget_get_style_context(other_search), "layout-search");
+    atk_object_set_name(gtk_widget_get_accessible(other_search), "Search keyboard layouts");
+    g_signal_connect(other_search, "search-changed", G_CALLBACK(other_search_changed), NULL);
+    g_signal_connect(other_search, "activate", G_CALLBACK(other_activate), NULL);
+    gtk_container_add(GTK_CONTAINER(box), other_search);
+    GtkWidget *scroller = gtk_scrolled_window_new(NULL, NULL);
+    gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(scroller), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
+    gtk_scrolled_window_set_min_content_height(GTK_SCROLLED_WINDOW(scroller), 240);
+    gtk_widget_set_size_request(scroller, 280, -1);
+    other_list = gtk_list_box_new();
+    gtk_style_context_add_class(gtk_widget_get_style_context(other_list), "layout-list");
+    gtk_list_box_set_activate_on_single_click(GTK_LIST_BOX(other_list), TRUE);
+    gtk_list_box_set_filter_func(GTK_LIST_BOX(other_list), other_filter, NULL, NULL);
+    g_signal_connect(other_list, "row-activated", G_CALLBACK(other_chosen), NULL);
+    for (struct rxkb_layout *l = rxkb_layout_first(registry); l; l = rxkb_layout_next(l)) {
+        const char *layout = rxkb_layout_get_name(l), *variant = rxkb_layout_get_variant(l);
+        const char *description = rxkb_layout_get_description(l);
+        if (!layout || !description) continue;
+        char *name = variant && *variant ? g_strdup_printf("%s(%s)", layout, variant) : g_strdup(layout);
+        if (!xkb_name_ok(name)) { g_free(name); continue; }
+        GtkWidget *label = gtk_label_new(description);
+        gtk_label_set_xalign(GTK_LABEL(label), 0);
+        gtk_label_set_ellipsize(GTK_LABEL(label), PANGO_ELLIPSIZE_END);
+        gtk_label_set_max_width_chars(GTK_LABEL(label), 32);
+        gtk_widget_set_tooltip_text(label, description);
+        GtkWidget *row = gtk_list_box_row_new();
+        gtk_container_add(GTK_CONTAINER(row), label);
+        g_object_set_data_full(G_OBJECT(row), "layout", name, g_free);
+        g_autofree char *search = g_strdup_printf("%s %s", description, name);
+        g_object_set_data_full(G_OBJECT(row), "search", g_utf8_casefold(search, -1), g_free);
+        gtk_container_add(GTK_CONTAINER(other_list), row);
+    }
+    gtk_container_add(GTK_CONTAINER(scroller), other_list);
+    gtk_container_add(GTK_CONTAINER(box), scroller);
+    /* Typing right away searches; arrow keys still reach the rows. */
+    GtkWidget *popover = gtk_widget_get_ancestor(box, GTK_TYPE_POPOVER);
+    if (popover) g_signal_connect_swapped(popover, "show", G_CALLBACK(other_popover_shown), NULL);
+}
+
+/* The system bus, held for the greeter's lifetime. A connection dropped right after an asynchronous call is
+ * closed before the call leaves, which is why the power menu once did nothing. */
+static GDBusConnection *system_bus(void) {
+    static GDBusConnection *bus;
+    if (!bus) {
+        g_autoptr(GError) error = NULL;
+        bus = g_bus_get_sync(G_BUS_TYPE_SYSTEM, NULL, &error);
+        if (!bus) g_message("No system bus: %s", error->message);
+    }
+    return bus;
+}
+
+static void power_done(GObject *source, GAsyncResult *result, gpointer data) {
+    g_autoptr(GError) error = NULL;
+    g_autoptr(GVariant) reply = g_dbus_connection_call_finish(G_DBUS_CONNECTION(source), result, &error);
+    if (reply) return;
+    g_message("%s refused: %s", (const char *)data, error->message);
+    set_message(g_str_equal(data, "Suspend") ? "This computer cannot sleep right now."
+                : g_str_equal(data, "Reboot") ? "This computer cannot restart right now."
+                : "This computer cannot shut down right now.", TRUE);
+}
+
 static void power_call(GtkButton *button, gpointer data) {
     close_popover(GTK_WIDGET(button));
-    g_autoptr(GDBusConnection) bus = g_bus_get_sync(G_BUS_TYPE_SYSTEM, NULL, NULL);
+    GDBusConnection *bus = system_bus();
     if (!bus) return;
     g_dbus_connection_call(bus, "org.freedesktop.login1", "/org/freedesktop/login1", "org.freedesktop.login1.Manager",
-                           data, g_variant_new("(b)", FALSE), NULL, G_DBUS_CALL_FLAGS_NONE, -1, NULL, NULL, NULL);
+                           data, g_variant_new("(b)", FALSE), NULL, G_DBUS_CALL_FLAGS_NONE, -1, NULL, power_done, data);
 }
 
 static gboolean can(const char *method) {
-    g_autoptr(GDBusConnection) bus = g_bus_get_sync(G_BUS_TYPE_SYSTEM, NULL, NULL);
+    GDBusConnection *bus = system_bus();
     if (!bus) return FALSE;
     g_autoptr(GVariant) reply = g_dbus_connection_call_sync(
         bus, "org.freedesktop.login1", "/org/freedesktop/login1", "org.freedesktop.login1.Manager", method, NULL,
@@ -903,7 +1030,7 @@ static void apply_appearance(void) {
         "entry.field image { color: @ink; }\n"
         "entry.field placeholder, entry.field .placeholder { color: alpha(@ink, 0.6); }\n"
         ".message { font-size: 13px; font-weight: 500; }\n"
-        ".message.error { color: #ffb3ad; }\n"
+        ".message.error { color: alpha(@ink, 0.85); }\n" /* quiet, as on the lock screen: the shake says it */
         ".link { background: transparent; border: none; box-shadow: none; background-image: none; color: alpha(@ink, 0.8); font-size: 13px; padding: 4px 10px; border-radius: 999px; }\n"
         ".link label { color: alpha(@ink, 0.8); }\n"
         ".link:hover { background: rgba(158,168,184,0.22); }\n"
@@ -914,6 +1041,14 @@ static void apply_appearance(void) {
         ".menu-item { background: transparent; border: none; box-shadow: none; background-image: none; border-radius: 8px; padding: 6px 10px; }\n"
         ".menu-item:hover { background: @accent; }\n"
         ".menu-item image, .menu-item label { color: white; }\n"
+        "popover.greeter-menu separator { background: rgba(255,255,255,0.10); margin: 4px 6px; min-height: 1px; }\n"
+        "entry.layout-search { background: rgba(255,255,255,0.08); color: white; border: 1px solid rgba(255,255,255,0.10);"
+        "  border-radius: 8px; min-height: 30px; margin: 4px 4px 2px; box-shadow: none; background-image: none; }\n"
+        "entry.layout-search:focus { border-color: alpha(@accent, 0.9); }\n"
+        "entry.layout-search image { color: alpha(white, 0.6); }\n"
+        "list.layout-list { background: transparent; }\n"
+        "list.layout-list row { padding: 6px 10px; border-radius: 8px; color: white; }\n"
+        "list.layout-list row:hover, list.layout-list row:selected { background: @accent; }\n"
         ".switch-row { padding: 6px 10px; }\n"
         "switch:checked { background: @accent; }\n");
     if (large_text)
@@ -986,6 +1121,7 @@ static GtkWidget *build_ui(void) {
         g_autofree char *description = layout_description(layouts[i]);
         menu_item(layout_list, NULL, description, G_CALLBACK(layout_chosen), layouts[i]);
     }
+    add_other_layouts(layout_list);
     gtk_widget_show_all(layout_list);
     gtk_container_add(GTK_CONTAINER(top), layout_button);
 
@@ -1023,12 +1159,12 @@ static GtkWidget *build_ui(void) {
     gtk_widget_set_vexpand(fill, TRUE);
     gtk_container_add(GTK_CONTAINER(root), fill);
 
-    /* The card, low on the display as on the lock screen. */
+    /* The card in the middle of the display, as on the lock screen. Pages share one height, so the
+     * picture and field stay put when the user list turns into the password prompt. */
     stack = gtk_stack_new();
     gtk_stack_set_transition_type(GTK_STACK(stack), reduce_motion ? GTK_STACK_TRANSITION_TYPE_NONE : GTK_STACK_TRANSITION_TYPE_CROSSFADE);
-    gtk_stack_set_vhomogeneous(GTK_STACK(stack), FALSE);
+    gtk_stack_set_vhomogeneous(GTK_STACK(stack), TRUE);
     gtk_widget_set_halign(stack, GTK_ALIGN_CENTER);
-    gtk_widget_set_margin_bottom(stack, 72);
 
     GtkWidget *users_page = gtk_box_new(GTK_ORIENTATION_VERTICAL, 12);
     user_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 18);
@@ -1120,7 +1256,14 @@ static GtkWidget *build_ui(void) {
     gtk_container_add(GTK_CONTAINER(row), session_button);
     gtk_container_add(GTK_CONTAINER(auth), row);
     gtk_stack_add_named(GTK_STACK(stack), auth, "auth");
+    gtk_widget_set_valign(users_page, GTK_ALIGN_START);
+    gtk_widget_set_valign(manual_page, GTK_ALIGN_START);
+    gtk_widget_set_valign(auth, GTK_ALIGN_START);
     gtk_container_add(GTK_CONTAINER(root), stack);
+    /* The space under the card a little larger than above it (the top bar and clock take the top). */
+    GtkWidget *below = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+    gtk_widget_set_vexpand(below, TRUE);
+    gtk_container_add(GTK_CONTAINER(root), below);
 
     GdkKeymap *keymap = gdk_keymap_get_for_display(gdk_display_get_default());
     g_signal_connect(keymap, "state-changed", G_CALLBACK(caps_changed), NULL);
@@ -1221,7 +1364,7 @@ static void monitors_changed(GdkDisplay *display, GdkMonitor *monitor, gpointer 
 
 static void load_background(void) {
     g_autofree char *path = config_string("background");
-    const char *fallback = light_theme ? STILLO_DATA_DIR "/wallpaper-light.jpg" : STILLO_DATA_DIR "/wallpaper-dark.jpg";
+    const char *fallback = fg_default_wallpaper(!light_theme);
     background = gdk_pixbuf_new_from_file_at_scale(path ? path : fallback, 1280, 1280, TRUE, NULL);
     if (!background && path) background = gdk_pixbuf_new_from_file_at_scale(fallback, 1280, 1280, TRUE, NULL);
 }
@@ -1260,7 +1403,8 @@ int main(int argc, char **argv) {
     }
 
     g_object_set(gtk_settings_get_default(), "gtk-application-prefer-dark-theme", !light_theme,
-                 "gtk-icon-theme-name", "Papirus-Dark", "gtk-font-name", "Inter 11", NULL);
+                 "gtk-icon-theme-name", STILLO_UBUNTU_THEME ? fg_icon_theme(light_theme) : "Papirus-Dark",
+                 "gtk-font-name", STILLO_UBUNTU_THEME ? "Ubuntu Sans 11" : "Inter 11", NULL);
     css = gtk_css_provider_new();
     gtk_style_context_add_provider_for_screen(gdk_screen_get_default(), GTK_STYLE_PROVIDER(css),
                                               GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);

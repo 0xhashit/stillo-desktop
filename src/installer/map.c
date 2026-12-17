@@ -1,4 +1,5 @@
 #include "map.h"
+#include "../core/appearance.h"
 
 #include <glib.h>
 #include <stdint.h>
@@ -136,7 +137,7 @@ static void trace_ring(cairo_t *cr, const Ring *ring, double left, double top, d
     cairo_close_path(cr);
 }
 
-void map_draw(cairo_t *cr, int width, int height, const Zone **cities, guint count, const Zone *selected) {
+void map_draw(cairo_t *cr, int width, int height, const Zone **cities, guint count, const Zone *selected, gboolean light) {
     load_map();
     double radius = 11;
     cairo_save(cr);
@@ -149,8 +150,13 @@ void map_draw(cairo_t *cr, int width, int height, const Zone **cities, guint cou
     cairo_clip(cr);
 
     cairo_pattern_t *ocean = cairo_pattern_create_linear(0, 0, 0, height);
-    cairo_pattern_add_color_stop_rgb(ocean, 0, 0.165, 0.165, 0.175);
-    cairo_pattern_add_color_stop_rgb(ocean, 1, 0.125, 0.125, 0.135);
+    if (light) {
+        cairo_pattern_add_color_stop_rgb(ocean, 0, 0.98, 0.96, 0.95);
+        cairo_pattern_add_color_stop_rgb(ocean, 1, 0.91, 0.87, 0.90);
+    } else {
+        cairo_pattern_add_color_stop_rgb(ocean, 0, 0.165, 0.165, 0.175);
+        cairo_pattern_add_color_stop_rgb(ocean, 1, 0.125, 0.125, 0.135);
+    }
     cairo_set_source(cr, ocean);
     cairo_paint(cr);
     cairo_pattern_destroy(ocean);
@@ -164,7 +170,8 @@ void map_draw(cairo_t *cr, int width, int height, const Zone **cities, guint cou
             for (int r = land_breaks[p]; r < land_breaks[p + 1]; r++)
                 trace_ring(cr, &land[r], left, top, mw, mh);
         }
-        cairo_set_source_rgb(cr, 0.36, 0.36, 0.38);
+        if (light) cairo_set_source_rgb(cr, 0.69, 0.61, 0.66);
+        else cairo_set_source_rgb(cr, 0.36, 0.36, 0.38);
         cairo_fill(cr);
 
         cairo_set_source_rgba(cr, 0.12, 0.12, 0.13, 0.55);
@@ -199,16 +206,18 @@ void map_draw(cairo_t *cr, int width, int height, const Zone **cities, guint cou
     if (selected) {
         double x, y;
         project(selected->lon, selected->lat, left, top, mw, mh, &x, &y);
-        cairo_set_source_rgba(cr, 0.04, 0.52, 1, 0.35);
+        GdkRGBA pin;
+        gdk_rgba_parse(&pin, STILLO_UBUNTU_THEME ? "#e95420" : "#0a84ff");
+        cairo_set_source_rgba(cr, pin.red, pin.green, pin.blue, 0.35);
         cairo_arc(cr, x, y, 11, 0, 2 * G_PI);
         cairo_fill(cr);
-        cairo_set_source_rgb(cr, 0.04, 0.52, 1);
+        gdk_cairo_set_source_rgba(cr, &pin);
         cairo_arc(cr, x, y, 5.5, 0, 2 * G_PI);
         cairo_fill(cr);
         cairo_set_source_rgb(cr, 1, 1, 1);
         cairo_arc(cr, x, y, 2.2, 0, 2 * G_PI);
         cairo_fill(cr);
-        cairo_select_font_face(cr, "Inter", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_BOLD);
+        cairo_select_font_face(cr, STILLO_UBUNTU_THEME ? "Ubuntu Sans" : "Inter", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_BOLD);
         cairo_set_font_size(cr, 13);
         cairo_text_extents_t ext;
         cairo_text_extents(cr, selected->city, &ext);

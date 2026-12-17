@@ -3,6 +3,12 @@
 Where Stillo stands in December 2026 and what comes next. Feature details live in the docs next to this file and in
 [IMPLEMENTATION_PLAN.md](../IMPLEMENTATION_PLAN.md).
 
+## Debian and Ubuntu rollout
+
+Native package builds target Ubuntu 24.04, Ubuntu 26.04 and Debian 13 on amd64. Keep each release in
+testing until signed APT installs, offline installer boots, recovery, driver and desktop checks pass.
+See the [build and qualification steps](../packaging/debian/README.md).
+
 ## Working today
 
 Tested in the project VM and nested labs on native Wayland and native Xorg (Xwayland for X11 apps):

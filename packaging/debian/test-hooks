@@ -1,0 +1,29 @@
+#!/bin/bash
+# In a disposable Debian/Ubuntu VM. Exercise real APT hook protocols without replacing system helpers.
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+work=$(mktemp -d)
+trap 'rm -rf -- "$work"' EXIT
+cd "$work"
+mkdir -p demo/DEBIAN
+cat > demo/DEBIAN/control <<'EOF'
+Package: stillo-test-hook
+Architecture: all
+Version: 1
+Description: Test Stillo transaction hook
+Maintainer: Stillo <packages@stillo.org>
+EOF
+cp "$OLDPWD/data/backup/stillo-apt-snapshot" .
+chmod +x stillo-apt-snapshot
+cat > stillo-backup-helper <<'EOF'
+#!/bin/bash
+echo "$1 $2 $(cat)" >> "$(dirname "$0")/transactions"
+EOF
+chmod +x stillo-backup-helper
+sed "s|@LIBEXEC@|$work|g" "$OLDPWD/data/backup/apt.conf.in" > hook.conf
+dpkg-deb --build demo test.deb
+apt-get -c "$work/hook.conf" -y install ./test.deb
+apt-get -c "$work/hook.conf" -y remove stillo-test-hook
+cat transactions
+grep -qx 'hook update stillo-test-hook' transactions
+grep -qx 'hook remove stillo-test-hook' transactions

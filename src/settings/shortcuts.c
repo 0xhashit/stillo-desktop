@@ -389,6 +389,8 @@ static void shortcut_rows(GtkWidget *card, guint g, unsigned workspaces) {
         add_caps(fixed, "Super_L");
         gtk_widget_set_margin_end(fixed, 6);
         fg_row(card, "Open overview", "Tap Super on its own. This cannot be changed.", fixed);
+        static const char *const tap[] = {"Super_L", NULL};
+        fg_index_keys(tap);
     }
     for (int a = groups[g].first; a <= groups[g].last; ++a) {
         if (workspace_action_hidden(a, workspaces))
@@ -406,6 +408,10 @@ static void shortcut_rows(GtkWidget *card, guint g, unsigned workspaces) {
         }
         gtk_box_pack_start(GTK_BOX(controls), key_caps(a), FALSE, FALSE, 0);
         fg_row(card, fg_action_title(a), NULL, controls);
+        if (fg_indexing()) {
+            g_auto(GStrv) values = g_settings_get_strv(s, fg_action_key(a));
+            fg_index_keys((const char *const *)values);
+        }
     }
 }
 
@@ -416,6 +422,130 @@ static unsigned changed_in(guint g) {
         n += custom != NULL;
     }
     return n;
+}
+
+
+/* Swap Command and Option: an XKB option in GNOME's input-sources setting, which the Wayland compositor builds
+ * its keymap from and the Xorg window manager hands to the X server. On a PC keyboard it swaps Alt and Super. */
+#define SWAP_ALT_WIN "altwin:swap_alt_win"
+
+static GSettings *input_sources(void) {
+    static GSettings *settings;
+    if (settings) return settings;
+    GSettingsSchemaSource *source = g_settings_schema_source_get_default();
+    g_autoptr(GSettingsSchema) schema =
+        source ? g_settings_schema_source_lookup(source, "org.gnome.desktop.input-sources", TRUE) : NULL;
+    if (schema && g_settings_schema_has_key(schema, "xkb-options")) settings = g_settings_new_full(schema, NULL, NULL);
+    return settings;
+}
+
+static gboolean swap_get(GValue *value, GVariant *variant, gpointer data) {
+    (void)data;
+    g_autofree const char **options = g_variant_get_strv(variant, NULL);
+    g_value_set_boolean(value, g_strv_contains(options, SWAP_ALT_WIN));
+    return TRUE;
+}
+
+static GVariant *swap_set(const GValue *value, const GVariantType *type, gpointer data) {
+    (void)type;
+    g_auto(GStrv) current = g_settings_get_strv(data, "xkb-options");
+    g_autoptr(GStrvBuilder) next = g_strv_builder_new();
+    for (char **o = current; *o; ++o)
+        if (strcmp(*o, SWAP_ALT_WIN) != 0 && !g_str_has_prefix(*o, "altwin:swap_")) g_strv_builder_add(next, *o);
+    if (g_value_get_boolean(value)) g_strv_builder_add(next, SWAP_ALT_WIN);
+    g_auto(GStrv) list = g_strv_builder_end(next);
+    return g_variant_new_strv((const char *const *)list, -1);
+}
+
+static bool apple_keyboard(void) {
+    g_autofree char *vendor = NULL, *devices = NULL;
+    if (g_file_get_contents("/sys/class/dmi/id/sys_vendor", &vendor, NULL, NULL) && g_str_has_prefix(vendor, "Apple"))
+        return true;
+    return g_file_get_contents("/proc/bus/input/devices", &devices, NULL, NULL) && strstr(devices, "Vendor=05ac");
+}
+
+
+/* Fn and the F-keys are not keys XKB sees: the kernel's hid_apple driver handles them. Its options are changed
+ * through a small root helper under pkexec, which also keeps them for the next boot. */
+#define APPLE_PARAMS "/sys/module/hid_apple/parameters/"
+#define APPLE_HELPER STILLO_LIBEXEC "/stillo-apple-keyboard"
+
+static int apple_param(const char *name) {
+    g_autofree char *path = g_strconcat(APPLE_PARAMS, name, NULL), *text = NULL;
+    if (!g_file_get_contents(path, &text, NULL, NULL)) return -1;
+    return atoi(text);
+}
+
+static bool apple_fn_on(const char *name) {
+    int v = apple_param(name);
+    return g_str_equal(name, "fnmode") ? v == 2 : v == 1;
+}
+
+static void apple_sync(GtkSwitch *sw) {
+    const char *name = g_object_get_data(G_OBJECT(sw), "apple-param");
+    gtk_switch_set_state(sw, apple_fn_on(name));
+    gtk_switch_set_active(sw, apple_fn_on(name));
+}
+
+static void apple_done(GObject *source, GAsyncResult *result, gpointer data) {
+    GtkSwitch *sw = data;
+    g_autoptr(GError) error = NULL;
+    g_autofree char *err = NULL;
+    g_subprocess_communicate_utf8_finish(G_SUBPROCESS(source), result, NULL, &err, &error);
+    int status = g_subprocess_get_if_exited(G_SUBPROCESS(source)) ? g_subprocess_get_exit_status(G_SUBPROCESS(source)) : 1;
+    /* 126 and 127: the password prompt was dismissed or not allowed; the switch just goes back. */
+    if (status != 0 && status != 126 && status != 127) fg_error(err && *err ? g_strstrip(err) : "The setting could not be changed");
+    if (!gtk_widget_in_destruction(GTK_WIDGET(sw))) {
+        g_object_set_data(G_OBJECT(sw), "apple-busy", NULL);
+        apple_sync(sw);
+    }
+    g_object_unref(sw);
+}
+
+static gboolean apple_state_set(GtkSwitch *sw, gboolean on, gpointer data) {
+    (void)data;
+    if (g_object_get_data(G_OBJECT(sw), "apple-busy")) return TRUE;
+    const char *name = g_object_get_data(G_OBJECT(sw), "apple-param");
+    if (on == apple_fn_on(name)) return FALSE;
+    const char *value = g_str_equal(name, "fnmode") ? (on ? "2" : "3") : (on ? "1" : "0");
+    g_autoptr(GError) error = NULL;
+    g_autoptr(GSubprocess) p = g_subprocess_new(G_SUBPROCESS_FLAGS_STDOUT_SILENCE | G_SUBPROCESS_FLAGS_STDERR_PIPE, &error,
+                                                "pkexec", APPLE_HELPER, "set", name, value, NULL);
+    if (!p) {
+        fg_error(error->message);
+        return TRUE;
+    }
+    g_object_set_data(G_OBJECT(sw), "apple-busy", GINT_TO_POINTER(1));
+    g_subprocess_communicate_utf8_async(p, NULL, NULL, apple_done, g_object_ref(sw));
+    return TRUE; /* the state follows once the helper is done */
+}
+
+static void apple_row(GtkWidget *card, const char *param, const char *title, const char *detail) {
+    if (apple_param(param) < 0) return;
+    GtkWidget *sw = gtk_switch_new();
+    g_object_set_data(G_OBJECT(sw), "apple-param", (gpointer)param);
+    apple_sync(GTK_SWITCH(sw));
+    g_signal_connect(sw, "state-set", G_CALLBACK(apple_state_set), NULL);
+    atk_object_set_name(gtk_widget_get_accessible(sw), title);
+    fg_row(card, title, detail, sw);
+}
+
+static void modifier_keys(GtkWidget *body) {
+    GSettings *sources = input_sources();
+    if (!sources) return;
+    GtkWidget *card = fg_group(body, "Modifier keys");
+    GtkWidget *swap = gtk_switch_new();
+    g_settings_bind_with_mapping(sources, "xkb-options", swap, "active", G_SETTINGS_BIND_DEFAULT, swap_get, swap_set,
+                                 sources, NULL);
+    atk_object_set_name(gtk_widget_get_accessible(swap), "Swap Command and Option");
+    fg_row(card, apple_keyboard() ? "Swap Command and Option" : "Swap Alt and Super",
+           "Command (⌘) is Super: tap it for the overview. Swapped, Option is Super and Command is Alt, as on a "
+           "PC keyboard.",
+           swap);
+    apple_row(card, "swap_fn_leftctrl", "Swap Fn and Control",
+              "Control moves to the bottom-left corner, where it is on a PC keyboard, and Fn takes its place.");
+    apple_row(card, "fnmode", "Use F1, F2, etc. as standard function keys",
+              "Hold Fn for brightness, volume and the other printed features.");
 }
 
 void fg_shortcuts_page(GtkWidget *body) {
@@ -438,6 +568,8 @@ void fg_shortcuts_page(GtkWidget *body) {
             shortcut_rows(fg_group(body, groups[g].title), g, workspaces);
         }
         fg_index_sub(NULL);
+        modifier_keys(body);
+        fg_app_shortcuts_section(body);
         return;
     }
     if (shown_group >= 0) {
@@ -463,6 +595,8 @@ void fg_shortcuts_page(GtkWidget *body) {
                                      fg_chevron(), TRUE);
         g_signal_connect(row, "clicked", G_CALLBACK(group_clicked), GINT_TO_POINTER(g));
     }
+    modifier_keys(body);
+    fg_app_shortcuts_section(body);
     GtkWidget *all = gtk_button_new_with_label("Restore Defaults");
     g_signal_connect(all, "clicked", G_CALLBACK(reset_all), NULL);
     fg_row(card = fg_group(body, "Defaults"), "Restore every desktop shortcut", NULL, all);

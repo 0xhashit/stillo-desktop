@@ -1,5 +1,5 @@
 executable('stillo-displays', ['main.c', 'editor.c', 'backend.c'],
-    dependencies: [dependency('gtk+-3.0'), dependency('gtk-layer-shell-0', version: '>=0.6'),
+    dependencies: [motion_dep, dependency('gtk-layer-shell-0', version: '>=0.6'),
                    dependency('x11'), dependency('xrandr'), meson.get_compiler('c').find_library('m', required: false)],
     install: true)
 test('display identity, profiles, mirroring and rollback',

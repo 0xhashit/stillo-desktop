@@ -16,9 +16,23 @@ Each build gets a new version, `<meson version>.r<UTC date.time>`, so pacman tre
 
 If `namcap` is installed, the script runs it on the PKGBUILD and the package. pacman's own hooks compile the GSettings schemas and refresh the desktop and icon caches.
 
-## Upgrading from Fagran
+## Build against the local Stillo GTK fork
 
-Stillo was called Fagran. The `stillo` package replaces, provides and conflicts with `fagran`, so `pacman -U` offers to remove `fagran` while it installs `stillo`. Then choose **Stillo** (or **Stillo on Xorg**) on the login screen, because the old session entries are gone. At the first Stillo login, `stillo-core` moves `~/.config/fagran`, `~/.local/share/fagran` and `~/.local/state/fagran` to their `stillo` names and copies the desktop's dconf settings (`user-db:fagran`) into `user-db:stillo`, renaming the shipped apps, plugins and themes. The old dconf database is left as it was. Plugins written for Fagran keep working unchanged: see "Plugins written for Fagran" in `data/examples/PLUGINS.md`.
+Point `STILLO_GTK_PACKAGES` at the output directory from the fork's
+`stillo/build-package`. Run from the assembled desktop tree.
+
+```sh
+export STILLO_GTK_PACKAGES=../stillo-repos/gtk3/stillo/out
+packaging/arch/build-package
+```
+
+`gtk-pair` selects the newest GTK archive by package version and requires
+the same version of Stillo GTK Layer Shell. Use trusted local builds only.
+The recipe stages headers and libraries under makepkg's build directory.
+It verifies that the shell uses `STILLO_GTK_1` before declaring the two
+runtime dependencies on the desktop. Standalone applications continue to
+work with stock GTK. The last line of the build output gives a command for
+the [Stillo Linux VM](../../vm/README.md).
 
 ## The terminal (stillo-terminal)
 
@@ -45,3 +59,12 @@ double Shift does nothing and Settings shows no Agent page. Install it in the sa
 Its optional dependencies add Claude Code as a provider (`claude-code`), screenshots as context (`grim` on Wayland,
 `imagemagick` on Xorg), desktop control on Xorg (`xdotool`; Wayland needs nothing extra) and voice input (`python`,
 `libpulse`, `curl`). The agent's own computer needs FlintVM (`flint`), which is not packaged here.
+
+stillo-agent also brings what `flint doctor` asks of the host. `stillo-flint` runs `flint` in a delegated, capped
+systemd user service inside `stillo-flint.slice` (5 GiB RAM, no swap, 2 CPUs, 768 tasks). `stillo-flint-setup` (or
+**Set Up** under Settings > Agent > Agent's computer setup) creates a 12 GiB ext4 image at
+`/var/lib/stillo/flint-storage.img`, mounted at `/srv/stillo/flint` by `srv-stillo-flint.mount` (this is the one step
+that asks for the administrator password). It also installs Firecracker 1.17.0, checked against the checksum
+published with its GitHub release, plus the pinned guest kernel, and writes FlintVM's host policy and
+`~/.config/stillo/flint.env`. Internet and LAN access for the VM stays off until you turn it on in Settings or run
+`stillo-flint-setup network on`. `stillo-flint-setup status` shows what is still missing.

@@ -1,0 +1,32 @@
+#!/bin/sh
+# Settings > Keyboard on Apple keyboards: options of the kernel's hid_apple driver, which only root may change.
+#   stillo-apple-keyboard set swap_fn_leftctrl 0|1   Fn and the left Control key change places
+#   stillo-apple-keyboard set fnmode 1|2|3           1: media keys first, 2: F1-F12 first, 3: the driver's default
+# The value takes effect at once (the driver reads it on every key) and is kept in modprobe.d for the next boot.
+set -eu
+conf=@SYSCONFDIR@/modprobe.d/stillo-apple-keyboard.conf
+[ "${1:-}" = set ] && [ $# -eq 3 ] || { echo "usage: $0 set swap_fn_leftctrl|fnmode VALUE" >&2; exit 2; }
+key=$2 value=$3
+case "$key:$value" in
+    swap_fn_leftctrl:[01] | fnmode:[123]) ;;
+    *) echo "$key=$value is not allowed" >&2; exit 2 ;;
+esac
+param=/sys/module/hid_apple/parameters/$key
+[ -w "$param" ] || { echo "The hid_apple driver is not loaded or has no $key option" >&2; exit 1; }
+echo "$value" > "$param"
+
+# Keep every option this tool manages; drop the ones back at the driver's default.
+swap=$(cat /sys/module/hid_apple/parameters/swap_fn_leftctrl 2>/dev/null || echo 0)
+fn=$(cat /sys/module/hid_apple/parameters/fnmode 2>/dev/null || echo 3)
+options=
+[ "$swap" = 0 ] || options="$options swap_fn_leftctrl=$swap"
+[ "$fn" = 3 ] || options="$options fnmode=$fn"
+mkdir -p "$(dirname "$conf")"
+if [ -n "$options" ]; then
+    tmp=$(mktemp "$conf.XXXXXX")
+    printf '# Written by Stillo Settings > Keyboard.\noptions hid_apple%s\n' "$options" > "$tmp"
+    chmod 644 "$tmp"
+    mv "$tmp" "$conf"
+else
+    rm -f "$conf"
+fi

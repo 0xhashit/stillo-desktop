@@ -5,8 +5,8 @@
 service = "stillo-greeter"
 
 [terminal]
-vt = 1
+vt = @GREETER_VT@
 
 [default_session]
 command = "@BINDIR@/stillo-greeter-session"
-user = "greeter"
+user = "@GREETER_USER@"

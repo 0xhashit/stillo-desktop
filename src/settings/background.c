@@ -1,6 +1,7 @@
 #define _DEFAULT_SOURCE /* realpath */
 /* Settings > Appearance > Background: a live preview, a grid of pictures, and where and how they show.
  * The shell repaints the wallpaper as soon as org.stillo.desktop.background changes, on Wayland and Xorg. */
+#include "../core/appearance.h"
 #include "settings.h"
 #include "background.h"
 #include "dynamic.h"
@@ -414,7 +415,7 @@ static gboolean draw_tile(GtkWidget *widget, cairo_t *cr, Editor *e) {
     Screen *screen = edited_screen(e);
     double sw = screen ? screen->width : 1920, sh = screen ? screen->height : 1080, scale = screen ? screen->scale : 1;
     if (g_str_equal(choice, FG_BACKGROUND_DEFAULT)) {
-        /* Stillo's own pair: light and dark halves on a diagonal. */
+        /* The default pair: light and dark halves on a diagonal. */
         paint_choice(e, widget, cr, choice, FALSE, FG_FIT_FILL, tw, th, sw, sh, scale);
         cairo_move_to(cr, tw * 0.62, 0);
         cairo_line_to(cr, tw, 0);
@@ -605,7 +606,7 @@ static void fill_grid(Editor *e) {
     GList *old = gtk_container_get_children(GTK_CONTAINER(e->grid));
     for (GList *l = old; l; l = l->next) gtk_widget_destroy(l->data);
     g_list_free(old);
-    add_tile(e, FG_BACKGROUND_DEFAULT, "Stillo");
+    add_tile(e, FG_BACKGROUND_DEFAULT, STILLO_UBUNTU_THEME ? "Ubuntu" : "Stillo");
     add_tile(e, FG_BACKGROUND_SOLID, "Color only");
     g_autoptr(GPtrArray) found = list_pictures(e);
     for (guint i = 0; i < found->len; i++) {

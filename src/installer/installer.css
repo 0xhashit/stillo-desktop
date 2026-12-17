@@ -1,7 +1,7 @@
 /* Stillo installer. Loaded after settings.css, whose cards, rows, icon tiles, check marks and segmented controls
  * the pages use as they are. This file adds the frosted frame (the blurred wallpaper is painted by the window,
  * the sidebar and the content sheet tint it, as the notification center's sheet does), the step list and the
- * centred page heads. Colours come from the Stillo theme: neutral greys and the blue accent. */
+ * centred page heads. Colours come from the active Stillo palette. */
 
 window.fg-installer, window.fg-installer.background { background-color: transparent; background-image: none; }
 
@@ -87,3 +87,22 @@ progressbar.fg-install-bar progress { min-height: 6px; border-radius: 3px; backg
 /* Apps: full-colour app icons in the rows, and the download summary under the list. */
 .fg-app-icon { min-width: 32px; min-height: 32px; -gtk-icon-shadow: 0 1px 2px alpha(black, 0.25); }
 .fg-apps-summary { color: alpha(@stillo_ink, 0.65); font-size: 0.92em; margin-top: 4px; }
+
+/* The Ubuntu release wallpaper tints the navigation rail. Keep the form surface quiet. */
+.fg-ubuntu .fg-installer-side { background-color: alpha(@stillo_bg, 0.83); }
+.fg-ubuntu .fg-installer-side:not(.titlebar) {
+  background-image: linear-gradient(to bottom, transparent, alpha(@stillo_accent, 0.055));
+}
+.fg-ubuntu .fg-installer-sheet { background-color: alpha(@stillo_bg, 0.965); }
+.fg-ubuntu list.fg-steps row.fg-step-current { background: alpha(@stillo_accent, 0.16); }
+.fg-ubuntu list.fg-steps row.fg-step-later .fg-step-title,
+.fg-ubuntu .fg-installer-note { color: alpha(@stillo_ink, 0.74); }
+.fg-ubuntu .fg-icon-tile.fg-large.fg-active { background: linear-gradient(135deg, #ed6733, #bd370e); border-radius: 13px; }
+.fg-ubuntu .fg-icon-tile.fg-large.fg-active image { color: white; }
+.fg-ubuntu .fg-scheme { border-radius: 9px; background: alpha(@stillo_ink, 0.08); padding: 3px; }
+.fg-ubuntu .fg-scheme button {
+  min-height: 22px; min-width: 46px; padding: 1px 9px; border: 0; border-radius: 7px;
+  background: none; box-shadow: none; color: @stillo_ink; font-size: 0.93em;
+}
+.fg-ubuntu .fg-scheme button:hover { background: alpha(@stillo_ink, 0.08); }
+.fg-ubuntu .fg-scheme button:checked { background: @stillo_accent; color: @stillo_on_accent; font-weight: 600; }

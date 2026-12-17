@@ -1,8 +1,6 @@
 #include "background.h"
 
-#ifndef STILLO_DATA_DIR
-#define STILLO_DATA_DIR "/usr/share/stillo"
-#endif
+#include "../core/appearance.h"
 
 GSettings *fg_background_settings(void) {
     GSettingsSchemaSource *source = g_settings_schema_source_get_default();
@@ -35,7 +33,7 @@ char *fg_background_choice(GSettings *settings, const char *connector, gboolean 
 }
 
 const char *fg_background_builtin(gboolean dark) {
-    return dark ? STILLO_DATA_DIR "/wallpaper-dark.jpg" : STILLO_DATA_DIR "/wallpaper-light.jpg";
+    return fg_default_wallpaper(dark);
 }
 
 char *fg_background_file(const char *choice, gboolean dark) {

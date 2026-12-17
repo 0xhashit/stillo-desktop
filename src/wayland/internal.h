@@ -6,6 +6,7 @@
 #endif
 #include "../core/stillo.h"
 #include "../core/session.h"
+#include "virtual-pacing.h"
 #include <stdbool.h>
 #include <stdlib.h>
 #include <wayland-server-core.h>
@@ -49,9 +50,11 @@ struct Window {
     FgRect pip_restore;
     struct wl_listener window_menu, request_above;
     struct wl_listener x_activate;  // _NET_ACTIVE_WINDOW from an X11 app
-    /* Title bar (decor.c) for X11 apps that draw no frame: the window's node sits at the top of the bar and
+    /* Title bar (decor.c) for apps that draw no frame: the window's node sits at the top of the bar and
      * the app's surfaces (content) sit bar pixels lower. fg_wl_geometry and fg_wl_place use the whole frame. */
     struct Decor *decor;
+    struct wlr_xdg_toplevel_decoration_v1 *xdg_decor;
+    struct wl_listener decor_mode, decor_destroy;
     struct wlr_scene_tree *content;
     int bar;
     uint64_t opened; /* when it first mapped, in map order: the switcher can list windows in that order */
@@ -80,6 +83,10 @@ struct Monitor {
     bool dock_known;                /* a DockOverlap was sent for this output */
     int dock_reach;                 /* its reach: how close to the screen edge a window comes over the dock */
     struct wl_listener frame, destroy, request, present;
+    struct wl_listener virtual_present;
+    struct wl_event_source *frame_timer;
+    FgVirtualPacing pacing;
+    bool frame_delayed;
 };
 
 struct Desktop {
@@ -157,6 +164,7 @@ struct Desktop {
     int64_t window_press_usec;
     unsigned placements;
     struct wl_listener output, layout_change, input, xdg_toplevel, xdg_popup, xwayland, layer;
+    struct wl_listener new_decoration;
     struct wl_listener motion, absolute, button, axis, frame, set_cursor, set_selection, set_primary_selection;
     struct wl_listener set_cursor_shape;
     /* Games and 3D apps: raw relative motion and locked or confined pointers (constraints.c). */
@@ -175,6 +183,12 @@ static inline void watch(struct wl_signal *signal, struct wl_listener *listener,
 }
 
 void fg_wl_lock_init(struct Desktop *);
+void fg_wl_text_input_init(struct Desktop *);
+void fg_wl_text_input_finish(void);
+void fg_wl_text_input_arrange(void);
+bool fg_wl_text_input_visible(const struct wl_client *, const struct wl_global *);
+bool fg_wl_text_input_key(struct wlr_keyboard *, struct wlr_keyboard_key_event *);
+bool fg_wl_text_input_modifiers(struct wlr_keyboard *);
 bool fg_wl_lock_activity(struct Desktop *); /* input while locked; true when it woke dark displays */
 void fg_wl_damage_whole(struct Monitor *);
 void fg_wl_tray_ready(struct wl_listener *, void *);
@@ -254,6 +268,9 @@ void fg_wl_corners_refresh(struct Window *);
 enum { FG_DECOR_HEIGHT = 34, FG_DECOR_BUTTON = 24, FG_DECOR_GAP = 8, FG_DECOR_MARGIN = 10 };
 typedef enum { FG_DECOR_NONE, FG_DECOR_MINIMIZE, FG_DECOR_MAXIMIZE, FG_DECOR_CLOSE } FgDecorButton;
 void fg_wl_decor_attach(struct Window *);
+void fg_wl_new_decoration(struct wl_listener *, void *);
+void fg_wl_decor_configure(struct Window *);
+void fg_wl_decor_forget(struct Window *);
 void fg_wl_decor_detach(struct Window *);
 /* Shows, hides and repaints the bar after a change of state, size, title or focus. */
 void fg_wl_decor_refresh(struct Window *);
@@ -277,6 +294,11 @@ void fg_wl_borders_refresh_all(void);
 void fg_wl_borders_finish(void);
 struct wlr_surface *fg_wl_corner_surface(struct wlr_scene_buffer *, double *sx, double *sy);
 void fg_wl_interop_finish(void);
+/* globalkeys.c: key combinations an app may use while another has the focus (Stillo's GlobalShortcuts portal). */
+void fg_wl_global_keys_init(struct Desktop *);
+void fg_wl_global_keys_finish(void);
+bool fg_wl_global_keys_visible(const struct wl_client *, const struct wl_global *);
+void fg_wl_global_keys_key(struct Desktop *, struct wlr_keyboard *, uint32_t keycode, bool pressed, uint32_t time_msec);
 void fg_wl_new_inhibitor(struct wl_listener *, void *);
 void fg_wl_constraints_init(struct Desktop *);
 void fg_wl_constraints_finish(struct Desktop *);
@@ -304,6 +326,7 @@ struct wlr_scene_tree *fg_wl_window_layer(struct Window *, bool fullscreen);
 bool fg_wl_on_workspace(struct Window *);
 void fg_wl_dock_overlap_update(struct Monitor *);
 void fg_wl_activation_init(struct Desktop *);
+void fg_wl_activation_clear(struct Desktop *);
 void fg_wl_activation_finish(struct Desktop *);
 bool fg_wl_activation_allowed(struct Desktop *, bool known, bool trusted, bool own_surface);
 struct Window *fg_wl_window_for_surface(struct Desktop *, struct wlr_surface *);

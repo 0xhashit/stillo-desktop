@@ -38,7 +38,8 @@ static const Category categories[] = {
     [PHONE] = {"phone", "Phone", "phone-symbolic",
                "Android iPhone KDE Connect Valent pair notifications clipboard sync send files battery ring find my phone"},
     [POWER] = {"power", "Power", "battery-full-charged-symbolic",
-               "energy battery performance balanced charging"},
+               "energy battery percentage top bar low battery warning notification health capacity condition charge cycles "
+               "charging time remaining power mode performance balanced power saver adapter laptop"},
     [DRIVERS] = {"drivers", "Drivers", "application-x-firmware-symbolic",
                  "hardware detection graphics card GPU NVIDIA AMD Intel proprietary open source Nouveau NVK Mesa mhwd "
                  "firmware microcode Wi-Fi Broadcom Bluetooth fingerprint virtual machine guest kernel modules devices"},
@@ -56,7 +57,9 @@ static const Category categories[] = {
     [WIDGETS] = {"widgets", "Widgets", "stillo-widgets-symbolic",
                  "widgets desktop plugins resource monitor weather news CPU memory glass arrange corner size small medium large"},
     [KEYBOARD] = {"keyboard", "Keyboard", "input-keyboard-symbolic",
-                  "shortcuts keys bindings hotkeys lock overview terminal snap thirds workspaces rebind layout repeat typing"},
+                  "shortcuts keys bindings hotkeys lock overview terminal snap thirds workspaces rebind layout repeat typing "
+                  "Mac Apple Command Option Super Alt Windows key swap modifier app shortcuts global push to talk Discord "
+                  "every app background"},
     [TRACKPAD] = {"trackpad", "Trackpad & Mouse", "input-touchpad-symbolic",
                   "touchpad mouse gestures swipe fingers three four overview workspaces tap click natural scrolling "
                   "pointer tracking speed acceleration typing"},
@@ -106,6 +109,7 @@ static GtkWidget *label(const char *text, const char *style) {
 typedef struct {
     Page page;
     char *group, *title, *detail, *sub; /* sub: the page's own subpage that shows the row, or NULL */
+    GPtrArray *keys;                    /* a shortcut row's key combinations (Combo), or NULL */
 } Entry;
 static GPtrArray *search_index; /* of Entry */
 static int indexing = -1;       /* the page being indexed, or -1 */
@@ -124,6 +128,7 @@ static void entry_free(gpointer data) {
     g_free(e->title);
     g_free(e->detail);
     g_free(e->sub);
+    if (e->keys) g_ptr_array_unref(e->keys);
     g_free(e);
 }
 
@@ -152,6 +157,154 @@ static void index_row(const char *title, const char *detail) {
 
 gboolean fg_indexing(void) {
     return indexing >= 0;
+}
+
+/* ---- Key combinations: a shortcut is found by typing its keys ("ctrl w", "alt+x", "cmd n") or pressing them. */
+typedef struct {
+    GdkModifierType mods; /* Ctrl, Alt, Shift and Super only */
+    char key[32];         /* the key's lower-case name as GDK spells it (w, tab, left, f5), or "" for any */
+} Combo;
+#define COMBO_MODS (GDK_CONTROL_MASK | GDK_MOD1_MASK | GDK_SHIFT_MASK | GDK_SUPER_MASK)
+
+static const struct {
+    const char *name;
+    GdkModifierType mod;
+} modifier_names[] = {
+    {"ctrl", GDK_CONTROL_MASK}, {"control", GDK_CONTROL_MASK}, {"ctl", GDK_CONTROL_MASK}, {"strg", GDK_CONTROL_MASK},
+    {"^", GDK_CONTROL_MASK}, {"⌃", GDK_CONTROL_MASK}, {"alt", GDK_MOD1_MASK}, {"option", GDK_MOD1_MASK},
+    {"opt", GDK_MOD1_MASK}, {"⌥", GDK_MOD1_MASK}, {"altgr", GDK_MOD1_MASK}, {"shift", GDK_SHIFT_MASK},
+    {"umschalt", GDK_SHIFT_MASK}, {"⇧", GDK_SHIFT_MASK}, {"super", GDK_SUPER_MASK}, {"cmd", GDK_SUPER_MASK},
+    {"command", GDK_SUPER_MASK}, {"⌘", GDK_SUPER_MASK}, {"win", GDK_SUPER_MASK}, {"windows", GDK_SUPER_MASK},
+    {"meta", GDK_SUPER_MASK}, {"logo", GDK_SUPER_MASK}, {"mod4", GDK_SUPER_MASK}, {"flag", GDK_SUPER_MASK},
+};
+
+static const struct {
+    const char *typed, *name;
+} key_aliases[] = {
+    {"esc", "escape"},     {"enter", "return"},   {"ret", "return"},      {"del", "delete"},     {"ins", "insert"},
+    {"bksp", "backspace"}, {"spacebar", "space"}, {"pgup", "page_up"},    {"pageup", "page_up"}, {"pgdn", "page_down"},
+    {"pagedown", "page_down"}, {"prtsc", "print"}, {"printscreen", "print"}, {"prt", "print"},  {"←", "left"},
+    {"→", "right"},        {"↑", "up"},           {"↓", "down"},          {"+", "plus"},         {"-", "minus"},
+    {",", "comma"},        {".", "period"},       {"/", "slash"},         {"=", "equal"},        {"`", "grave"},
+};
+
+/* Small typos in a modifier's name still count ("contrl", "sueper"): one letter added, missing or changed. */
+static gboolean near(const char *a, const char *b) {
+    size_t la = strlen(a), lb = strlen(b);
+    if (la < 4 || lb < 4 || (la > lb ? la - lb : lb - la) > 1) return FALSE;
+    size_t i = 0, j = 0;
+    int edits = 0;
+    while (i < la && j < lb) {
+        if (a[i] == b[j]) { i++, j++; continue; }
+        if (++edits > 1) return FALSE;
+        if (la > lb) i++;
+        else if (lb > la) j++;
+        else i++, j++;
+    }
+    return edits + (int)(la - i) + (int)(lb - j) <= 1;
+}
+
+static GdkModifierType modifier_of(const char *word) {
+    for (guint i = 0; i < G_N_ELEMENTS(modifier_names); i++)
+        if (g_str_equal(word, modifier_names[i].name)) return modifier_names[i].mod;
+    for (guint i = 0; i < G_N_ELEMENTS(modifier_names); i++)
+        if (near(word, modifier_names[i].name)) return modifier_names[i].mod;
+    return 0;
+}
+
+static void key_name(const char *typed, char *out, size_t size) {
+    for (guint i = 0; i < G_N_ELEMENTS(key_aliases); i++)
+        if (g_str_equal(typed, key_aliases[i].typed)) { g_strlcpy(out, key_aliases[i].name, size); return; }
+    guint keyval = gdk_keyval_from_name(typed);
+    if (keyval == GDK_KEY_VoidSymbol) {
+        /* GDK spells some names in mixed case (Page_Up, BackSpace). */
+        g_autofree char *upper = g_strdup(typed);
+        upper[0] = g_ascii_toupper(upper[0]);
+        keyval = gdk_keyval_from_name(upper);
+    }
+    if (keyval == GDK_KEY_VoidSymbol && g_utf8_strlen(typed, -1) == 1) keyval = gdk_unicode_to_keyval(g_utf8_get_char(typed));
+    const char *name = keyval != GDK_KEY_VoidSymbol ? gdk_keyval_name(gdk_keyval_to_lower(keyval)) : NULL;
+    g_strlcpy(out, name ? name : typed, size);
+    for (char *c = out; *c; c++) *c = g_ascii_tolower(*c);
+}
+
+/* "ctrl w", "Ctrl+W", "w ctrl", "contrl-w", "⌘N": TRUE when the query names at least one modifier, and at most
+ * one other key. */
+static gboolean combo_query(const char *query, Combo *out) {
+    memset(out, 0, sizeof *out);
+    g_autofree char *lower = g_utf8_strdown(query, -1);
+    GString *spaced = g_string_new(NULL);
+    /* The symbols ⌘⌥⇧⌃ may be written right before the key, without a space. */
+    for (const char *c = lower; *c; c = g_utf8_next_char(c)) {
+        gunichar u = g_utf8_get_char(c);
+        gboolean symbol = u == 0x2318 || u == 0x2325 || u == 0x21e7 || u == 0x2303;
+        if (symbol) g_string_append_c(spaced, ' ');
+        g_string_append_unichar(spaced, u);
+        if (symbol) g_string_append_c(spaced, ' ');
+    }
+    g_autofree char *text = g_string_free(spaced, FALSE);
+    /* "+" and "-" separate keys, except when they are the key itself ("ctrl +", "ctrl+-"). */
+    g_auto(GStrv) words = g_strsplit_set(text, " \t,", -1);
+    GPtrArray *tokens = g_ptr_array_new_with_free_func(g_free);
+    for (int i = 0; words[i]; i++) {
+        const char *w = words[i];
+        if (!*w) continue;
+        if (g_str_equal(w, "+") || g_str_equal(w, "-")) { g_ptr_array_add(tokens, g_strdup(w)); continue; }
+        g_auto(GStrv) parts = g_strsplit_set(w, "+-", -1);
+        int n = g_strv_length(parts);
+        for (int j = 0; j < n; j++) {
+            if (*parts[j]) g_ptr_array_add(tokens, g_strdup(parts[j]));
+            else if (j == n - 1 && n > 1) g_ptr_array_add(tokens, g_strdup(w[strlen(w) - 1] == '+' ? "+" : "-"));
+        }
+    }
+    gboolean ok = TRUE;
+    const char *key = NULL;
+    for (guint i = 0; i < tokens->len; i++) {
+        const char *t = tokens->pdata[i];
+        GdkModifierType mod = modifier_of(t);
+        if (mod) out->mods |= mod;
+        else if (!key) key = t;
+        else ok = FALSE;
+    }
+    if (ok && key) key_name(key, out->key, sizeof out->key);
+    g_ptr_array_unref(tokens);
+    return ok && out->mods;
+}
+
+static gboolean combo_of(const char *accelerator, Combo *out) {
+    guint key = 0;
+    GdkModifierType mods = 0;
+    memset(out, 0, sizeof *out);
+    if (g_str_equal(accelerator, "Super_L")) { /* the overview: Super on its own */
+        out->mods = GDK_SUPER_MASK;
+        return TRUE;
+    }
+    gtk_accelerator_parse(accelerator, &key, &mods);
+    if (!key) return FALSE;
+    out->mods = mods & COMBO_MODS;
+    const char *name = gdk_keyval_name(gdk_keyval_to_lower(key));
+    g_strlcpy(out->key, name ? name : "", sizeof out->key);
+    for (char *c = out->key; *c; c++) *c = g_ascii_tolower(*c);
+    return TRUE;
+}
+
+static gboolean combo_matches(const Combo *query, const Combo *have) {
+    if (!*query->key) return (have->mods & query->mods) == query->mods; /* "ctrl alt": everything with both */
+    if (have->mods != query->mods) return FALSE;
+    if (g_str_equal(query->key, have->key)) return TRUE;
+    /* Keypad and top-row digits, and "1" for a key GDK calls "exclam" under Shift, count as the same key. */
+    return g_str_has_prefix(have->key, "kp_") && g_str_equal(have->key + 3, query->key);
+}
+
+void fg_index_keys(const char *const *accelerators) {
+    if (indexing < 0 || !search_index->len || !accelerators) return;
+    Entry *e = search_index->pdata[search_index->len - 1];
+    for (int i = 0; accelerators[i]; i++) {
+        Combo c;
+        if (!combo_of(accelerators[i], &c)) continue;
+        if (!e->keys) e->keys = g_ptr_array_new_with_free_func(g_free);
+        g_ptr_array_add(e->keys, g_memdup2(&c, sizeof c));
+    }
 }
 
 void fg_index_sub(const char *sub) {
@@ -638,8 +791,10 @@ static void build_page(GtkWidget *contents, Page page) {
         fg_phone_page(contents, desktop);
         break;
     case BLUETOOTH:
-    case POWER:
         fg_devices_page(contents, page);
+        break;
+    case POWER:
+        fg_power_page(contents, desktop);
         break;
     default:
         break;
@@ -717,6 +872,13 @@ static gboolean text_matches(const char *query, const char *text) {
 }
 
 static gboolean entry_matches(const Entry *e, const char *query) {
+    Combo combo;
+    if (combo_query(query, &combo)) {
+        for (guint i = 0; e->keys && i < e->keys->len; i++)
+            if (combo_matches(&combo, e->keys->pdata[i])) return TRUE;
+        /* A whole combination ("ctrl w") finds shortcuts only; a modifier alone ("control") is also a word. */
+        if (*combo.key) return FALSE;
+    }
     g_autofree char *text = g_strjoin(" ", e->title, e->detail ? e->detail : "", e->group ? e->group : "", NULL);
     return text_matches(query, text);
 }
@@ -871,7 +1033,14 @@ static void show_results(void) {
         if (!first_result) first_result = b;
         count++;
     }
-    if (!count) {
+    Combo combo;
+    if (!count && combo_query(query, &combo) && *combo.key) {
+        g_autofree char *keys = gtk_accelerator_get_label(gdk_keyval_from_name(combo.key) != GDK_KEY_VoidSymbol
+                                                              ? gdk_keyval_from_name(combo.key) : 0, combo.mods);
+        g_autofree char *none = g_strdup_printf("No desktop shortcut uses %s, so apps get it. Set one in Keyboard › "
+                                                "Shortcuts to use it for the desktop.", keys);
+        gtk_box_pack_start(GTK_BOX(contents), label(none, "fg-detail"), FALSE, FALSE, 0);
+    } else if (!count) {
         g_autofree char *none = g_strdup_printf("Nothing matches “%s”.", query);
         gtk_box_pack_start(GTK_BOX(contents), label(none, "fg-detail"), FALSE, FALSE, 0);
     }
@@ -985,6 +1154,23 @@ static gboolean window_key(GtkWidget *window, GdkEventKey *event, gpointer data)
     if ((event->state & GDK_CONTROL_MASK) && (event->keyval == GDK_KEY_f || event->keyval == GDK_KEY_F)) {
         gtk_widget_grab_focus(search);
         return TRUE;
+    }
+    /* In the search field, pressing a key combination types its name, which finds the shortcut ("Ctrl+W"). Keys
+     * that edit the text keep doing that. */
+    GdkModifierType mods = event->state & (GDK_CONTROL_MASK | GDK_MOD1_MASK | GDK_SUPER_MASK);
+    if (gtk_widget_has_focus(search) && mods && !event->is_modifier) {
+        guint key = gdk_keyval_to_lower(event->keyval);
+        gboolean editing = (event->state & GDK_CONTROL_MASK) && !(event->state & (GDK_MOD1_MASK | GDK_SUPER_MASK)) &&
+                           (key == GDK_KEY_a || key == GDK_KEY_c || key == GDK_KEY_v || key == GDK_KEY_x ||
+                            key == GDK_KEY_z || key == GDK_KEY_y || key == GDK_KEY_BackSpace ||
+                            key == GDK_KEY_Delete || key == GDK_KEY_Left || key == GDK_KEY_Right ||
+                            key == GDK_KEY_Home || key == GDK_KEY_End || key == GDK_KEY_Insert);
+        if (!editing) {
+            g_autofree char *label = gtk_accelerator_get_label(key, event->state & COMBO_MODS);
+            gtk_entry_set_text(GTK_ENTRY(search), label);
+            gtk_editable_set_position(GTK_EDITABLE(search), -1);
+            return TRUE;
+        }
     }
     return FALSE;
 }
@@ -1120,7 +1306,7 @@ static int command(GApplication *application, GApplicationCommandLine *cli, gpoi
     (void)data;
     int argc;
     char **argv = g_application_command_line_get_arguments(cli, &argc);
-    const char *page = NULL, *app = NULL, *plugin = NULL;
+    const char *page = NULL, *app = NULL, *plugin = NULL, *notifying = NULL;
     gboolean usage = FALSE;
     for (int i = 1; i < argc && !usage; i++) {
         if (g_str_equal(argv[i], "--page") && i + 1 < argc)
@@ -1131,11 +1317,13 @@ static int command(GApplication *application, GApplicationCommandLine *cli, gpoi
             app = argv[++i];
         else if (g_str_equal(argv[i], "--plugin") && i + 1 < argc)
             plugin = argv[++i];
+        else if (g_str_equal(argv[i], "--notification-app") && i + 1 < argc)
+            notifying = argv[++i];
         else
             usage = TRUE;
     }
     if (usage) {
-        g_application_command_line_printerr(cli, "Usage: stillo-settings [--page CATEGORY] [--app DESKTOP-ID] [--plugin PLUGIN-ID]\n");
+        g_application_command_line_printerr(cli, "Usage: stillo-settings [--page CATEGORY] [--app DESKTOP-ID] [--plugin PLUGIN-ID] [--notification-app KEY]\n");
         g_strfreev(argv);
         return 2;
     }
@@ -1148,6 +1336,11 @@ static int command(GApplication *application, GApplicationCommandLine *cli, gpoi
             fg_plugins_select(plugin);
         if (!page)
             page = "plugins";
+    }
+    if (notifying) {
+        fg_notifications_select(notifying);
+        if (!page)
+            page = "notifications";
     }
     if (app) {
         fg_apps_select(app);

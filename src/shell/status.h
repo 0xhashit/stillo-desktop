@@ -55,6 +55,18 @@ GtkWidget *status_sound_sliders(void);   /* the output and input rows with their
 const char *status_sound_icon(void);
 void status_bluetooth_init(void);
 const char *status_bluetooth_icon(void); /* NULL while off or nothing is connected */
+/* The laptop battery (status-battery.c), through UPower's display device. Nothing shows without a battery. */
+void status_battery_init(void);
+gboolean status_battery_present(void);
+double status_battery_percent(void);
+gboolean status_battery_charging(void);
+gboolean status_battery_show_percentage(void);
+const char *status_battery_state_text(void);  /* "Charging", "On battery", "Fully charged"... */
+char *status_battery_time_text(void);         /* "2 h 15 min left", "40 min until full" or NULL */
+char *status_battery_summary(void);           /* "73% · Charging · 40 min until full" */
+char *status_battery_duration(gint64 seconds);
+GtkWidget *status_battery_glyph_new(void);    /* the drawn battery, redrawn as the charge changes */
+void status_battery_draw(GtkWidget *widget, cairo_t *cr, double x, double y, double scale);
 void status_phone_init(void);            /* the Phone pill, through Valent (phone.h) */
 void fg_phone_clipboard_init(void);      /* Wayland: carry clipboard text to and from Valent on Xwayland */
 

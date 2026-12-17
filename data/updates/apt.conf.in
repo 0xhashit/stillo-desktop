@@ -1,0 +1,1 @@
+DPkg::Post-Invoke { "if test -x @LIBEXEC@/stillo-updates; then @LIBEXEC@/stillo-updates mark quiet || true; fi"; };

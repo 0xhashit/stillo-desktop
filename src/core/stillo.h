@@ -120,6 +120,10 @@ char *fg_migrate_text(const char *text);
 /* Copy Chromium-family login databases and check the keyring before apps start (src/core/browser-guard.c). */
 void fg_guard_browser_logins(void);
 int fg_back_up_browser_logins(const char *config_dir, const char *state_dir);
+/* Chromium and Electron through Xwayland on machines with two GPUs (src/core/gpu-quirk.c). */
+int fg_gpu_count(const char *sysfs_root);
+bool fg_virtio_2d_only(const char *sysfs_root);
+int fg_apply_chromium_gpu_quirk(const char *config_dir, const char *state_dir, const char *sysfs_root);
 void fg_start_shell(void);
 void fg_restart_shell(void); /* a fresh stillo-shell, as after a GPU reset */
 void fg_toggle_overview(void);

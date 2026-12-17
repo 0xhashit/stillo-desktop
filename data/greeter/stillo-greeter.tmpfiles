@@ -1,4 +1,4 @@
 # Stillo login screen: the greeter's own state (last user, session and layout), owned by greetd's greeter user,
 # and the administrator-written folder for its pictures and display layout.
-d /var/lib/stillo-greeter 0750 greeter greeter -
+d /var/lib/stillo-greeter 0750 @GREETER_USER@ @GREETER_USER@ -
 d /etc/stillo/greeter 0755 root root -

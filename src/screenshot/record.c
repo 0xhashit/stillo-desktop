@@ -1,5 +1,6 @@
 /* Screen recordings: wf-recorder on Wayland (wlr-screencopy), ffmpeg's x11grab on Xorg. A small pill shows the
  * time and stops the recording; running the shortcut again stops it too. */
+#include "../motion/animation.h"
 #include "shot.h"
 #include <glib/gstdio.h>
 #include <math.h>
@@ -32,9 +33,13 @@ static gboolean update_time(gpointer data) {
     return G_SOURCE_CONTINUE;
 }
 
+typedef struct {
+    guint tick;
+    double phase;
+} Pulse;
+
 static gboolean draw_dot(GtkWidget *w, cairo_t *cr, gpointer data) {
-    (void)data;
-    double phase = (g_get_monotonic_time() % 1600000) / 1600000.0;
+    double phase = ((Pulse *)data)->phase;
     double alpha = 0.55 + 0.45 * (0.5 + 0.5 * cos(phase * 2 * G_PI));
     cairo_arc(cr, gtk_widget_get_allocated_width(w) / 2., gtk_widget_get_allocated_height(w) / 2., 5, 0, 2 * G_PI);
     cairo_set_source_rgba(cr, 1, 0.27, 0.23, alpha);
@@ -42,10 +47,18 @@ static gboolean draw_dot(GtkWidget *w, cairo_t *cr, gpointer data) {
     return TRUE;
 }
 
-static gboolean pulse(GtkWidget *w, GdkFrameClock *clock, gpointer data) {
-    (void)clock; (void)data;
+static gboolean pulse(GtkWidget *w, double phase, gpointer data) {
+    Pulse *dot = data;
+    dot->phase = phase;
+    if (phase >= 1) dot->tick = 0;
     gtk_widget_queue_draw(w);
     return G_SOURCE_CONTINUE;
+}
+
+static void reset_pulse(GtkSettings *settings, GParamSpec *property, GtkWidget *area) {
+    (void)settings; (void)property;
+    Pulse *dot = g_object_get_data(G_OBJECT(area), "pulse");
+    fg_animate(area, &dot->tick, 1600, FG_LINEAR, TRUE, pulse, dot);
 }
 
 static void stop_clicked(GtkButton *b, gpointer d) {
@@ -62,8 +75,12 @@ static void show_pill(void) {
     shot_float_round(rec.pill, 18);
     GtkWidget *dot = gtk_drawing_area_new();
     gtk_widget_set_size_request(dot, 12, 12);
-    g_signal_connect(dot, "draw", G_CALLBACK(draw_dot), NULL);
-    gtk_widget_add_tick_callback(dot, pulse, NULL, NULL);
+    Pulse *state = g_new0(Pulse, 1);
+    g_object_set_data_full(G_OBJECT(dot), "pulse", state, g_free);
+    g_signal_connect(dot, "draw", G_CALLBACK(draw_dot), state);
+    g_signal_connect_object(gtk_widget_get_settings(dot), "notify::gtk-enable-animations",
+                            G_CALLBACK(reset_pulse), dot, 0);
+    reset_pulse(NULL, NULL, dot);
     rec.time = gtk_label_new("0:00");
     gtk_label_set_width_chars(GTK_LABEL(rec.time), 5);
     gtk_label_set_xalign(GTK_LABEL(rec.time), 0);

@@ -76,7 +76,12 @@ with open(fixture, "w") as f:
                                             pr(2, "Faster build", "octo/site", "FAILURE"),
                                             pr(3, "WIP: new docs", "octo/docs", None, True)]},
         "issues": {"issueCount": 1, "nodes": [{"title": "Crash on start", "url": "https://github.com/acme/app/issues/4",
-                                               "number": 4, "repository": {"nameWithOwner": "acme/app"}}]}}},
+                                               "number": 4, "repository": {"nameWithOwner": "acme/app"}}]},
+        # What the notifications compare between two checks (on by default: assigned, review requests to
+        # you, comments on assigned pull requests, reviews and checks of yours, mentions).
+        "ev_direct": {"nodes": [pr(7, "Add dark mode", "acme/app")]},
+        "ev_assigned": {"nodes": []},
+        "ev_mine": {"nodes": [pr(1, "Fix login", "octo/site", "SUCCESS")]}}},
         "notifications": [{"id": str(n)} for n in range(5)]}, f)
 # The extension helper runs without pkexec into a private policy root; a "deny" file makes it fail like a
 # cancelled password prompt.
@@ -200,6 +205,37 @@ def crx_is_current():
 
 
 expect("the packed CRX matches the extension's files", crx_is_current, timeout=0)
+# A notification server on the private bus that writes down what it is asked to show.
+shown_log = os.path.join(home, "notifications.jsonl")
+notifications = subprocess.Popen([sys.executable, "-c", """
+import json, sys
+from gi.repository import Gio, GLib
+XML = '<node><interface name="org.freedesktop.Notifications"><method name="Notify"><arg type="s"/><arg type="u"/>' \\
+      '<arg type="s"/><arg type="s"/><arg type="s"/><arg type="as"/><arg type="a{sv}"/><arg type="i"/>' \\
+      '<arg type="u" direction="out"/></method></interface></node>'
+count = [0]
+def call(connection, sender, path, interface, method, params, invocation):
+    count[0] += 1
+    with open(sys.argv[1], "a") as log:
+        log.write(json.dumps(params.unpack()[:6]) + "\\n")
+    invocation.return_value(GLib.Variant("(u)", (count[0],)))
+def acquired(connection, name):
+    connection.register_object("/org/freedesktop/Notifications", Gio.DBusNodeInfo.new_for_xml(XML).interfaces[0],
+                               call, None, None)
+Gio.bus_own_name(Gio.BusType.SESSION, "org.freedesktop.Notifications", 0, acquired, None, None)
+GLib.MainLoop().run()
+""", shown_log], env=env)
+
+
+def activity():
+    """The GitHub activity notifications shown so far: (summary, body) of those with an Open action."""
+    try:
+        with open(shown_log) as log:
+            return [(n[3], n[4]) for n in map(json.loads, log) if n[5] == ["default", "Open"]]
+    except OSError:
+        return []
+
+
 plugin = subprocess.Popen([PLUGIN], env=env)
 try:
     expect("the plugin owns its bus name", lambda: "octo-work" in call("GetAccounts") or call("GetAccounts"))
@@ -327,6 +363,32 @@ try:
     click("octo-work")
     expect("the widget follows an account switch", lambda: widget().get("footnote") == "octo-work" or widget())
     click("octo-home")
+    expect("the first checks only remember what is on GitHub", lambda: activity() == [] or activity())
+    with open(fixture) as f:
+        changed = json.load(f)
+    found = changed["graphql"]["data"]
+    found["ev_direct"]["nodes"].append(pr(11, "Speed up search", "acme/lib"))
+    found["ev_assigned"]["nodes"].append({"title": "Crash on start", "url": "https://github.com/acme/app/issues/4",
+                                          "number": 4, "repository": {"nameWithOwner": "acme/app"},
+                                          "comments": {"totalCount": 0, "nodes": []}})
+    found["ev_mine"]["nodes"][0]["commits"]["nodes"][0]["commit"]["statusCheckRollup"]["state"] = "FAILURE"
+    with open(fixture, "w") as f:
+        json.dump(changed, f)
+    settings_file = os.path.join(config, "stillo", "plugins", "org.stillo.GitHubAccounts.ini")
+    with open(settings_file, "a") as f:  # a changed notification setting checks again at once
+        f.write("notify-merged=true\n")
+    expect("what changed since the last check is notified, about you only",
+           lambda: activity() == [("Review requested", "Speed up search\nacme/lib #11"),
+                                  ("Issue assigned to you", "Crash on start\nacme/app #4"),
+                                  ("Checks failed", "Fix login\nocto/site #1")] or activity())
+    found["ev_direct"]["nodes"].append(pr(12, "Another", "acme/lib"))
+    with open(fixture, "w") as f:
+        json.dump(changed, f)
+    with open(settings_file, "a") as f:
+        f.write("notify-merged=false\nnotify-assigned=false\nnotify-review-requested=false\nnotify-comments-assigned=false\n"
+                "notify-reviews=false\nnotify-checks=false\nnotify-mentions=false\n")
+    time.sleep(1.5)
+    expect("with every notification turned off in Settings nothing more is shown", lambda: len(activity()) == 3 or activity())
     print(call("SetManaged", "false"))
     expect("turning management off restores ~/.gitconfig",
            lambda: open(os.path.join(home, ".gitconfig")).read() == GITCONFIG_ORIGINAL or open(os.path.join(home, ".gitconfig")).read())
@@ -340,6 +402,7 @@ try:
 finally:
     plugin.terminate()
     plugin.wait(5)
+    notifications.terminate()
     daemon.terminate()
     shutil.rmtree(home, ignore_errors=True)
 sys.exit(1 if failures else 0)
