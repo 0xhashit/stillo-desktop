@@ -6,7 +6,9 @@
 #include "lock.h"
 #include "background.h"
 #include "dynamic.h"
+#include <gio/gdesktopappinfo.h>
 #include <gio/gio.h>
+#include <gtk/gtk.h>
 #include <locale.h>
 #include <math.h>
 #include <pango/pangocairo.h>
@@ -655,8 +657,94 @@ static char *age(gint64 when) {
     return g_strdup_printf("%dh ago", (int)(seconds / 3600));
 }
 
-/* A small rounded tile with the app's initial, tinted from its name. */
-static void app_tile(cairo_t *cr, const char *app, double x, double y, double side) {
+/* The app's icon, found as the notification center finds it: the desktop entry the notification names,
+ * else the installed app of that name, else the icon the notification sent. Looked up in the user's icon
+ * theme without a display (the locker has none), once per app, at twice the size for sharp HiDPI. */
+#define ICON_PX 48
+static GHashTable *app_icons; /* "app\nentry\nicon" -> cairo_surface_t, or NULL when none was found */
+
+static GDesktopAppInfo *app_info_for(const char *app, const char *entry) {
+    if (entry && *entry) {
+        g_autofree char *id = g_str_has_suffix(entry, ".desktop") ? g_strdup(entry) : g_strconcat(entry, ".desktop", NULL);
+        GDesktopAppInfo *info = g_desktop_app_info_new(id);
+        if (info) return info;
+    }
+    if (!app || !*app || g_str_equal(app, "Notification")) return NULL;
+    /* An app whose name matches exactly wins; else the search's best hit. */
+    g_autofree char *chosen = NULL;
+    char ***found = g_desktop_app_info_search(app);
+    for (int i = 0; found[i]; i++)
+        for (int j = 0; found[i][j]; j++) {
+            g_autoptr(GDesktopAppInfo) info = g_desktop_app_info_new(found[i][j]);
+            if (!info) continue;
+            gboolean exact = g_ascii_strcasecmp(g_app_info_get_name(G_APP_INFO(info)), app) == 0;
+            if (exact || !chosen) {
+                g_free(chosen);
+                chosen = g_strdup(found[i][j]);
+            }
+            if (exact) goto done;
+        }
+done:
+    for (int i = 0; found[i]; i++) g_strfreev(found[i]);
+    g_free(found);
+    return chosen ? g_desktop_app_info_new(chosen) : NULL;
+}
+
+static cairo_surface_t *load_gicon(GIcon *icon) {
+    static GtkIconTheme *theme;
+    if (!theme) {
+        theme = gtk_icon_theme_new();
+        g_autofree char *name = interface ? g_settings_get_string(interface, "icon-theme") : NULL;
+        if (name && *name) gtk_icon_theme_set_custom_theme(theme, name);
+    }
+    g_autoptr(GtkIconInfo) info = gtk_icon_theme_lookup_by_gicon(theme, icon, ICON_PX, GTK_ICON_LOOKUP_FORCE_SIZE);
+    g_autoptr(GdkPixbuf) pixbuf = info ? gtk_icon_info_load_icon(info, NULL) : NULL;
+    return pixbuf ? fg_ui_surface_from_pixbuf(pixbuf) : NULL;
+}
+
+static cairo_surface_t *app_icon(const FgNote *n) {
+    if (!app_icons) app_icons = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, (GDestroyNotify)cairo_surface_destroy);
+    char *key = g_strjoin("\n", n->app, n->entry ? n->entry : "", n->icon ? n->icon : "", NULL);
+    if (g_hash_table_contains(app_icons, key)) {
+        cairo_surface_t *known = g_hash_table_lookup(app_icons, key);
+        g_free(key);
+        return known;
+    }
+    cairo_surface_t *surface = NULL;
+    g_autoptr(GDesktopAppInfo) info = app_info_for(n->app, n->entry);
+    GIcon *icon = info ? g_app_info_get_icon(G_APP_INFO(info)) : NULL;
+    if (icon) surface = load_gicon(icon);
+    if (!surface && n->icon && *n->icon) {
+        g_autofree char *path = g_str_has_prefix(n->icon, "file://") ? g_filename_from_uri(n->icon, NULL, NULL) : NULL;
+        const char *file = path ? path : n->icon;
+        if (g_path_is_absolute(file)) {
+            g_autoptr(GdkPixbuf) pixbuf = gdk_pixbuf_new_from_file_at_scale(file, ICON_PX, ICON_PX, TRUE, NULL);
+            if (pixbuf) surface = fg_ui_surface_from_pixbuf(pixbuf);
+        } else {
+            g_autoptr(GIcon) named = g_themed_icon_new(file);
+            surface = load_gicon(named);
+        }
+    }
+    g_hash_table_insert(app_icons, key, surface);
+    return surface;
+}
+
+/* The app's icon; without one, a small rounded tile with the app's initial, tinted from its name. */
+static void app_tile(cairo_t *cr, const FgNote *n, double x, double y, double side) {
+    cairo_surface_t *icon = app_icon(n);
+    if (icon) {
+        double w = cairo_image_surface_get_width(icon), h = cairo_image_surface_get_height(icon);
+        double fit = side / MAX(w, h);
+        cairo_save(cr);
+        cairo_translate(cr, x + (side - w * fit) / 2, y + (side - h * fit) / 2);
+        cairo_scale(cr, fit, fit);
+        cairo_set_source_surface(cr, icon, 0, 0);
+        cairo_pattern_set_filter(cairo_get_source(cr), CAIRO_FILTER_GOOD);
+        cairo_paint(cr);
+        cairo_restore(cr);
+        return;
+    }
+    const char *app = n->app;
     static const double tints[][3] = {{0.04, 0.52, 1.0}, {0.20, 0.78, 0.35}, {1.0, 0.58, 0.0}, {0.69, 0.32, 0.87},
                                       {1.0, 0.18, 0.33}, {0.35, 0.78, 0.98}, {0.56, 0.56, 0.58}};
     const double *tint = tints[g_str_hash(app) % G_N_ELEMENTS(tints)];
@@ -690,7 +778,7 @@ static double draw_group(cairo_t *cr, const Group *g, double x, double y) {
         cairo_fill(cr);
     }
     card(cr, x, y, COLUMN, h, 20);
-    app_tile(cr, n->app, x + pad, y + pad, 20);
+    app_tile(cr, n, x + pad, y + pad, 20);
     PangoLayout *when_layout = text(cr, when, 400, 12, -1, 1);
     double when_w = layout_width(when_layout);
     g_autofree char *app = g_utf8_strup(n->app, -1);

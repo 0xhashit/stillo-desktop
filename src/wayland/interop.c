@@ -61,7 +61,7 @@ static void list_windows(struct wl_client *client, struct wl_resource *resource)
     struct Desktop *d = interop.desktop;
     struct Window *w;
     wl_list_for_each(w, &d->views, link) {  /* the front of the list is the top of the stack */
-        if (!w->mapped || w->minimized || !fg_wl_on_workspace(w) || (w->x11 && w->x11->override_redirect)) continue;
+        if (!fg_wl_shown(w) || !fg_wl_on_workspace(w) || (w->x11 && w->x11->override_redirect)) continue;
         FgRect box = fg_wl_geometry(w);
         const char *title = w->xdg ? w->xdg->title : w->x11->title;
         const char *app = w->xdg ? w->xdg->app_id : w->x11->class;

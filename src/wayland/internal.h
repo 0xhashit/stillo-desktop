@@ -32,6 +32,11 @@ struct Window {
     bool mapped, fixed, minimized;
     unsigned workspace;
     FgZone zone;
+    /* Moved off its display by "show desktop" (aside.c), and the slide there or back: while it runs, the
+     * node is drawn (slide_x, slide_y) away from the window's place. */
+    bool aside, sliding;
+    int slide_x, slide_y, slide_from_x, slide_from_y, slide_to_x, slide_to_y;
+    int64_t slide_start;
     struct WindowMotion *motion;
     struct Toplevel *toplevel;
     struct wl_listener minimize;
@@ -274,6 +279,7 @@ void fg_wl_decor_forget(struct Window *);
 void fg_wl_decor_detach(struct Window *);
 /* Shows, hides and repaints the bar after a change of state, size, title or focus. */
 void fg_wl_decor_refresh(struct Window *);
+void fg_wl_decor_recolor(void);
 /* Pointer over, pressed on, moved with or released from a title bar; each returns true when it took the event. */
 bool fg_wl_decor_motion(struct Desktop *);
 bool fg_wl_decor_press(struct Desktop *, uint32_t time);
@@ -325,6 +331,8 @@ void fg_wl_snap_preview(struct Desktop *, FgZone zone, double x, double y, struc
 struct wlr_scene_tree *fg_wl_window_layer(struct Window *, bool fullscreen);
 bool fg_wl_on_workspace(struct Window *);
 void fg_wl_dock_overlap_update(struct Monitor *);
+/* The dock's surface on this output, with the room its icons grow into, also while the dock is hidden. */
+bool fg_wl_dock_box(struct Monitor *, struct wlr_box *box, uint32_t *anchor);
 void fg_wl_activation_init(struct Desktop *);
 void fg_wl_activation_clear(struct Desktop *);
 void fg_wl_activation_finish(struct Desktop *);
@@ -338,6 +346,18 @@ void fg_wl_sync_workspace_count(struct Desktop *);
  * An offset of 0 puts every workspace back and shows only the current one. */
 void fg_wl_workspace_slide(struct Desktop *, unsigned from, double offset, int width);
 void fg_wl_begin_drag(struct Window *, uint32_t edges);
+/* aside.c: show desktop. shown: mapped, not minimized and not aside (its workspace may still be another). */
+bool fg_wl_shown(struct Window *);
+int fg_wl_output_boxes(struct Desktop *, FgRect *out, int max);
+void fg_wl_aside_toggle(struct Desktop *, bool one_display);
+void fg_wl_aside_return(struct Window *); /* it and the others of its display slide back */
+void fg_wl_aside_return_all(struct Desktop *); /* at once, for the overview and changed displays */
+void fg_wl_aside_settle(struct Window *);
+void fg_wl_aside_forget(struct Window *);
+bool fg_wl_aside_frame(struct Desktop *, int64_t now);
+void fg_wl_hot_corners_motion(struct Desktop *); /* hotcorners.c: after every pointer move */
+void fg_wl_run_action(struct Desktop *, int action);
+void fg_wl_pointer_refresh(struct Desktop *); /* what is under a pointer that did not move */
 void fg_wl_pip(struct Window *, bool on);
 void fg_wl_pip_settle(struct Window *);
 FgRect fg_wl_pip_adjust(struct Window *, FgRect requested);

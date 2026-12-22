@@ -542,6 +542,337 @@ static GtkWidget *setting_control(GVariant *setting, const char *file, const cha
     return control;
 }
 
+/* ---- A text setting with List=true: one row per word, each with a remove button, and a box to add one ----
+ *
+ * The value stays a line of words separated by spaces, so desktops that predate the list show the same value in
+ * a text box. The names shown for the words are kept beside it, in [Labels]. When the plugin is on and its
+ * manifest has Check=, what is typed goes to the plugin's program first, which answers with the words to add
+ * ("value<Tab>name" lines) or with a sentence saying what is wrong and a failing status. */
+
+typedef struct {
+    char *file, *key, *fallback, *directory;
+    char **check;          /* the program and its arguments, or NULL to add what is typed as it is */
+    char *icon, *tint;
+    GtkWidget *rows, *entry, *add, *spinner, *message, *choices;
+    GCancellable *cancel;  /* cancelled when the page goes away */
+} ListEditor;
+
+static void list_fill(ListEditor *l);
+
+static void list_free(gpointer data) {
+    ListEditor *l = data;
+    g_cancellable_cancel(l->cancel);
+    g_object_unref(l->cancel);
+    g_free(l->file); g_free(l->key); g_free(l->fallback); g_free(l->directory);
+    g_free(l->icon); g_free(l->tint);
+    g_strfreev(l->check);
+    g_free(l);
+}
+
+static char **list_words(ListEditor *l) {
+    g_autofree char *value = setting_value(l->file, l->key, l->fallback);
+    g_auto(GStrv) parts = g_strsplit_set(value, " \t\r\n", -1);
+    GPtrArray *words = g_ptr_array_new();
+    for (guint n = 0; parts[n]; n++)
+        if (*parts[n]) g_ptr_array_add(words, g_strdup(parts[n]));
+    g_ptr_array_add(words, NULL);
+    return (char **)g_ptr_array_free(words, FALSE);
+}
+
+/* [Labels] <key>: value;name;value;name. */
+static char *list_label(ListEditor *l, const char *word) {
+    g_autoptr(GKeyFile) keys = g_key_file_new();
+    if (!g_key_file_load_from_file(keys, l->file, G_KEY_FILE_NONE, NULL)) return NULL;
+    g_auto(GStrv) pairs = g_key_file_get_string_list(keys, "Labels", l->key, NULL, NULL);
+    for (guint n = 0; pairs && pairs[n] && pairs[n + 1]; n += 2)
+        if (g_str_equal(pairs[n], word) && *pairs[n + 1]) return g_strdup(pairs[n + 1]);
+    return NULL;
+}
+
+/* Adds word (with its name, or NULL) or removes it, in one write so that the plugin sees one change. */
+static void list_change(ListEditor *l, const char *word, const char *name, gboolean add) {
+    g_auto(GStrv) words = list_words(l);
+    g_autoptr(GKeyFile) keys = g_key_file_new();
+    g_key_file_load_from_file(keys, l->file, G_KEY_FILE_KEEP_COMMENTS, NULL);
+    g_auto(GStrv) old = g_key_file_get_string_list(keys, "Labels", l->key, NULL, NULL);
+    g_autoptr(GString) value = g_string_new(NULL);
+    g_autoptr(GPtrArray) labels = g_ptr_array_new();
+    for (guint n = 0; words[n]; n++)
+        if (!g_str_equal(words[n], word)) g_string_append_printf(value, "%s%s", value->len ? " " : "", words[n]);
+    for (guint n = 0; old && old[n] && old[n + 1]; n += 2) {
+        if (g_str_equal(old[n], word)) continue;
+        g_ptr_array_add(labels, old[n]);
+        g_ptr_array_add(labels, old[n + 1]);
+    }
+    if (add) {
+        g_string_append_printf(value, "%s%s", value->len ? " " : "", word);
+        if (name && *name) {
+            g_ptr_array_add(labels, (char *)word);
+            g_ptr_array_add(labels, (char *)name);
+        }
+    }
+    g_key_file_set_string(keys, "Settings", l->key, value->str);
+    if (labels->len)
+        g_key_file_set_string_list(keys, "Labels", l->key, (const char *const *)labels->pdata, labels->len);
+    else g_key_file_remove_key(keys, "Labels", l->key, NULL);
+    g_autofree char *dir = g_path_get_dirname(l->file);
+    g_mkdir_with_parents(dir, 0700);
+    g_autoptr(GError) error = NULL;
+    if (!g_key_file_save_to_file(keys, l->file, &error)) fg_error(error->message);
+    list_fill(l);
+}
+
+/* Scrolls the page just far enough to show the end of the card, once it has its new size. */
+static gboolean list_reveal(gpointer data) {
+    GtkWidget *line = data, *view = gtk_widget_get_ancestor(line, GTK_TYPE_SCROLLED_WINDOW);
+    GtkWidget *inside = view ? gtk_bin_get_child(GTK_BIN(view)) : NULL;
+    if (GTK_IS_VIEWPORT(inside)) inside = gtk_bin_get_child(GTK_BIN(inside));
+    GtkWidget *card = gtk_widget_get_parent(line);
+    int y = 0;
+    if (inside && card && gtk_widget_translate_coordinates(card, inside, 0, 0, NULL, &y))
+        gtk_adjustment_clamp_page(gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(view)), y,
+                                  y + gtk_widget_get_allocated_height(card) + 12);
+    return G_SOURCE_REMOVE;
+}
+
+static void list_say(ListEditor *l, const char *text, gboolean wrong) {
+    GtkStyleContext *style = gtk_widget_get_style_context(l->message);
+    if (wrong) gtk_style_context_add_class(style, "fg-error");
+    else gtk_style_context_remove_class(style, "fg-error");
+    gtk_label_set_text(GTK_LABEL(l->message), text ? text : "");
+    gtk_widget_set_visible(l->message, text && *text);
+    if (text && *text)
+        g_timeout_add_full(G_PRIORITY_LOW, 150, list_reveal, g_object_ref(l->message), g_object_unref);
+}
+
+static void list_clear_choices(ListEditor *l) {
+    gtk_container_foreach(GTK_CONTAINER(l->choices), (GtkCallback)(void (*)(void))gtk_widget_destroy, NULL);
+    gtk_widget_hide(l->choices);
+}
+
+static gboolean list_has(ListEditor *l, const char *word) {
+    g_auto(GStrv) words = list_words(l);
+    return g_strv_contains((const char *const *)words, word);
+}
+
+static void list_remove(GtkButton *button, ListEditor *l) {
+    g_autofree char *word = g_strdup(g_object_get_data(G_OBJECT(button), "word"));
+    list_say(l, NULL, FALSE);
+    list_change(l, word, NULL, FALSE); /* destroys the button */
+}
+
+static void list_choose(GtkButton *button, ListEditor *l) {
+    list_change(l, g_object_get_data(G_OBJECT(button), "word"), g_object_get_data(G_OBJECT(button), "name"), TRUE);
+    gtk_widget_set_sensitive(GTK_WIDGET(button), FALSE);
+    gtk_button_set_label(button, "Added");
+}
+
+/* An address without the part everyone knows, for a row's detail. */
+static const char *short_word(const char *word) {
+    if (g_str_has_prefix(word, "https://")) return word + strlen("https://");
+    if (g_str_has_prefix(word, "http://")) return word + strlen("http://");
+    return word;
+}
+
+static void ellipsize(GtkWidget *widget, gpointer data) {
+    (void)data;
+    if (GTK_IS_LABEL(widget)) {
+        gtk_label_set_line_wrap(GTK_LABEL(widget), FALSE);
+        gtk_label_set_ellipsize(GTK_LABEL(widget), PANGO_ELLIPSIZE_END);
+    } else if (GTK_IS_CONTAINER(widget) && !GTK_IS_BUTTON(widget)) {
+        gtk_container_foreach(GTK_CONTAINER(widget), ellipsize, NULL);
+    }
+}
+
+static void list_row(ListEditor *l, GtkWidget *box, const char *word, const char *name, GtkWidget *button) {
+    const char *address = short_word(word);
+    g_autofree char *host = g_strndup(address, strcspn(address, "/"));
+    const char *title = name && *name ? name : host;
+    g_object_set_data_full(G_OBJECT(button), "word", g_strdup(word), g_free);
+    g_object_set_data_full(G_OBJECT(button), "name", g_strdup(name), g_free);
+    GtkWidget *row = fg_icon_row(box, fg_tile(l->icon, l->tint), title, g_str_equal(title, address) ? NULL : address,
+                                 button, FALSE);
+    ellipsize(row, NULL);
+    gtk_widget_set_tooltip_text(row, word);
+}
+
+static void list_fill(ListEditor *l) {
+    gtk_container_foreach(GTK_CONTAINER(l->rows), (GtkCallback)(void (*)(void))gtk_widget_destroy, NULL);
+    g_auto(GStrv) words = list_words(l);
+    for (guint n = 0; words[n]; n++) {
+        g_autofree char *name = list_label(l, words[n]);
+        GtkWidget *remove = gtk_button_new_from_icon_name("list-remove-symbolic", GTK_ICON_SIZE_BUTTON);
+        gtk_style_context_add_class(gtk_widget_get_style_context(remove), "fg-round");
+        gtk_widget_set_tooltip_text(remove, "Remove");
+        g_signal_connect(remove, "clicked", G_CALLBACK(list_remove), l);
+        list_row(l, l->rows, words[n], name, remove);
+        g_autofree char *spoken = g_strdup_printf("Remove %s", name ? name : words[n]);
+        atk_object_set_name(gtk_widget_get_accessible(remove), spoken);
+    }
+    if (words[0]) gtk_box_pack_start(GTK_BOX(l->rows), gtk_separator_new(GTK_ORIENTATION_HORIZONTAL), FALSE, FALSE, 0);
+    gtk_widget_show_all(l->rows);
+}
+
+static void list_busy(ListEditor *l, gboolean busy) {
+    gtk_widget_set_sensitive(l->entry, !busy);
+    gtk_widget_set_sensitive(l->add, !busy && *gtk_entry_get_text(GTK_ENTRY(l->entry)));
+    gtk_widget_set_visible(l->spinner, busy);
+    if (busy) gtk_spinner_start(GTK_SPINNER(l->spinner));
+    else gtk_spinner_stop(GTK_SPINNER(l->spinner));
+}
+
+static void list_added(ListEditor *l, const char *word, const char *name) {
+    if (list_has(l, word)) {
+        list_say(l, "That one is already in the list.", FALSE);
+        return;
+    }
+    list_change(l, word, name, TRUE);
+    gtk_entry_set_text(GTK_ENTRY(l->entry), "");
+}
+
+static void list_checked(GObject *source, GAsyncResult *result, gpointer data) {
+    g_autofree char *output = NULL;
+    g_autoptr(GError) error = NULL;
+    gboolean done = g_subprocess_communicate_utf8_finish(G_SUBPROCESS(source), result, &output, NULL, &error);
+    if (g_error_matches(error, G_IO_ERROR, G_IO_ERROR_CANCELLED)) return; /* the page is gone, and l with it */
+    ListEditor *l = data;
+    list_busy(l, FALSE);
+    if (done && !g_subprocess_get_successful(G_SUBPROCESS(source))) {
+        g_autofree char *said = output ? g_strstrip(g_strdup(output)) : NULL;
+        list_say(l, said && *said ? said : "The plugin could not check that.", TRUE);
+        gtk_widget_grab_focus(l->entry);
+        return;
+    }
+    g_auto(GStrv) lines = done && output ? g_strsplit(output, "\n", -1) : NULL;
+    g_autoptr(GPtrArray) found = g_ptr_array_new(); /* value, name, value, name */
+    for (guint n = 0; lines && lines[n]; n++) {
+        char *tab = strchr(lines[n], '\t');
+        if (tab) *tab = 0;
+        if (!*lines[n] || strpbrk(lines[n], " \r")) continue;
+        g_ptr_array_add(found, lines[n]);
+        g_ptr_array_add(found, tab ? tab + 1 : (char *)"");
+    }
+    if (!found->len) {
+        list_say(l, "The plugin could not check that.", TRUE);
+    } else if (found->len == 2) {
+        list_added(l, found->pdata[0], found->pdata[1]);
+    } else {
+        list_say(l, "There is more than one. Add the ones you want:", FALSE);
+        for (guint n = 0; n < found->len; n += 2) {
+            gboolean have = list_has(l, found->pdata[n]);
+            GtkWidget *add = gtk_button_new_with_label(have ? "Added" : "Add");
+            gtk_widget_set_sensitive(add, !have);
+            g_signal_connect(add, "clicked", G_CALLBACK(list_choose), l);
+            list_row(l, l->choices, found->pdata[n], found->pdata[n + 1], add);
+        }
+        gtk_widget_show_all(l->choices);
+        gtk_entry_set_text(GTK_ENTRY(l->entry), "");
+    }
+    gtk_widget_grab_focus(l->entry);
+}
+
+static void list_add(GtkWidget *widget, ListEditor *l) {
+    (void)widget;
+    g_autofree char *typed = g_strstrip(g_strdup(gtk_entry_get_text(GTK_ENTRY(l->entry))));
+    if (!*typed) return;
+    list_say(l, NULL, FALSE);
+    list_clear_choices(l);
+    if (!l->check) {
+        /* Several can be pasted at once. */
+        g_auto(GStrv) words = g_strsplit_set(typed, " \t\r\n", -1);
+        for (guint n = 0; words[n]; n++) {
+            if (!*words[n]) continue;
+            /* The default tells an address from another kind of word: "orf.at" becomes "https://orf.at". */
+            gboolean address = g_str_has_prefix(l->fallback, "http") && !strstr(words[n], "://");
+            g_autofree char *word = address ? g_strconcat("https://", words[n], NULL) : g_strdup(words[n]);
+            list_added(l, word, NULL);
+        }
+        gtk_widget_grab_focus(l->entry);
+        return;
+    }
+    g_autoptr(GPtrArray) command = g_ptr_array_new();
+    for (guint n = 0; l->check[n]; n++) g_ptr_array_add(command, l->check[n]);
+    g_ptr_array_add(command, typed);
+    g_ptr_array_add(command, NULL);
+    g_autoptr(GSubprocessLauncher) launch = g_subprocess_launcher_new(G_SUBPROCESS_FLAGS_STDOUT_PIPE);
+    if (*l->directory) g_subprocess_launcher_set_cwd(launch, l->directory);
+    g_autoptr(GError) error = NULL;
+    g_autoptr(GSubprocess) child = g_subprocess_launcher_spawnv(launch, (const char *const *)command->pdata, &error);
+    if (!child) {
+        list_say(l, error->message, TRUE);
+        return;
+    }
+    list_busy(l, TRUE);
+    g_subprocess_communicate_utf8_async(child, NULL, l->cancel, list_checked, l);
+}
+
+static void list_typed(GtkEditable *editable, ListEditor *l) {
+    (void)editable;
+    gtk_widget_set_sensitive(l->add, *gtk_entry_get_text(GTK_ENTRY(l->entry)) != 0);
+}
+
+static void setting_list(GtkWidget *body, GVariant *setting, const char *file, const Plugin *p) {
+    const char *key = "", *name = "", *description = "", *fallback = "", *placeholder = NULL;
+    g_variant_lookup(setting, "key", "&s", &key);
+    g_variant_lookup(setting, "name", "&s", &name);
+    g_variant_lookup(setting, "description", "&s", &description);
+    g_variant_lookup(setting, "default", "&s", &fallback);
+    g_variant_lookup(setting, "placeholder", "&s", &placeholder);
+    GtkWidget *card = fg_group(body, name);
+    if (fg_indexing()) {
+        fg_row(card, name, *description ? description : NULL, NULL);
+        return;
+    }
+    ListEditor *l = g_new0(ListEditor, 1);
+    l->file = g_strdup(file); l->key = g_strdup(key); l->fallback = g_strdup(fallback);
+    l->directory = g_strdup(p ? info_string(p, "directory") : "");
+    l->cancel = g_cancellable_new();
+    /* A plugin that is off stays off: its program only runs here once the user has turned it on. */
+    if (p && p->enabled) g_variant_lookup(setting, "check", "^as", &l->check);
+    const char *icon = p ? info_string(p, "icon") : "";
+    l->icon = g_strdup(*icon && gtk_icon_theme_has_icon(gtk_icon_theme_get_default(), icon) ? icon
+                                                                                            : "view-list-symbolic");
+    l->tint = g_strdup(p ? tint_for(p) : NULL);
+    g_object_set_data_full(G_OBJECT(card), "list-editor", l, list_free);
+
+    l->rows = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+    gtk_box_pack_start(GTK_BOX(card), l->rows, FALSE, FALSE, 0);
+    GtkWidget *line = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
+    gtk_style_context_add_class(gtk_widget_get_style_context(line), "fg-row");
+    l->entry = gtk_entry_new();
+    if (placeholder) gtk_entry_set_placeholder_text(GTK_ENTRY(l->entry), placeholder);
+    g_autofree char *spoken = g_strdup_printf("Add to %s", name);
+    atk_object_set_name(gtk_widget_get_accessible(l->entry), spoken);
+    l->spinner = gtk_spinner_new();
+    l->add = gtk_button_new_with_label("Add");
+    gtk_widget_set_sensitive(l->add, FALSE);
+    gtk_box_pack_start(GTK_BOX(line), l->entry, TRUE, TRUE, 0);
+    gtk_box_pack_start(GTK_BOX(line), l->spinner, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(line), l->add, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(card), line, FALSE, FALSE, 0);
+    l->message = gtk_label_new(NULL);
+    gtk_label_set_xalign(GTK_LABEL(l->message), 0);
+    gtk_label_set_line_wrap(GTK_LABEL(l->message), TRUE);
+    gtk_style_context_add_class(gtk_widget_get_style_context(l->message), "fg-list-message");
+    gtk_box_pack_start(GTK_BOX(card), l->message, FALSE, FALSE, 0);
+    l->choices = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+    gtk_box_pack_start(GTK_BOX(card), l->choices, FALSE, FALSE, 0);
+    /* The page shows everything in it once it is built; these two show themselves when there is a reason. */
+    gtk_widget_set_no_show_all(l->spinner, TRUE);
+    gtk_widget_set_no_show_all(l->message, TRUE);
+    g_signal_connect(l->entry, "changed", G_CALLBACK(list_typed), l);
+    g_signal_connect(l->entry, "activate", G_CALLBACK(list_add), l);
+    g_signal_connect(l->add, "clicked", G_CALLBACK(list_add), l);
+    list_fill(l);
+    if (*description) {
+        GtkWidget *hint = gtk_label_new(description);
+        gtk_label_set_xalign(GTK_LABEL(hint), 0);
+        gtk_label_set_line_wrap(GTK_LABEL(hint), TRUE);
+        gtk_style_context_add_class(gtk_widget_get_style_context(hint), "fg-group-hint");
+        gtk_box_pack_start(GTK_BOX(gtk_widget_get_parent(card)), hint, FALSE, FALSE, 0);
+    }
+}
+
 static void reset_settings(GtkButton *button, gpointer data) {
     (void)button;
     if (g_remove(data) != 0 && errno != ENOENT) fg_error("The settings file could not be removed.");
@@ -588,8 +919,10 @@ static GtkWidget *key_caps(const char *accelerator) {
 
 /* The manifest's [Setting] rows, in manifest order. A setting with a Group= goes in a titled group of that
  * name, made the first time the name comes up; the others share a group called Settings. Keys in skip are
- * left out (a page that shows them its own way). Returns the card of the last row, or NULL when none shows. */
-static GtkWidget *settings_groups(GtkWidget *body, GVariant *settings, const char *file, const char *const *skip) {
+ * left out (a page that shows them its own way). A list gets a card of its own. p is the plugin, or NULL when
+ * the caller does not have it. Returns the card of the last row, or NULL when none shows. */
+static GtkWidget *settings_groups(GtkWidget *body, GVariant *settings, const char *file, const char *const *skip,
+                                  const Plugin *p) {
     if (!settings || !g_variant_n_children(settings) || !file || !*file) return NULL;
     g_autoptr(GHashTable) cards = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
     GtkWidget *last = NULL;
@@ -601,6 +934,11 @@ static GtkWidget *settings_groups(GtkWidget *body, GVariant *settings, const cha
         g_variant_lookup(setting, "name", "&s", &name);
         g_variant_lookup(setting, "description", "&s", &description);
         g_variant_lookup(setting, "group", "&s", &group);
+        gboolean list = FALSE;
+        if (g_variant_lookup(setting, "list", "b", &list) && list) {
+            setting_list(body, setting, file, p);
+            continue;
+        }
         GtkWidget *card = g_hash_table_lookup(cards, group);
         if (!card) {
             card = fg_group(body, group);
@@ -622,7 +960,7 @@ gboolean fg_plugin_settings(GtkWidget *body, const char *id, const char *const *
     g_autoptr(GVariant) settings = g_variant_lookup_value(info, "settings", G_VARIANT_TYPE("aa{sv}"));
     const char *file = "";
     g_variant_lookup(info, "settings-file", "&s", &file);
-    return settings_groups(body, settings, file, skip) != NULL;
+    return settings_groups(body, settings, file, skip, NULL) != NULL;
 }
 
 static void plugin_page(GtkWidget *body, const Plugin *p) {
@@ -672,7 +1010,7 @@ static void plugin_page(GtkWidget *body, const Plugin *p) {
 
     g_autoptr(GVariant) settings = p->info ? g_variant_lookup_value(p->info, "settings", G_VARIANT_TYPE("aa{sv}")) : NULL;
     const char *file = info_string(p, "settings-file");
-    GtkWidget *last = settings_groups(body, settings, file, NULL);
+    GtkWidget *last = settings_groups(body, settings, file, NULL, p);
     if (last && g_file_test(file, G_FILE_TEST_EXISTS)) {
         GtkWidget *reset = gtk_button_new_with_label("Reset");
         g_object_set_data_full(G_OBJECT(reset), "file", g_strdup(file), g_free);

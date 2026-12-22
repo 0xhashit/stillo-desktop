@@ -453,6 +453,8 @@ static void sync_bars(void) {
             if (slots[s].icon) gtk_image_set_from_icon_name(GTK_IMAGE(image), slots[s].icon, GTK_ICON_SIZE_BUTTON);
             gtk_widget_set_visible(image, slots[s].icon != NULL);
         }
+        g_autofree char *bluetooth = status_bluetooth_summary();
+        gtk_widget_set_tooltip_text(g_object_get_data(G_OBJECT(button), "fg-bt"), bluetooth);
         GtkWidget *glyph = g_object_get_data(G_OBJECT(button), "fg-battery");
         GtkWidget *percent = g_object_get_data(G_OBJECT(button), "fg-percent");
         gboolean battery = status_battery_present();

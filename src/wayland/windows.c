@@ -13,14 +13,14 @@ FgRect fg_wl_geometry(struct Window *w) {
     struct wlr_box box = {0};
     if (w->xdg) box = w->xdg->base->geometry;
     else { box.width = w->x11->width; box.height = w->x11->height; }
-    return (FgRect){w->tree->node.x, w->tree->node.y, box.width, box.height + w->bar};
+    return (FgRect){w->tree->node.x - w->slide_x, w->tree->node.y - w->slide_y, box.width, box.height + w->bar};
 }
 
 void fg_wl_place(struct Window *w, FgRect box) {
     if (box.width < 1) box.width = 1;
     if (box.height < 1) box.height = 1;
     fg_wl_decor_refresh(w);
-    wlr_scene_node_set_position(&w->tree->node, box.x, box.y);
+    wlr_scene_node_set_position(&w->tree->node, box.x + w->slide_x, box.y + w->slide_y);
     /* Moving a window must not ask the app to redraw: only a new size is sent to it. A configure per pointer
      * motion had every app repaint its whole window while dragged, which lags on large or scaled screens. */
     if (w->xdg) {
@@ -144,6 +144,7 @@ void fg_wl_focus(struct Desktop *d, struct Window *w) {
     if (w && (!w->mapped || (w->x11 && w->x11->override_redirect))) return;
     if (w && !fg_wl_on_workspace(w)) fg_wl_switch_workspace(d, w->workspace);
     if (w && w->minimized) fg_wl_minimize(w, false, true);
+    if (w && w->aside) fg_wl_aside_return(w);
     struct Window *previous = d->focused;
     /* Set the new focus first: deactivating publishes the old window's state to the dock, which must
      * no longer see it as focused, or clicking its icon later minimizes it instead of raising it. */
@@ -162,12 +163,12 @@ void fg_wl_focus(struct Desktop *d, struct Window *w) {
 
 void fg_wl_refocus(struct Desktop *d) {
     struct Window *w = fg_workspace_recall(&d->ws, d->ws.current);
-    if (w && w->mapped && !w->minimized && fg_wl_on_workspace(w)) {
+    if (w && fg_wl_shown(w) && fg_wl_on_workspace(w)) {
         fg_wl_focus(d, w);
         return;
     }
     wl_list_for_each(w, &d->views, link) {
-        if (w->mapped && !w->minimized && fg_wl_on_workspace(w) && !(w->x11 && w->x11->override_redirect)) {
+        if (fg_wl_shown(w) && fg_wl_on_workspace(w) && !(w->x11 && w->x11->override_redirect)) {
             fg_wl_focus(d, w);
             return;
         }
@@ -208,6 +209,24 @@ void fg_wl_begin_drag(struct Window *w, uint32_t edges) {
     if (edges && w->xdg) wlr_xdg_toplevel_set_resizing(w->xdg, true);
 }
 
+/* An app that maximizes before its first frame (Electron, from its saved window state) needs the size along with
+ * the state: Element never draws when told "maximized" at 0x0. The size it wanted before is kept for restoring. */
+static void size_unmapped(struct Window *w, bool fill, bool usable) {
+    if (!fill) {
+        if (!w->fixed) w->restore = (FgRect){0};
+        wlr_xdg_toplevel_set_size(w->xdg, 0, 0);
+        return;
+    }
+    FgRect area = fg_wl_area(w->desktop, w->desktop->cursor->x, w->desktop->cursor->y, usable);
+    if (w->restore.width <= 0) {
+        struct wlr_box own = w->xdg->base->pending.geometry; /* often sent just before, not committed yet */
+        bool fits = own.width > 0 && own.height > 0 && own.width <= area.width && own.height <= area.height;
+        w->restore = fits ? (FgRect){0, 0, own.width, own.height}
+                          : (FgRect){0, 0, MAX(1, area.width * 2 / 3), MAX(1, area.height * 2 / 3)};
+    }
+    wlr_xdg_toplevel_set_size(w->xdg, MAX(1, area.width), MAX(1, area.height));
+}
+
 static void apply_state(struct Window *w) {
     /* wlroots 0.18+ may not configure an xdg surface before its initial commit; that commit
      * sends the first configure, and the request is honored when the window maps. */
@@ -219,7 +238,10 @@ static void apply_state(struct Window *w) {
         wlr_xdg_toplevel_set_maximized(w->xdg, maximized);
         wlr_xdg_toplevel_set_fullscreen(w->xdg, fullscreen);
     }
-    if (!w->mapped) return;
+    if (!w->mapped) {
+        if (w->xdg) size_unmapped(w, maximized || fullscreen, !fullscreen);
+        return;
+    }
     if (w->pip && (maximized || fullscreen)) fg_wl_pip(w, false);
     wlr_scene_node_reparent(&w->tree->node, fg_wl_window_layer(w, fullscreen));
     fg_wl_toplevel_sync(w);
@@ -252,6 +274,10 @@ void fg_wl_minimize(struct Window *w, bool minimized, bool animate) {
     if (!w || !w->mapped || w->minimized == minimized || w->desktop->locked ||
         (w->x11 && w->x11->override_redirect)) return;
     struct Desktop *d = w->desktop;
+    if (w->aside) { /* out of sight already */
+        fg_wl_aside_forget(w);
+        animate = false;
+    }
     w->minimized = minimized;
     if (w->x11) wlr_xwayland_surface_set_minimized(w->x11, minimized);
     if (d->drag == w) d->drag = NULL;
@@ -302,6 +328,13 @@ static void window_map(struct wl_listener *listener, void *data) {
     if (!w->x11 || !w->x11->override_redirect) {
         FgRect area = fg_wl_area(d, d->cursor->x, d->cursor->y, true);
         FgRect box = fg_wl_geometry(w);
+        /* Maximized or fullscreen before its first frame: place the size it returns to (size_unmapped). */
+        bool filled = w->xdg && w->restore.width > 0 &&
+                      (w->xdg->requested.maximized || w->xdg->requested.fullscreen);
+        if (filled) {
+            box.width = w->restore.width;
+            box.height = w->restore.height + w->bar;
+        }
         bool alert, keep = false;
         if (w->xdg) {
             struct wlr_xdg_toplevel_state *want = &w->xdg->current;
@@ -321,7 +354,7 @@ static void window_map(struct wl_listener *listener, void *data) {
         }
         /* A window larger than the work area (GTK's file chooser asks for ~1900x1500 on a
          * 1440x900 screen) is shrunk to fit, as far as its minimum size allows. */
-        if (w->xdg && (box.width > area.width || box.height > area.height)) {
+        if (w->xdg && !filled && (box.width > area.width || box.height > area.height)) {
             struct wlr_xdg_toplevel_state *want = &w->xdg->current;
             int fit_w = MIN(box.width, MAX(area.width, want->min_width));
             int fit_h = MIN(box.height, MAX(area.height, want->min_height + w->bar));
@@ -348,6 +381,10 @@ static void window_map(struct wl_listener *listener, void *data) {
             y = area.y + (box.height + delta <= area.height ? delta : 0);
         }
         wlr_scene_node_set_position(&w->tree->node, x, y);
+        if (filled) {
+            w->restore = (FgRect){x, y, box.width, box.height};
+            w->fixed = true;
+        }
         if (w->x11 && (x != w->x11->x || y + w->bar != w->x11->y))
             wlr_xwayland_surface_configure(w->x11, x, y + w->bar, box.width, MAX(1, box.height - w->bar));
     }
@@ -374,6 +411,7 @@ static void window_unmap(struct wl_listener *listener, void *data) {
     fg_wl_borders_detach(w);
     fg_wl_session_forget(w);
     fg_wl_toplevel_unmap(w);
+    fg_wl_aside_forget(w);
     fg_wl_motion_cancel(w);
     if (w == d->drag) d->drag = NULL;
     fg_workspace_forget(&d->ws, w);
@@ -399,6 +437,7 @@ static void window_destroy(struct wl_listener *listener, void *data) {
     wl_list_remove(&w->link);
     wl_list_remove(&w->destroy.link);
     fg_wl_toplevel_unmap(w);
+    fg_wl_aside_forget(w);
     fg_wl_motion_cancel(w);
     wl_list_remove(&w->minimize.link);
     wl_list_remove(&w->maximize.link);
@@ -470,9 +509,23 @@ static void popup_unconstrain(struct Popup *p) {
     while (root->role == WLR_XDG_SURFACE_ROLE_POPUP && root->popup && root->popup->parent) {
         struct wlr_xdg_surface *up = wlr_xdg_surface_try_from_wlr_surface(root->popup->parent);
         if (!up) {
-            /* The shell places its bar and dock menus itself. A wallpaper menu opens at the pointer, anywhere. */
+            /* The shell places its bar and dock menus itself, so they and the bar's tooltips are only kept
+             * from running off their own display. A wallpaper menu opens at the pointer, anywhere. */
             layer = wlr_layer_surface_v1_try_from_wlr_surface(root->popup->parent);
-            if (!layer || layer->current.layer >= ZWLR_LAYER_SHELL_V1_LAYER_TOP) return;
+            if (!layer) return;
+            if (layer->current.layer >= ZWLR_LAYER_SHELL_V1_LAYER_TOP) {
+                struct wlr_scene_tree *tree = layer->data;
+                struct wlr_box whole;
+                if (!tree || !layer->output) return;
+                wlr_output_layout_get_box(p->desktop->layout, layer->output, &whole);
+                if (wlr_box_empty(&whole)) return;
+                int lx = 0, ly = 0;
+                wlr_scene_node_coords(&tree->node, &lx, &ly);
+                whole.x -= lx;
+                whole.y -= ly;
+                wlr_xdg_popup_unconstrain_from_box(p->popup, &whole);
+                return;
+            }
             break;
         }
         root = up;
@@ -612,7 +665,7 @@ static void x_configure(struct wl_listener *listener, void *data) {
 static void x_geometry(struct wl_listener *listener, void *data) {
     (void)data;
     struct Window *w = wl_container_of(listener, w, geometry);
-    wlr_scene_node_set_position(&w->tree->node, w->x11->x, w->x11->y - w->bar);
+    wlr_scene_node_set_position(&w->tree->node, w->x11->x + w->slide_x, w->x11->y - w->bar + w->slide_y);
     fg_wl_decor_refresh(w);
 }
 

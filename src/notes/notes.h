@@ -188,6 +188,7 @@ GtkWidget *quick_todo_new(GtkApplication *app);
 /* ---- the app (main.c) ---- */
 extern GSettings *notes_prefs;
 gboolean notes_dark(void);
+void notes_accent(GdkRGBA *color);
 gboolean notes_animations(void);
 /* A small pill at the bottom of a window for quiet feedback ("Summary added"), with an optional button. */
 GtkWidget *toast_new(void);

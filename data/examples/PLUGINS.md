@@ -174,6 +174,10 @@ Unit=minutes
 | `Min`, `Max`, `Step`, `Unit` | For `number`: the range, the step of the arrows, and a word shown after the box. |
 | `Group` | Puts the row in a titled group of its own, such as `Notifications`. Rows with the same `Group` share it, in manifest order; rows without one go under **Settings**. Translatable. |
 | `Placeholder` | For `text`: grey text shown while the box is empty, such as `All repositories`. Translatable. |
+| `List` | For `text`: `true` shows the value as a list, one row per word with a remove button, and a box to add another. The value stays one line of words separated by spaces. Desktops without this key show an ordinary text box. |
+| `Check` | For a `List`: arguments for your `Exec` program, such as `--find-feed`. Settings runs it with what the user typed as the last argument before adding anything. |
+
+A `Check` program prints one `value<Tab>name` line for each match and exits with status 0. One match is added at once, several are offered to choose from, and the name is shown in the list. To refuse, it prints a sentence for the user and exits with another status. It runs in the manifest's directory without the helper library's environment, and only while the plugin is turned on. While the plugin is off, what is typed is added as it is, so the plugin must still cope with unchecked values. The News example turns a website's address into its feed this way.
 
 Settings saves the values in `~/.config/stillo/plugins/<Id>.ini`, under `[Settings]`. The desktop passes that path in `STILLO_PLUGIN_SETTINGS`. The helper libraries read it, fill in defaults from the manifest, convert the values to the declared type and watch the file, so a plugin sees changes immediately. A **Reset** row on the plugin's page deletes the file.
 
@@ -375,7 +379,7 @@ Later v1 hosts add these methods. Check for them before use, because older hosts
 - `Diagnostics()` returns `a(sss)` tuples of subject, severity (`error`, `warning` or `info`) and message. The subject is a plugin ID, or the manifest path when no usable ID exists. It explains skipped manifests (for example "Written for plugin API 2"), ignored shortcut or setting groups, missing `TryExec` programs, crashes with their exit status or signal, and provider faults.
 - `Retry(id)` starts an enabled plugin that has stopped, without toggling it off and on.
 - `Providers(capability)` lists the running plugins that offer `search`, `quick-settings`, `shortcuts`, `desktop-widgets` or another capability word.
-- `Describe(id) → a{sv}` returns `icon` (s), `runtime` (s: Python, JavaScript, C, Shell or empty), `provides` (as), `directory` (s), `settings-file` (s), `shortcuts` (`a(sss)`: action, name, suggested binding) and `settings` (`aa{sv}`, one dictionary per `[Setting]` group with `key`, `type`, `name`, `description`, `default`, and when given `choices` `a(ss)`, `min`, `max`, `step` (d), `unit`, `group` and `placeholder`).
+- `Describe(id) → a{sv}` returns `icon` (s), `runtime` (s: Python, JavaScript, C, Shell or empty), `provides` (as), `directory` (s), `settings-file` (s), `shortcuts` (`a(sss)`: action, name, suggested binding) and `settings` (`aa{sv}`, one dictionary per `[Setting]` group with `key`, `type`, `name`, `description`, `default`, and when given `choices` `a(ss)`, `min`, `max`, `step` (d), `unit`, `group`, `placeholder`, `list` (b) and `check` (`as`, the full command)).
 
 ```sh
 gdbus call --session -d org.stillo.Plugins -o /org/stillo/Plugins -m org.stillo.Plugins1.List

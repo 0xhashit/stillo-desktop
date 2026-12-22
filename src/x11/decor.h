@@ -4,6 +4,7 @@
 // Title bars the Xorg window manager draws for apps that bring no frame of their own (xterm, Qt and
 // other toolkits): a separate window kept directly above the app, never a parent of it.
 
+#include "../core/palette.h"
 #include "../core/stillo.h"
 #include <stdbool.h>
 #include <xcb/xcb.h>
@@ -20,7 +21,7 @@ typedef struct {
 
 void fg_x11_decor_setup(xcb_connection_t *connection, xcb_screen_t *screen, bool has_shape);
 /* Colors follow the light or dark appearance; the font is the interface font, in bold. */
-void fg_x11_decor_style(bool dark, const char *font);
+void fg_x11_decor_style(bool dark, const FgPalette *palette, const char *font);
 void fg_x11_decor_create(FgX11Decor *decor);
 void fg_x11_decor_destroy(FgX11Decor *decor);
 /* Put the bar on top of the app's rect, or hide it. */

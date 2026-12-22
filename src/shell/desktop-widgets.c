@@ -24,7 +24,7 @@
 #define PITCH (CELL + GAP)
 #define PAD 22     /* room around a card for its shadow */
 #define RADIUS 22.0
-#define EDGE 24    /* space between the grid and the display's edges */
+#define EDGE 16    /* least space between the grid and the display's left and right edges */
 #define BAR 36
 #define DRAG_SLOP 6
 #define EDGE_GRIP 10 /* how far inside a card's right or bottom edge a drag resizes it */
@@ -204,7 +204,9 @@ static void grid_init(Grid *g, Layer *layer) {
     int left = EDGE, right = area.width - EDGE;
     g->cols = MAX(0, (right - left + GAP) / PITCH);
     g->rows = MAX(0, (bottom - top + GAP) / PITCH);
-    g->origin_x = g->right ? right - (g->cols * PITCH - GAP) : left;
+    /* Columns that don't fill the width leave up to a cell spare. Split it between both sides, so neither edge
+     * keeps a wide strip no card can reach. */
+    g->origin_x = left + MAX(0, right - left - (g->cols * PITCH - GAP)) / 2;
     g->origin_y = g->bottom ? bottom - (g->rows * PITCH - GAP) : top;
     g->taken = g_new0(guint8, MAX(1, g->cols * g->rows));
 }

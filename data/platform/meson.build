@@ -11,8 +11,8 @@ install_data('stillo-platform', install_dir: platform_dir, install_mode: 'rwxr-x
 
 # Use the same distribution detection as the package backend. Cross builds can set the target explicitly.
 edition = get_option('ubuntu_theme')
-ubuntu_theme = edition.enabled()
-if edition.auto() and system_backend == 'apt' and not meson.is_cross_build()
+ubuntu_theme = edition == 'enabled'
+if edition == 'auto' and system_backend == 'apt' and not meson.is_cross_build()
   ubuntu_theme = run_command(find_program('stillo-platform'), 'base', check: true).stdout().strip() == 'ubuntu'
 endif
 if ubuntu_theme

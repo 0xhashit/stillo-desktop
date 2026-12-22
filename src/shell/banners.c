@@ -16,6 +16,7 @@
 
 static GSettings *prefs;
 static gboolean light, ready, per_app;
+static const FgPalette *colors;
 static guint pending;
 static GAppInfoMonitor *app_monitor;
 
@@ -259,7 +260,16 @@ static void write_config(void) {
     char *position = g_settings_get_string(prefs, "notification-position");
     int seconds = g_settings_get_int(prefs, "notification-timeout");
     gboolean sticky = g_settings_get_boolean(prefs, "notification-critical-sticky");
+    /* The default look is tuned a little for banners; the other color themes use their own tones. */
+    Palette own;
+    g_autofree char *paper = NULL;
     const Palette *p = light ? &bright : &dark;
+    if (colors && colors != &fg_palettes[0]) {
+        const char *const *tones = light ? colors->light : colors->dark;
+        paper = g_strconcat(tones[light ? FG_TONE_VIEW : FG_TONE_SURFACE], "f5", NULL);
+        own = (Palette){paper, tones[FG_TONE_INK], tones[FG_TONE_BORDER], tones[FG_TONE_MUTED], tones[FG_TONE_ACCENT]};
+        p = &own;
+    }
     gboolean bottom = g_str_has_prefix(position, "bottom");
     /* Clear of the 36px top bar, or of the dock at the bottom. */
     int below = bottom ? 84 : 44;
@@ -332,9 +342,10 @@ static void changed(GSettings *settings, const char *key, gpointer data) {
     if (g_str_has_prefix(key, "notification-")) write_soon();
 }
 
-void fg_banners_set_light(gboolean is_light) {
-    if (ready && light == is_light) return;
+void fg_banners_set_look(gboolean is_light, const FgPalette *palette) {
+    if (ready && light == is_light && colors == palette) return;
     light = is_light;
+    colors = palette;
     write_soon();
 }
 
@@ -364,7 +375,7 @@ void fg_banners_record(const char *appname, const char *entry) {
     g_hash_table_insert(keys, seen, fg_note_app_record(prefs, appname, entry));
 }
 
-void fg_banners_init(gboolean is_light) {
+void fg_banners_init(gboolean is_light, const FgPalette *palette) {
     GSettingsSchemaSource *schemas = g_settings_schema_source_get_default();
     GSettingsSchema *schema = schemas ? g_settings_schema_source_lookup(schemas, "org.stillo.desktop", TRUE) : NULL;
     gboolean usable = schema && g_settings_schema_has_key(schema, "notification-style");
@@ -380,6 +391,7 @@ void fg_banners_init(gboolean is_light) {
     g_signal_connect(app_monitor, "changed", G_CALLBACK(apps_changed), NULL);
     g_signal_connect(gtk_icon_theme_get_default(), "changed", G_CALLBACK(icons_changed), NULL);
     light = is_light;
+    colors = palette;
     ready = TRUE;
     write_config();
 }

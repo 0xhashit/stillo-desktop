@@ -1,6 +1,7 @@
 #ifndef STILLO_APPEARANCE_H
 #define STILLO_APPEARANCE_H
 
+#include "palette.h"
 #include <glib.h>
 
 #ifndef STILLO_UBUNTU_THEME
@@ -10,6 +11,7 @@
 #define STILLO_DATA_DIR "/usr/share/stillo"
 #endif
 
+/* The edition's own theme, for the installer. The desktop follows the color theme chosen in Settings (palette.h). */
 static inline const char *fg_theme_name(gboolean light) {
     if (STILLO_UBUNTU_THEME) return light ? "Stillo-Ubuntu-Light" : "Stillo-Ubuntu-Dark";
     return light ? "Stillo-Light" : "Stillo-Dark";

@@ -387,6 +387,7 @@ static void configure_all(struct Gestures *g, bool force) {
 static int poll_preferences(void *data) {
     struct Gestures *g = data;
     configure_all(g, false);
+    fg_wl_decor_recolor(); /* this loop does not run GLib's, so settings are polled here */
     wl_event_source_timer_update(g->poll, 1000);
     return 0;
 }

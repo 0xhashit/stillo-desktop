@@ -64,6 +64,7 @@ extern void (*fg_ui_unlock)(void);
 /* ---- info.c ---- */
 typedef struct {
     char *app, *summary, *body;
+    char *icon, *entry; /* the Notify call's app_icon and desktop-entry hint, either may be empty */
     gint64 time; /* wall clock, microseconds */
 } FgNote;
 typedef struct {

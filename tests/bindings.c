@@ -36,6 +36,7 @@ int main(void) {
     assert(strcmp(fg_action_key(FG_ACT_MOVE_1 + 8), "move-to-workspace-9") == 0);
     assert(strcmp(fg_action_key(FG_ACT_MOVE_NEXT), "move-to-workspace-next") == 0);
     assert(strcmp(fg_action_key(FG_ACT_TILE_RIGHT_TWO_THIRDS), "tile-right-two-thirds") == 0);
+    assert(strcmp(fg_action_key(FG_ACT_SHOW_DESKTOP_DISPLAY), "show-desktop-display") == 0);
     /* Super+Alt+Left (thirds) stays distinct from Ctrl+Alt+Left (workspaces) and Super+Left (halves). */
     FgAccel third, half;
     fg_accel_parse("<Super><Alt>Left", &third);

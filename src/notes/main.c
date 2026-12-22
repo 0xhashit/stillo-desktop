@@ -10,6 +10,7 @@
  *
  * One instance per session: starting it again hands the request to the running app. */
 #include "notes.h"
+#include "../core/palette.h"
 #include <glib-unix.h>
 #include <locale.h>
 
@@ -29,12 +30,17 @@ gboolean notes_dark(void) {
     return !g_str_equal(scheme, "prefer-light"); /* as the other Stillo apps: dark unless light is asked for */
 }
 
+void notes_accent(GdkRGBA *color) {
+    gdk_rgba_parse(color, fg_palette_color(fg_palette_current(interface_prefs), notes_dark(), FG_TONE_ACCENT));
+}
+
 gboolean notes_animations(void) {
     return !interface_prefs || g_settings_get_boolean(interface_prefs, "enable-animations");
 }
 
 /* Stillo's colours are written out, so Notes looks the same under any GTK theme: neutral greys, one blue. */
 static const char css[] =
+"@define-color nt_on_accent %s;\n"
 "@define-color nt_bg %s;\n@define-color nt_side %s;\n@define-color nt_view %s;\n@define-color nt_ink %s;\n"
 "@define-color nt_muted %s;\n@define-color nt_accent %s;\n@define-color nt_raised %s;\n"
 "window.stillo-notes { background-color: @nt_view; color: @nt_ink; }\n"
@@ -49,7 +55,7 @@ static const char css[] =
 "window.stillo-notes .nt-tool:checked, window.stillo-notes menubutton.nt-tool > button:checked {\n"
 "  background-color: alpha(@nt_ink, 0.12); color: @nt_ink; }\n"
 "window.stillo-notes .nt-tool:disabled { color: alpha(@nt_ink, 0.25); }\n"
-"window.stillo-notes .nt-tool.recording { background-color: @nt_accent; color: white; }\n"
+"window.stillo-notes .nt-tool.recording { background-color: @nt_accent; color: @nt_on_accent; }\n"
 "window.stillo-notes .nt-tool.recording:hover { background-color: shade(@nt_accent, 1.08); }\n"
 "window.stillo-notes entry.nt-search { min-height: 30px; min-width: 200px; border-radius: 9px; border: 1px solid transparent;\n"
 "  background-color: alpha(@nt_ink, 0.07); box-shadow: none; color: @nt_ink; }\n"
@@ -84,7 +90,7 @@ static const char css[] =
 "window.stillo-notes button.nt-pill label { color: @nt_ink; }\n"
 "window.stillo-notes button.nt-pill:hover { background-color: alpha(@nt_ink, 0.12); }\n"
 "window.stillo-notes button.nt-pill-accent { background-color: @nt_accent; }\n"
-"window.stillo-notes button.nt-pill-accent label { color: white; }\n"
+"window.stillo-notes button.nt-pill-accent label { color: @nt_on_accent; }\n"
 "window.stillo-notes button.nt-pill-accent:hover { background-color: shade(@nt_accent, 1.08); }\n"
 /* note list */
 "window.stillo-notes .nt-list, window.stillo-notes .nt-list list { background-color: @nt_bg; }\n"
@@ -120,8 +126,8 @@ static const char css[] =
 "popover.nt-popover separator { margin: 4px 6px; background-color: alpha(@nt_ink, 0.10); }\n"
 "popover.nt-popover entry { background-color: @nt_view; color: @nt_ink; border: 1px solid alpha(@nt_ink, 0.15); border-radius: 8px; }\n"
 "popover.nt-popover entry:focus { border-color: @nt_accent; box-shadow: 0 0 0 3px alpha(@nt_accent, 0.25); }\n"
-"popover.nt-popover button.suggested-action { background: @nt_accent; color: white; border: none; border-radius: 8px; }\n"
-"popover.nt-popover button.suggested-action label { color: white; }\n"
+"popover.nt-popover button.suggested-action { background: @nt_accent; color: @nt_on_accent; border: none; border-radius: 8px; }\n"
+"popover.nt-popover button.suggested-action label { color: @nt_on_accent; }\n"
 "window.stillo-notes paned > separator { min-width: 1px; background: alpha(@nt_ink, 0.08); background-image: none; }\n"
 "popover.nt-popover button.nt-style { padding: 5px 12px; border: none; border-radius: 7px; background: none; box-shadow: none; }\n"
 "popover.nt-popover button.nt-style:hover { background-color: alpha(@nt_ink, 0.08); }\n"
@@ -160,10 +166,11 @@ static const char css[] =
 
 static void load_style(void) {
     gboolean dark = notes_dark();
-    g_autofree char *text = g_strdup_printf(css,
-        dark ? "#1e1e20" : "#f5f5f7", dark ? "#252527" : "#ececee", dark ? "#1b1b1d" : "#ffffff",
-        dark ? "#f2f2f7" : "#1d1d1f", dark ? "#98989f" : "#6e6e73", dark ? "#0a84ff" : "#007aff",
-        dark ? "#3a3a3d" : "#ffffff", dark ? "0.30" : "0.16");
+    const FgPalette *p = fg_palette_current(interface_prefs);
+    g_autofree char *text = g_strdup_printf(css, fg_palette_color(p, dark, FG_TONE_ON_ACCENT),
+        fg_palette_or(p, dark, FG_TONE_BACKGROUND, dark ? "#1e1e20" : "#f5f5f7"), fg_palette_or(p, dark, FG_TONE_SURFACE, dark ? "#252527" : "#ececee"), fg_palette_or(p, dark, FG_TONE_VIEW, dark ? "#1b1b1d" : "#ffffff"),
+        fg_palette_or(p, dark, FG_TONE_INK, dark ? "#f2f2f7" : "#1d1d1f"), fg_palette_or(p, dark, FG_TONE_MUTED, dark ? "#98989f" : "#6e6e73"), fg_palette_or(p, dark, FG_TONE_ACCENT, dark ? "#0a84ff" : "#007aff"),
+        p != &fg_palettes[0] && dark ? "mix(@nt_side, @nt_ink, 0.07)" : dark ? "#3a3a3d" : "#ffffff", dark ? "0.30" : "0.16");
     g_autoptr(GError) error = NULL;
     if (!gtk_css_provider_load_from_data(provider, text, -1, &error)) g_warning("Notes style: %s", error->message);
     g_object_set(gtk_settings_get_default(), "gtk-application-prefer-dark-theme", dark, NULL);
@@ -171,7 +178,7 @@ static void load_style(void) {
 
 static void interface_changed(GSettings *s, const char *key, gpointer unused) {
     (void)s; (void)unused;
-    if (g_str_equal(key, "color-scheme")) load_style();
+    if (g_str_equal(key, "color-scheme") || g_str_equal(key, "gtk-theme")) load_style();
 }
 
 /* ---------------------------------------------------------------- dates */

@@ -199,6 +199,20 @@ static void read_settings(Manifest *m, GKeyFile *file) {
         g_autofree char *placeholder = g_key_file_get_locale_string(file, groups[n], "Placeholder", NULL, NULL);
         if (placeholder && *placeholder)
             g_variant_builder_add(&entry, "{sv}", "placeholder", g_variant_new_string(placeholder));
+        /* List=true: a text value that is a list of words, edited one per row. Check= holds arguments for the
+         * plugin's own program, which Settings runs with what was typed before adding it. */
+        if (g_str_equal(type, "text") && g_key_file_get_boolean(file, groups[n], "List", NULL)) {
+            g_variant_builder_add(&entry, "{sv}", "list", g_variant_new_boolean(TRUE));
+            g_autofree char *check = g_key_file_get_string(file, groups[n], "Check", NULL);
+            g_auto(GStrv) extra = NULL;
+            if (check && *check && m->argv && g_shell_parse_argv(check, NULL, &extra, NULL)) {
+                GVariantBuilder command;
+                g_variant_builder_init(&command, G_VARIANT_TYPE("as"));
+                for (guint a = 0; m->argv[a]; a++) g_variant_builder_add(&command, "s", m->argv[a]);
+                for (guint a = 0; extra[a]; a++) g_variant_builder_add(&command, "s", extra[a]);
+                g_variant_builder_add(&entry, "{sv}", "check", g_variant_builder_end(&command));
+            }
+        }
         g_variant_builder_add_value(&list, g_variant_builder_end(&entry));
     }
     g_strfreev(groups);

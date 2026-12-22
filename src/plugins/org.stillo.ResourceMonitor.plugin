@@ -30,6 +30,18 @@ Type=boolean
 Name=Swap
 Default=false
 
+[Setting show-gpu]
+Type=boolean
+Name=Graphics card
+Description=How busy the graphics card is. Shown for NVIDIA, AMD and Intel graphics.
+Default=true
+
+[Setting show-gpu-memory]
+Type=boolean
+Name=Graphics memory
+Description=How much of the graphics card's own memory is in use. NVIDIA and AMD cards report it.
+Default=false
+
 [Setting show-upload]
 Type=boolean
 Name=Upload speed

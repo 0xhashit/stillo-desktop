@@ -10,8 +10,11 @@ Provides=desktop-widgets
 
 [Setting feeds]
 Type=text
+List=true
 Name=Feeds
-Description=Addresses of RSS or Atom feeds, separated by spaces.
+Description=Enter a website, such as orf.at, or the address of an RSS or Atom feed.
+Placeholder=Website or feed address
+Check=--find-feed
 Default=https://feeds.bbci.co.uk/news/world/rss.xml
 
 [Setting count]

@@ -1,5 +1,6 @@
 #ifndef STILLO_WAYLAND_MOTION_H
 #define STILLO_WAYLAND_MOTION_H
+#include "../core/palette.h"
 #include "internal.h"
 
 /* How the compositor-drawn overview cards look: the color scheme, and whether the GNOME high-contrast
@@ -12,10 +13,14 @@ typedef enum {
 } FgWlStyle;
 typedef struct _cairo_surface cairo_surface_t;
 /* The dim veil over the blurred wallpaper and the plain backdrop without one (premultiplied RGBA). */
+/* The color theme in use, and whether the desktop is light. */
+const FgPalette *fg_wl_colors(bool *light);
 void fg_wl_style_backdrop(FgWlStyle style, float veil[4], float fallback[4], bool *blur);
-/* An app icon and window title in a pill under a preview. Sizes are logical; scale is the output's. */
+/* An app icon and window title in a pill under a preview. Sizes are logical; scale is the output's. The title
+ * and icon sizes decide the pill's height, which fg_wl_label_height tells before it is painted. */
+int fg_wl_label_height(int title, int icon);
 void fg_wl_label_paint(struct wlr_scene_buffer *, double scale, const char *label, const char *app_id, bool marked,
-                       bool minimized, int max_width, FgWlStyle style, int *width, int *height);
+                       bool minimized, int max_width, int title, int icon, FgWlStyle style, int *width, int *height);
 /* The accent ring around a marked preview, gap pixels outside it; outset is how far the ring reaches. */
 void fg_wl_ring_paint(struct wlr_scene_buffer *, int width, int height, double scale, int radius, int gap,
                       FgWlStyle style);

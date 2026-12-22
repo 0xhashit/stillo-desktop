@@ -69,6 +69,7 @@ static void arrange(struct Desktop *d) {
 
 void fg_wl_layout_changed(struct Desktop *d) {
     fg_wl_motion_cancel_all(d);
+    fg_wl_aside_return_all(d);
     fg_wl_overview_end(d, NULL);
     fg_wl_lock_arrange(d);
     arrange(d);

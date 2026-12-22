@@ -66,7 +66,7 @@ void fg_error(const char *message);
 void fg_rebuild(void);
 void fg_refresh_later(void);
 void fg_network_page(GtkWidget *body, Page page);
-void fg_devices_page(GtkWidget *body, Page page);
+void fg_devices_page(GtkWidget *body, Page page, GSettings *desktop);
 void fg_power_page(GtkWidget *body, GSettings *desktop);
 void fg_phone_page(GtkWidget *body, GSettings *desktop);
 void fg_sound_page(GtkWidget *body);
@@ -124,10 +124,13 @@ gboolean fg_agent_available(void);
 void fg_multitasking_page(GtkWidget *body, GSettings *desktop);
 /* Settings > Multitasking: the Alt+Tab window switcher (switcher.c). */
 void fg_switcher_section(GtkWidget *body);
+/* Settings > Multitasking: the captions under the overview's previews (overview.c). */
+void fg_overview_section(GtkWidget *body, GSettings *desktop);
 void fg_accessibility_page(GtkWidget *body, GSettings *desktop);
 void fg_trackpad_page(GtkWidget *body, GSettings *desktop);
 void fg_dock_page(GtkWidget *body);
 void fg_font_rows(GtkWidget *group, GSettings *interface);
+void fg_color_themes(GtkWidget *card, GSettings *desktop, GSettings *interface);
 void fg_background_section(GtkWidget *body, GSettings *interface, gboolean indexing);
 void fg_default_apps_page(GtkWidget *body, gboolean indexing);
 void fg_apps_page(GtkWidget *body);

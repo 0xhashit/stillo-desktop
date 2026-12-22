@@ -99,15 +99,14 @@ static void rounded(cairo_t *cr, double x, double y, double w, double h, double 
     cairo_close_path(cr);
 }
 
-void status_battery_draw(GtkWidget *widget, cairo_t *cr, double x, double y, double scale) {
+static void draw_level(GtkWidget *widget, cairo_t *cr, double x, double y, double scale, double value,
+                       gboolean plugged, gboolean bolt, gboolean low) {
     GtkStyleContext *style = gtk_widget_get_style_context(widget);
     GdkRGBA fg, accent = {0.26, 0.52, 0.96, 1}, on_accent = {1, 1, 1, 1};
     gtk_style_context_get_color(style, gtk_style_context_get_state(style), &fg);
     gtk_style_context_lookup_color(style, "stillo_accent", &accent);
     gtk_style_context_lookup_color(style, "stillo_on_accent", &on_accent);
-    double level = CLAMP(percent, 0, 100) / 100.0;
-    gboolean charging = status_battery_charging() || state == STATE_FULL;
-    gboolean low = on_battery() && percent <= 10.5;
+    double level = CLAMP(value, 0, 100) / 100.0;
 
     cairo_save(cr);
     cairo_translate(cr, x, y);
@@ -122,12 +121,12 @@ void status_battery_draw(GtkWidget *widget, cairo_t *cr, double x, double y, dou
     double inner = 18.8 * level;
     if (inner > 0.3) {
         rounded(cr, 2.1, 2.1, MAX(inner, 1.8), 7.9, 1.6);
-        if (charging) cairo_set_source_rgba(cr, accent.red, accent.green, accent.blue, 1);
+        if (plugged) cairo_set_source_rgba(cr, accent.red, accent.green, accent.blue, 1);
         else if (low) cairo_set_source_rgba(cr, 0.91, 0.36, 0.33, 1);
         else cairo_set_source_rgba(cr, fg.red, fg.green, fg.blue, fg.alpha * 0.92);
         cairo_fill(cr);
     }
-    if (status_battery_charging()) {
+    if (bolt) {
         /* A bolt over the middle, outlined so it stays readable over the fill and the empty part alike. */
         cairo_move_to(cr, 12.9, 1.2);
         cairo_line_to(cr, 7.6, 6.9);
@@ -144,6 +143,29 @@ void status_battery_draw(GtkWidget *widget, cairo_t *cr, double x, double y, dou
         cairo_fill(cr);
     }
     cairo_restore(cr);
+}
+
+void status_battery_draw(GtkWidget *widget, cairo_t *cr, double x, double y, double scale) {
+    draw_level(widget, cr, x, y, scale, percent, status_battery_charging() || state == STATE_FULL,
+               status_battery_charging(), on_battery() && percent <= 10.5);
+}
+
+static gboolean level_draw(GtkWidget *widget, cairo_t *cr, gpointer data) {
+    int level = GPOINTER_TO_INT(data);
+    gboolean plugged = level < 0;
+    if (plugged) level = -level - 1;
+    double h = gtk_widget_get_allocated_height(widget), w = gtk_widget_get_allocated_width(widget);
+    draw_level(widget, cr, floor((w - 25) / 2), floor((h - 12) / 2), 1, level, plugged, plugged && level < 100,
+               !plugged && level <= 10);
+    return TRUE;
+}
+
+GtkWidget *status_battery_level_new(int level, gboolean plugged) {
+    GtkWidget *area = gtk_drawing_area_new();
+    gtk_widget_set_size_request(area, 26, 16);
+    gtk_widget_set_valign(area, GTK_ALIGN_CENTER);
+    g_signal_connect(area, "draw", G_CALLBACK(level_draw), GINT_TO_POINTER(plugged ? -level - 1 : level));
+    return area;
 }
 
 static gboolean glyph_draw(GtkWidget *widget, cairo_t *cr, gpointer data) {

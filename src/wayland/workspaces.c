@@ -89,7 +89,7 @@ void fg_wl_switch_workspace(struct Desktop *d, unsigned target) {
         d->focused = NULL;
         fg_wl_activate(left, false);
     }
-    if (remembered && remembered->mapped && !remembered->minimized && fg_wl_on_workspace(remembered))
+    if (remembered && fg_wl_shown(remembered) && fg_wl_on_workspace(remembered))
         fg_wl_focus(d, remembered);
     else fg_wl_refocus(d);
 }
@@ -99,6 +99,10 @@ void fg_wl_move_to_workspace(struct Window *w, unsigned target) {
     target = fg_workspace_clamp(&d->ws, target);
     if (!managed(w) || w->pip || target == FG_WORKSPACE_ALL || target == w->workspace) return;
     fg_wl_motion_cancel(w);
+    if (w->aside) {
+        fg_wl_aside_forget(w);
+        wlr_scene_node_set_enabled(&w->tree->node, fg_wl_shown(w));
+    }
     if (d->drag == w) d->drag = NULL;
     fg_workspace_forget(&d->ws, w);
     w->workspace = target;
@@ -151,9 +155,6 @@ unsigned fg_wl_shared_edges(struct Desktop *d, double x, double y) {
 
 /* An outline and a light wash beneath the dragged window show where it will land. */
 void fg_wl_snap_preview(struct Desktop *d, FgZone zone, double x, double y, struct Window *above) {
-    /* The theme accent #0a84ff, premultiplied. */
-    static const float edge[] = {0.039f * 0.9f, 0.518f * 0.9f, 1.0f * 0.9f, 0.9f};
-    static const float wash[] = {0.039f * 0.18f, 0.518f * 0.18f, 1.0f * 0.18f, 0.18f};
     if (!d->snap_preview) return;
     if (zone == FG_ZONE_NONE || !above) {
         d->preview_zone = FG_ZONE_NONE;
@@ -166,6 +167,16 @@ void fg_wl_snap_preview(struct Desktop *d, FgZone zone, double x, double y, stru
     d->preview_zone = zone;
     struct wlr_scene_node *child, *next;
     wl_list_for_each_safe(child, next, &d->snap_preview->children, link) wlr_scene_node_destroy(child);
+    /* The theme accent, premultiplied. */
+    bool light;
+    const FgPalette *colors = fg_wl_colors(&light);
+    double accent[3];
+    fg_rgb_parts(fg_palette_rgb(colors, !light, FG_TONE_ACCENT), accent);
+    float edge[4] = {[3] = 0.9f}, wash[4] = {[3] = 0.18f};
+    for (int i = 0; i < 3; i++) {
+        edge[i] = (float)accent[i] * edge[3];
+        wash[i] = (float)accent[i] * wash[3];
+    }
     int w = MAX(12, r.width - 12), h = MAX(12, r.height - 12), t = 4;
     wlr_scene_rect_create(d->snap_preview, w, h, wash);
     struct wlr_scene_rect *lines[] = {

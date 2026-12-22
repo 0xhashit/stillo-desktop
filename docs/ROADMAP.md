@@ -14,8 +14,8 @@ See the [build and qualification steps](../packaging/debian/README.md).
 Tested in the project VM and nested labs on native Wayland and native Xorg (Xwayland for X11 apps):
 
 - **Windows and workspaces:** snapping (halves and thirds), 1 to 9 workspaces, the Super overview with
-  drag to a workspace or screen, the Alt+Tab switcher, picture in picture, title bars for frameless apps, app
-  profiles, trackpad gestures, game mouse capture (pointer constraints), screen sharing for browsers.
+  drag to a workspace or screen, the Alt+Tab switcher, picture in picture, show desktop (every
+  display or just one), hot corners, title bars for frameless apps, app profiles, trackpad gestures, game mouse capture (pointer constraints), screen sharing for browsers.
 - **Shell:** top bar with Quick Settings, the notification center and calendar events; dock; app library and search;
   desktop widgets; dynamic wallpapers; lock screen; optional greetd login screen; session recovery.
 - **Settings:** one window for network, Bluetooth, sound, displays, keyboard and shortcuts, trackpad, users,

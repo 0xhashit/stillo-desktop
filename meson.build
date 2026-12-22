@@ -18,7 +18,7 @@ core_deps = [
 fs = import('fs')
 subdir('data/platform')
 subdir('src/wayland')
-executable('stillo-core', ['src/core/main.c', 'src/core/layout.c', 'src/core/bindings.c', 'src/core/session.c', 'src/core/pip.c', 'src/core/window-menu.c', 'src/core/gesture.c', 'src/core/double-tap.c', 'src/core/migrate.c', 'src/core/browser-guard.c', 'src/core/gpu-quirk.c', 'src/core/profile-style.c', 'src/core/switcher.c', 'src/core/switcher-paint.c', 'src/x11/x11.c', 'src/x11/switcher.c', 'src/x11/motion.c', 'src/x11/decor.c', 'src/x11/gestures.c', 'src/x11/xkb-options.c'] + fg_wayland_sources,
+executable('stillo-core', ['src/core/main.c', 'src/core/layout.c', 'src/core/hot-corners.c', 'src/core/bindings.c', 'src/core/session.c', 'src/core/pip.c', 'src/core/window-menu.c', 'src/core/gesture.c', 'src/core/double-tap.c', 'src/core/migrate.c', 'src/core/browser-guard.c', 'src/core/gpu-quirk.c', 'src/core/profile-style.c', 'src/core/switcher.c', 'src/core/switcher-paint.c', 'src/x11/x11.c', 'src/x11/switcher.c', 'src/x11/motion.c', 'src/x11/decor.c', 'src/x11/gestures.c', 'src/x11/xkb-options.c', 'src/x11/banners.c', 'src/x11/corners.c'] + fg_wayland_sources,
            dependencies: core_deps, c_args: ['-DWLR_USE_UNSTABLE',
              '-DSTILLO_CONFIG_DIR="' + (get_option('prefix') / get_option('datadir') / 'stillo/xdg') + '"',
              '-DSTILLO_DCONF_PROFILE="' + (get_option('prefix') / get_option('datadir') / 'stillo/dconf-profile') + '"',
@@ -137,6 +137,10 @@ endforeach
 layout_test = executable('test-layout', 'tests/layout.c', 'src/core/layout.c',
                          include_directories: include_directories('src/core'), build_by_default: false)
 test('snap zones, seams and workspaces', layout_test)
+hot_corners_test = executable('test-hot-corners', 'tests/hot-corners.c', 'src/core/hot-corners.c', 'src/core/layout.c', 'src/core/bindings.c',
+                              dependencies: [dependency('gio-2.0'), dependency('xkbcommon')],
+                              include_directories: include_directories('src/core'), build_by_default: false)
+test('hot corners and windows moving aside', hot_corners_test)
 pip_test = executable('test-pip', 'tests/pip.c', 'src/core/pip.c', dependencies: dependency('glib-2.0'),
                       include_directories: include_directories('src/core'), build_by_default: false)
 test('picture in picture size, corners and browser players', pip_test)
@@ -179,4 +183,6 @@ test('plugins written for Fagran answer under their old names', find_program('db
 plugin_header_test = executable('test-plugin-header', 'tests/plugin-header.c', dependencies: dependency('gio-2.0'),
                                 c_args: ['-Wall', '-Wextra'], build_by_default: false)
 test('C plugins read their settings through stillo-plugin.h', plugin_header_test)
+test('color themes match, read well and default to Stillo on Arch', find_program('python3'),
+     args: ['-I', files('tests/palettes.py'), meson.project_source_root()])
 test('distribution detection and APT integration', find_program('python3'), args: ['-I', files('tests/distributions.py')])

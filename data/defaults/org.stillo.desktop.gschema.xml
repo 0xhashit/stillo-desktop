@@ -2,6 +2,9 @@
   <enum id="org.stillo.SnapRegion"><value nick="off" value="0"/><value nick="upper-corners" value="1"/><value nick="side-edges" value="2"/></enum>
   <enum id="org.stillo.SnapZone"><value nick="none" value="0"/><value nick="left-half" value="1"/><value nick="right-half" value="2"/><value nick="maximize" value="3"/><value nick="top-half" value="4"/><value nick="bottom-half" value="5"/><value nick="top-left" value="6"/><value nick="top-right" value="7"/><value nick="bottom-left" value="8"/><value nick="bottom-right" value="9"/><value nick="left-third" value="10"/><value nick="center-third" value="11"/><value nick="right-third" value="12"/><value nick="left-two-thirds" value="13"/><value nick="right-two-thirds" value="14"/></enum>
   <schema id="org.stillo.desktop" path="/org/stillo/desktop/">
+    <key name="color-theme" type="s"><default>'stillo'</default>
+      <summary>The colors of the desktop and its apps</summary>
+      <description>stillo, graphite, slate, indigo, rose, sand or ubuntu (src/core/palette.h). Each has a light and a dark version, chosen by org.gnome.desktop.interface color-scheme.</description></key>
     <key name="snap-region" enum="org.stillo.SnapRegion"><default>'side-edges'</default></key>
     <key name="snap-distance" type="i"><range min="4" max="96"/><default>18</default></key>
     <key name="snap-edge-left" enum="org.stillo.SnapZone"><default>'left-half'</default></key>
@@ -96,6 +99,28 @@
     <key name="notification-sound" type="b"><default>false</default>
       <summary>Play a sound when a notification arrives</summary>
       <description>Only for apps whose own sound setting is on, and not while Do Not Disturb holds pop-ups.</description></key>
+    <key name="notification-hover" type="s">
+      <choices><choice value="dismiss"/><choice value="none"/></choices>
+      <default>'dismiss'</default><summary>What a banner does when the pointer rests on it</summary>
+      <description>dismiss: it closes after about a second, as if right-clicked, unless it is clicked. none: it times out as usual. Read by both window managers.</description></key>
+    <key name="overview-title-size" type="i"><range min="11" max="32"/><default>13</default>
+      <summary>Size of the window titles in the overview, in pixels</summary></key>
+    <key name="overview-icon-size" type="i"><range min="16" max="96"/><default>18</default>
+      <summary>Size of the app icons beside the window titles in the overview, in pixels</summary></key>
+    <key name="hot-corner-top-left" type="s"><default>'none'</default>
+      <summary>What happens when the pointer rests in the top left corner of a display</summary>
+      <description>The name of an action in org.stillo.desktop.keybindings, such as show-desktop, or none. Corners where another display continues do nothing.</description></key>
+    <key name="hot-corner-top-right" type="s"><default>'none'</default>
+      <summary>What happens when the pointer rests in the top right corner of a display</summary>
+      <description>The name of an action in org.stillo.desktop.keybindings, such as show-desktop, or none. Corners where another display continues do nothing.</description></key>
+    <key name="hot-corner-bottom-left" type="s"><default>'none'</default>
+      <summary>What happens when the pointer rests in the bottom left corner of a display</summary>
+      <description>The name of an action in org.stillo.desktop.keybindings, such as show-desktop, or none. Corners where another display continues do nothing.</description></key>
+    <key name="hot-corner-bottom-right" type="s"><default>'none'</default>
+      <summary>What happens when the pointer rests in the bottom right corner of a display</summary>
+      <description>The name of an action in org.stillo.desktop.keybindings, such as show-desktop, or none. Corners where another display continues do nothing.</description></key>
+    <key name="hot-corner-delay" type="i"><range min="0" max="2000"/><default>150</default>
+      <summary>Milliseconds the pointer rests in a hot corner before it acts</summary></key>
     <key name="notification-center-width" type="i"><range min="340" max="720"/><default>400</default>
       <summary>Width of the notification center under the clock</summary>
       <description>Also changed by dragging a side edge of the open notification center.</description></key>
@@ -119,6 +144,11 @@
       <description>The shell sends a notification when the battery drops to battery-low-level while on battery, and an urgent one at 10% and 5%.</description></key>
     <key name="battery-low-level" type="i"><range min="5" max="50"/><default>20</default>
       <summary>Battery percentage of the first low-battery warning</summary></key>
+    <key name="device-battery-warning" type="b"><default>true</default>
+      <summary>Warn when a Bluetooth device's battery runs low</summary>
+      <description>The shell sends a notification when a connected device drops to device-battery-level, and again at 10%. Settings &gt; Bluetooth switches it.</description></key>
+    <key name="device-battery-level" type="i"><range min="5" max="50"/><default>20</default>
+      <summary>Battery percentage of a Bluetooth device's first low-battery warning</summary></key>
     <key name="preferred-display" type="s"><summary>Connector of the display preferred for the top bar, dock and new windows</summary><description>Written by Stillo Displays from the saved profile. Empty selects automatically.</description><default>''</default></key>
   </schema>
   <enum id="org.stillo.DynamicMode"><value nick="time" value="0"/><value nick="appearance" value="1"/></enum>
@@ -234,6 +264,8 @@
     <key name="maximize" type="as"><default>['&lt;Super&gt;Up']</default></key>
     <key name="restore" type="as"><default>['&lt;Super&gt;Down']</default></key>
     <key name="picture-in-picture" type="as"><default>['&lt;Super&gt;p']</default><summary>Picture in picture</summary><description>Shrinks the focused window into a corner, above other windows and on every workspace, or brings it back.</description></key>
+    <key name="show-desktop" type="as"><default>['&lt;Super&gt;d']</default><summary>Show the desktop</summary><description>Slides every window aside so the desktop and its widgets show. Pressed again, it brings them back.</description></key>
+    <key name="show-desktop-display" type="as"><default>['&lt;Super&gt;&lt;Shift&gt;d']</default><summary>Show the desktop on the current display</summary><description>As show-desktop, for the windows on the display the pointer is on.</description></key>
     <key name="tile-top-left" type="as"><default>@as []</default></key>
     <key name="tile-top-right" type="as"><default>@as []</default></key>
     <key name="tile-bottom-left" type="as"><default>@as []</default></key>

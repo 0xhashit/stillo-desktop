@@ -7,6 +7,7 @@
  * Fullscreen windows have no bar. A plain click on the bar leaves a snapped window in place; dragging
  * moves it, a double click maximizes or restores, and the buttons minimize, maximize and close.
  * Such a window also gets resize edges: a band just outside its frame, plus its outermost pixels. */
+#include "motion.h"
 #include "internal.h"
 #include <glib.h>
 #include <linux/input-event-codes.h>
@@ -26,7 +27,8 @@ struct Decor {
     /* What the bar shows now, to repaint only on a change. */
     int width;
     double scale;
-    bool active, maximized, rounded;
+    bool active, maximized, rounded, light;
+    const FgPalette *colors;
     FgDecorButton painted_hover, painted_pressed;
     char *title;
 };
@@ -121,12 +123,16 @@ static void paint(struct Decor *c) {
     bool rounded = !w->fixed && !w->pip;
     const char *title = w->xdg ? w->xdg->title : w->x11->title;
     if (!title) title = "";
-    if (c->width == width && c->scale == scale && c->active == active && c->maximized == maximized &&
+    bool light;
+    const FgPalette *colors = fg_wl_colors(&light);
+    if (c->light == light && c->colors == colors && c->width == width && c->scale == scale && c->active == active && c->maximized == maximized &&
         c->rounded == rounded && c->painted_hover == c->hover && c->painted_pressed == c->pressed && c->title &&
         strcmp(c->title, title) == 0)
         return;
     fg_wl_titlebar_paint(c->bar, width, scale, title, active, maximized, rounded, c->hover, c->pressed);
     c->width = width;
+    c->light = light;
+    c->colors = colors;
     c->scale = scale;
     c->active = active;
     c->maximized = maximized;
@@ -135,6 +141,20 @@ static void paint(struct Decor *c) {
     c->painted_pressed = c->pressed;
     g_free(c->title);
     c->title = g_strdup(title);
+}
+
+/* Repaints the bars when the color theme or the light and dark appearance changed; cheap otherwise. */
+void fg_wl_decor_recolor(void) {
+    static const FgPalette *painted;
+    static bool painted_light;
+    if (wl_list_empty(&all)) return;
+    bool light;
+    const FgPalette *colors = fg_wl_colors(&light);
+    if (colors == painted && light == painted_light) return;
+    painted = colors;
+    painted_light = light;
+    struct Decor *c;
+    wl_list_for_each(c, &all, link) paint(c);
 }
 
 void fg_wl_decor_refresh(struct Window *w) {
@@ -257,7 +277,7 @@ static struct Window *edge_under_pointer(struct Desktop *d, uint32_t *edges) {
     struct Window *w;
     wl_list_for_each(w, &d->views, link) {
         int lx, ly;
-        if (!w->mapped || w->minimized || !wlr_scene_node_coords(&w->tree->node, &lx, &ly)) continue;
+        if (!fg_wl_shown(w) || !wlr_scene_node_coords(&w->tree->node, &lx, &ly)) continue;
         FgRect r = fg_wl_geometry(w);
         bool inside = x >= r.x && x < r.x + r.width && y >= r.y && y < r.y + r.height;
         bool near = x >= r.x - EDGE_OUTSIDE && x < r.x + r.width + EDGE_OUTSIDE &&

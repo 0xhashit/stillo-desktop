@@ -29,6 +29,7 @@ struct FgDock {
     int mode;
     gboolean covered;   /* a window overlaps the dock (smart hide), from org.stillo.Shell.DockOverlap */
     int bar_extent;     /* the bar's thickness at rest, without magnification */
+    int full_extent;    /* the window's thickness: the bar, room for magnified icons and the edge strip */
     /* Magnification: icons near the pointer grow, falling off over about two neighbours. */
     gboolean magnify;
     int magnify_size;
@@ -1620,13 +1621,14 @@ static void build(FgDock *dock) {
     int rest = 0;
     if (vertical) gtk_widget_get_preferred_width(dock->frame, NULL, &rest);
     else gtk_widget_get_preferred_height(dock->frame, NULL, &rest);
-    dock->bar_extent = rest;
+    dock->bar_extent = dock->full_extent = rest;
     int headroom = 0;
     if (dock->plate && dock->magnify && dock->magnify_size > dock->icon_size)
         headroom = dock->magnify_size - dock->icon_size + 6;
     if (dock->plate && dock->bounce) headroom = MAX(headroom, hop_height(dock) + 4);
     if (dock->auto_hide || headroom) {
         int thickness = rest + headroom + (dock->auto_hide ? HOT_STRIP : 0);
+        dock->full_extent = thickness;
         gtk_widget_set_size_request(outer, vertical ? thickness : -1, vertical ? -1 : thickness);
     }
     g_signal_connect_swapped(dock->window, "realize", G_CALLBACK(update_input), dock);
@@ -1838,6 +1840,19 @@ int fg_dock_bottom_space(GdkMonitor *monitor) {
         return dock->bar_extent + EDGE_GAP;
     }
     return 0;
+}
+
+GtkBorder fg_dock_overview_room(GdkMonitor *monitor) {
+    GtkBorder room = {0};
+    for (guint i = 0; docks && i < docks->len; i++) {
+        FgDock *dock = g_ptr_array_index(docks, i);
+        if (dock->monitor != monitor || !dock->window || !gtk_widget_get_visible(dock->window)) continue;
+        int extent = dock->full_extent + (dock->auto_hide ? 0 : EDGE_GAP);
+        if (dock->edge == EDGE_LEFT) room.left = extent;
+        else if (dock->edge == EDGE_RIGHT) room.right = extent;
+        else room.bottom = extent;
+    }
+    return room;
 }
 
 void fg_dock_set_light(FgDock *dock, gboolean light) {

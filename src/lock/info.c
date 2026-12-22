@@ -253,7 +253,7 @@ static GPtrArray *notes; /* of FgNote */
 
 static void note_free(gpointer data) {
     FgNote *n = data;
-    g_free(n->app); g_free(n->summary); g_free(n->body);
+    g_free(n->app); g_free(n->summary); g_free(n->body); g_free(n->icon); g_free(n->entry);
     g_free(n);
 }
 
@@ -292,6 +292,10 @@ static GDBusMessage *monitor_filter(GDBusConnection *bus, GDBusMessage *message,
             n->app = g_strdup(*app ? app : "Notification");
             n->summary = plain(summary);
             n->body = plain(text);
+            n->icon = g_strdup(icon);
+            const char *entry = NULL;
+            g_variant_lookup(hints, "desktop-entry", "&s", &entry);
+            n->entry = g_strdup(entry ? entry : "");
             n->time = g_get_real_time();
             g_idle_add(add_note, n);
         }

@@ -69,8 +69,17 @@ static const Palette palettes[] = {
                                     {0, 0, 0}, 4., 2., false},
 };
 
+/* The style with the accent of the chosen color theme; high contrast keeps its own mark. */
 static const Palette *palette(FgWlStyle style) {
-    return &palettes[(unsigned)style < G_N_ELEMENTS(palettes) ? style : FG_WL_STYLE_DARK];
+    static Palette tinted[G_N_ELEMENTS(palettes)];
+    if ((unsigned)style >= G_N_ELEMENTS(palettes)) style = FG_WL_STYLE_DARK;
+    if (style != FG_WL_STYLE_DARK && style != FG_WL_STYLE_LIGHT) return &palettes[style];
+    bool light;
+    const FgPalette *colors = fg_wl_colors(&light);
+    tinted[style] = palettes[style];
+    fg_rgb_parts(fg_palette_rgb(colors, style == FG_WL_STYLE_DARK, FG_TONE_ACCENT), tinted[style].accent);
+    fg_rgb_parts(fg_palette_rgb(colors, style == FG_WL_STYLE_DARK, FG_TONE_ON_ACCENT), tinted[style].on_accent);
+    return &tinted[style];
 }
 
 void fg_wl_style_backdrop(FgWlStyle style, float veil[4], float fallback[4], bool *blur) {
@@ -223,29 +232,28 @@ static char *find_icon_file(const char *name) {
     g_ptr_array_add(bases, g_build_filename(g_get_user_data_dir(), "icons", NULL));
     for (const char *const *d = g_get_system_data_dirs(); *d; ++d)
         g_ptr_array_add(bases, g_build_filename(*d, "icons", NULL));
+    /* Apps first; the generic icon for unknown programs is a mimetype icon. */
+    static const char *const contexts[] = {"apps", "mimetypes"};
     char *found = NULL;
-    for (gsize t = 0; !found && t < G_N_ELEMENTS(themes); ++t) {
-        for (guint b = 0; !found && b < bases->len; ++b) {
-            for (gsize z = 0; !found && z < G_N_ELEMENTS(sizes); ++z) {
-                for (gsize e = 0; !found && e < G_N_ELEMENTS(exts); ++e) {
-                    g_autofree char *file = g_strconcat(name, exts[e], NULL);
-                    char *path = g_build_filename(bases->pdata[b], themes[t], sizes[z], "apps", file, NULL);
-                    if (g_file_test(path, G_FILE_TEST_IS_REGULAR))
-                        found = path;
-                    else
+    for (gsize c = 0; !found && c < G_N_ELEMENTS(contexts); ++c)
+        for (gsize t = 0; !found && t < G_N_ELEMENTS(themes); ++t)
+            for (guint b = 0; !found && b < bases->len; ++b)
+                for (gsize z = 0; !found && z < G_N_ELEMENTS(sizes); ++z)
+                    for (gsize e = 0; !found && e < G_N_ELEMENTS(exts); ++e) {
+                        g_autofree char *file = g_strconcat(name, exts[e], NULL);
+                        char *path = g_build_filename(bases->pdata[b], themes[t], sizes[z], contexts[c], file, NULL);
+                        if (g_file_test(path, G_FILE_TEST_IS_REGULAR)) {
+                            found = path;
+                            continue;
+                        }
                         g_free(path);
-                    if (!found) {
                         /* Papirus and some others put the size after the context. */
-                        path = g_build_filename(bases->pdata[b], themes[t], "apps", sizes[z], file, NULL);
+                        path = g_build_filename(bases->pdata[b], themes[t], contexts[c], sizes[z], file, NULL);
                         if (g_file_test(path, G_FILE_TEST_IS_REGULAR))
                             found = path;
                         else
                             g_free(path);
                     }
-                }
-            }
-        }
-    }
     g_ptr_array_unref(bases);
     for (gsize e = 0; !found && e < G_N_ELEMENTS(exts); ++e) {
         g_autofree char *file = g_strconcat(name, exts[e], NULL);
@@ -345,10 +353,16 @@ static cairo_surface_t *app_icon(const char *app_id, int pixels) {
 
 /* ---- Overview pieces ---- */
 
+int fg_wl_label_height(int title, int icon) {
+    return MAX(icon + 10, (title * 3 + 1) / 2 + 8);
+}
+
 void fg_wl_label_paint(struct wlr_scene_buffer *node, double scale, const char *label, const char *app_id,
-                       bool marked, bool minimized, int max_width, FgWlStyle style, int *width, int *height) {
+                       bool marked, bool minimized, int max_width, int title, int icon_size, FgWlStyle style,
+                       int *width, int *height) {
     const Palette *p = palette(style);
-    enum { HEIGHT = 28, ICON = 18, PAD = 10, GAP = 7 };
+    const int HEIGHT = fg_wl_label_height(title, icon_size), ICON = icon_size, SMALL = title - 1;
+    const int PAD = HEIGHT * 10 / 28, GAP = MAX(7, title / 2), INSET = MIN(PAD - 2, (HEIGHT - ICON) / 2 + 3);
     *height = HEIGHT;
     max_width = MAX(HEIGHT, max_width);
     cairo_surface_t *measure = canvas(1, 1);
@@ -359,21 +373,21 @@ void fg_wl_label_paint(struct wlr_scene_buffer *node, double scale, const char *
     int suffix_w = 0, text_w = 0;
     PangoLayout *note = NULL;
     if (suffix) {
-        note = text_layout(probe, suffix, 12, PANGO_WEIGHT_NORMAL, -1);
+        note = text_layout(probe, suffix, SMALL, PANGO_WEIGHT_NORMAL, -1);
         pango_layout_get_pixel_size(note, &suffix_w, NULL);
         g_object_unref(note);
         suffix_w += GAP;
     }
-    int room = max_width - 2 * PAD - ICON - GAP - suffix_w;
-    if (room < 24)
-        suffix_w = 0, suffix = NULL, room = max_width - 2 * PAD - ICON - GAP;
-    PangoLayout *probe_layout = text_layout(probe, label, 13, PANGO_WEIGHT_MEDIUM, MAX(1, room));
+    int room = max_width - INSET - PAD - ICON - GAP - suffix_w;
+    if (room < 2 * title)
+        suffix_w = 0, suffix = NULL, room = max_width - INSET - PAD - ICON - GAP;
+    PangoLayout *probe_layout = text_layout(probe, label, title, PANGO_WEIGHT_MEDIUM, MAX(1, room));
     pango_layout_get_pixel_size(probe_layout, &text_w, NULL);
     g_object_unref(probe_layout);
     cairo_destroy(probe);
     cairo_surface_destroy(measure);
-    bool icon_only = room < 16;
-    int w = icon_only ? HEIGHT : MIN(max_width, 2 * PAD + ICON + GAP + text_w + suffix_w);
+    bool icon_only = room < title + 3;
+    int w = icon_only ? HEIGHT : MIN(max_width, INSET + PAD + ICON + GAP + text_w + suffix_w);
     *width = w;
     cairo_surface_t *surface = canvas((int)ceil(w * scale), (int)ceil(HEIGHT * scale));
     if (!surface)
@@ -388,7 +402,7 @@ void fg_wl_label_paint(struct wlr_scene_buffer *node, double scale, const char *
     cairo_stroke(cr);
     int icon_px = (int)ceil(ICON * scale);
     cairo_surface_t *icon = app_icon(app_id, icon_px);
-    double ix = icon_only ? (HEIGHT - ICON) / 2. : PAD - 2;
+    double ix = icon_only ? (HEIGHT - ICON) / 2. : INSET;
     if (icon) {
         cairo_save(cr);
         cairo_translate(cr, ix, (HEIGHT - ICON) / 2.);
@@ -402,7 +416,7 @@ void fg_wl_label_paint(struct wlr_scene_buffer *node, double scale, const char *
         cairo_save(cr);
         cairo_scale(cr, 1. / scale, 1. / scale);
         double x = (ix + ICON + GAP) * scale;
-        PangoLayout *layout = text_layout(cr, label, 13 * scale, PANGO_WEIGHT_MEDIUM, (int)(MAX(1, room) * scale));
+        PangoLayout *layout = text_layout(cr, label, title * scale, PANGO_WEIGHT_MEDIUM, (int)(MAX(1, room) * scale));
         int lw, lh;
         pango_layout_get_pixel_size(layout, &lw, &lh);
         const double *ink = marked ? p->on_accent : p->pill_text;
@@ -411,7 +425,7 @@ void fg_wl_label_paint(struct wlr_scene_buffer *node, double scale, const char *
         pango_cairo_show_layout(cr, layout);
         g_object_unref(layout);
         if (suffix) {
-            PangoLayout *extra = text_layout(cr, suffix, 12 * scale, PANGO_WEIGHT_NORMAL, -1);
+            PangoLayout *extra = text_layout(cr, suffix, SMALL * scale, PANGO_WEIGHT_NORMAL, -1);
             int ew, eh;
             pango_layout_get_pixel_size(extra, &ew, &eh);
             const double *muted = marked ? p->on_accent : p->pill_muted;
@@ -733,7 +747,7 @@ void fg_wl_add_paint(struct wlr_scene_buffer *node, int width, int height, doubl
 
 /* ---- Title bars for X11 apps without a frame of their own (decor.c); same look as the Xorg bars (src/x11/decor.c). ---- */
 
-static bool prefers_light(void) {
+static GSettings *interface_settings(void) {
     static GSettings *interface;
     static gboolean looked;
     if (!looked) {
@@ -744,8 +758,18 @@ static bool prefers_light(void) {
         if (schema && g_settings_schema_has_key(schema, "color-scheme"))
             interface = g_settings_new_full(schema, NULL, NULL);
     }
+    return interface;
+}
+
+static bool prefers_light(void) {
+    GSettings *interface = interface_settings();
     g_autofree char *scheme = interface ? g_settings_get_string(interface, "color-scheme") : NULL;
     return scheme && g_str_equal(scheme, "prefer-light");
+}
+
+const FgPalette *fg_wl_colors(bool *light) {
+    *light = prefers_light();
+    return fg_palette_current(interface_settings());
 }
 
 static void hex_rgb(cairo_t *cr, unsigned v, double alpha) {
@@ -795,10 +819,11 @@ void fg_wl_titlebar_paint(struct wlr_scene_buffer *node, int width, double scale
     cairo_surface_t *surface = canvas((int)ceil(width * scale), (int)ceil(h * scale));
     if (!surface)
         return;
-    bool light = prefers_light();
-    unsigned bar = light ? (active ? 0xececee : 0xf5f5f7) : (active ? 0x2c2c2e : 0x252527);
-    unsigned ink = light ? 0x1d1d1f : 0xf2f2f7, muted = light ? 0x6e6e73 : 0xa1a1a6;
-    unsigned line = light ? 0xc7c7cc : 0x48484a, accent = light ? 0x007aff : 0x0a84ff;
+    bool light;
+    const FgPalette *p = fg_wl_colors(&light);
+    unsigned bar = fg_palette_rgb(p, !light, active ? FG_TONE_SURFACE : light ? FG_TONE_BACKGROUND : FG_TONE_VIEW);
+    unsigned ink = fg_palette_rgb(p, !light, FG_TONE_INK), muted = fg_palette_rgb(p, !light, FG_TONE_MUTED);
+    unsigned line = fg_palette_rgb(p, !light, FG_TONE_BORDER), accent = fg_palette_rgb(p, !light, FG_TONE_ACCENT);
     cairo_t *cr = cairo_create(surface);
     cairo_scale(cr, scale, scale);
     /* Rounded on top when the window floats, so the bar continues the window's rounded corners. */
@@ -827,7 +852,7 @@ void fg_wl_titlebar_paint(struct wlr_scene_buffer *node, int width, double scale
             else hex_rgb(cr, ink, pressed == b ? 0.18 : 0.10);
             cairo_fill(cr);
         }
-        if (blue) cairo_set_source_rgb(cr, 1, 1, 1);
+        if (blue) hex_rgb(cr, fg_palette_rgb(p, !light, FG_TONE_ON_ACCENT), 1);
         else hex_rgb(cr, active ? ink : muted, 1);
         bar_glyph(cr, b, maximized, cx, cy);
     }

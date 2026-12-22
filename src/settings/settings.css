@@ -27,6 +27,8 @@
 .fg-bg-previews { padding: 18px 15px 12px; }
 button.fg-bg-choice { padding: 4px; border-radius: 12px; background: transparent; box-shadow: none; }
 button.fg-bg-choice:hover { background: alpha(@theme_fg_color, 0.06); }
+.fg-color-themes { padding: 0 11px 13px; }
+.fg-color-themes flowboxchild { padding: 0; background: transparent; outline: none; }
 .fg-bg-caption { color: alpha(@theme_fg_color, 0.72); font-size: 0.88em; }
 .fg-bg-grid { padding: 2px 11px 13px; }
 .fg-bg-grid flowboxchild { padding: 4px; border-radius: 13px; background: transparent; outline: none; }
@@ -122,7 +124,9 @@ button.fg-keys.fg-recording { background: alpha(@theme_selected_bg_color, 0.18);
 .fg-screen button { padding: 3px 9px; border-radius: 7px; font-size: 0.9em; background: alpha(#1c1c1e, 0.72);
   color: white; border: 1px solid alpha(white, 0.18); box-shadow: none; }
 .fg-screen button label { color: white; }
-.fg-screen button.fg-zone-off label { color: alpha(white, 0.55); }
+.fg-screen button.fg-zone-off > label { color: alpha(white, 0.55); }
+/* The menu a button opens inherits the screen's styles; its text keeps the theme's own color. */
+.fg-screen button menu label { color: inherit; }
 .fg-screen button:hover { background: alpha(#1c1c1e, 0.9); border-color: alpha(white, 0.45); }
 .fg-screen button:checked { background: @theme_selected_bg_color; border-color: @theme_selected_bg_color; }
 .fg-screen button.fg-zone-off { color: alpha(white, 0.55); }
@@ -147,7 +151,7 @@ button.fg-banner-choice:hover { background: alpha(@theme_fg_color, 0.08); }
 button.fg-banner-choice:checked { border-color: @theme_selected_bg_color; background: alpha(@theme_selected_bg_color, 0.10); }
 .fg-banner { background: #2c2c2e; border: 1px solid #48484a; border-radius: 11px; padding: 8px 10px; min-height: 30px; }
 .fg-banner-compact { border-radius: 7px; padding: 5px 8px; min-height: 18px; }
-.fg-banner-accent { border: 2px solid #0a84ff; border-radius: 10px; }
+.fg-banner-accent { border: 2px solid @theme_selected_bg_color; border-radius: 10px; }
 .fg-banner-minimal { border-radius: 14px; padding: 8px 14px; }
 .fg-banner-icon { background: linear-gradient(#5e9eff, #0a6cf0); border-radius: 6px; min-width: 22px; min-height: 22px; }
 .fg-banner-app { background: alpha(#f2f2f7, 0.32); border-radius: 2px; min-width: 28px; min-height: 3px; }
@@ -218,3 +222,6 @@ levelbar.fg-strength trough { border: none; background: transparent; padding: 0;
 .fg-power-percent { font-size: 22pt; font-weight: 600; font-feature-settings: 'tnum'; }
 .fg-power-state { color: alpha(@theme_fg_color, 0.62); }
 .fg-note-app-icon { margin: 0 2px; }
+
+/* Settings > Plugins: a list setting's line below the box, saying what was found or what is wrong. */
+.fg-list-message { padding: 0 15px 11px; font-size: 0.92em; }

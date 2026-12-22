@@ -13,7 +13,7 @@
 @define-color stillo_border @border@;
 @define-color stillo_accent @accent@;
 @define-color stillo_on_accent @on_accent@;
-/* Use the active palette for selections in Settings and other apps. */
+@named@/* Use the active palette for selections in Settings and other apps. */
 @define-color theme_selected_bg_color @stillo_accent;
 @define-color theme_selected_fg_color @stillo_on_accent;
 @define-color stillo_button mix(@stillo_view, @stillo_ink, 0.07);

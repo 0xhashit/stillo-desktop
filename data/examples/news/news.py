@@ -4,12 +4,18 @@
 Shows how a plugin offers a desktop widget only (Provides=desktop-widgets, no top-bar item): the desktop
 draws the widget, the plugin fills it with plugin.widget(...).update(items=[...]) and opens a headline when
 it is clicked. Feeds are fetched on a thread with a generic user agent and no cookies, and only from the
-addresses in the plugin's settings."""
+addresses in the plugin's settings.
+
+Settings runs "news.py --find-feed ADDRESS" when a feed is added there (Check= in the manifest). ADDRESS may be
+a feed or an ordinary website, whose page names its feeds."""
 
 import email.utils
+import html.parser
 import sys
 import threading
 import time
+import urllib.error
+import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
 
@@ -44,7 +50,7 @@ def when(stamp):
 
 
 def parse(data):
-    """(feed title, [(title, link, seconds)]) from an RSS 2.0 or Atom document."""
+    """(feed title, [(title, link, seconds)]) from an RSS 2.0, RSS 1.0 (RDF) or Atom document."""
     root = ET.fromstring(data)
     entries = []
     if root.tag == ATOM + "feed":
@@ -58,13 +64,16 @@ def parse(data):
             entries.append((text_of(entry, ATOM + "title"), link,
                             when(text_of(entry, ATOM + "updated", ATOM + "published"))))
     else:
-        channel = root.find("channel")
+        channel = root.find("{*}channel")
         if channel is None:
             raise ValueError("not an RSS or Atom feed")
-        source = text_of(channel, "title")
-        for item in channel.findall("item"):
-            entries.append((text_of(item, "title"), text_of(item, "link"),
-                            when(text_of(item, "pubDate", DC + "date"))))
+        # RSS 2.0 has no namespace and keeps the items inside the channel. RSS 1.0 has one, and its items
+        # are the channel's siblings.
+        space = channel.tag[:-len("channel")]
+        source = text_of(channel, space + "title")
+        for item in channel.findall(space + "item") + root.findall(space + "item"):
+            entries.append((text_of(item, space + "title"), text_of(item, space + "link"),
+                            when(text_of(item, space + "pubDate", DC + "date"))))
     return source, [e for e in entries if e[0] and e[1].startswith(("http://", "https://"))]
 
 
@@ -95,6 +104,90 @@ def fetch(url):
         return answer.read(4 * 1024 * 1024)
 
 
+class FeedLinks(html.parser.HTMLParser):
+    """The feeds a web page names in its <link rel="alternate"> tags: [(address, title)]."""
+
+    def __init__(self, base):
+        super().__init__()
+        self.base, self.found = base, []
+
+    def handle_starttag(self, tag, attributes):
+        link = {name: value or "" for name, value in attributes}
+        if tag != "link" or "alternate" not in link.get("rel", "").lower().split() or not link.get("href"):
+            return
+        if link.get("type", "").lower().strip() not in ("application/rss+xml", "application/atom+xml"):
+            return
+        address = urllib.parse.urljoin(self.base, link["href"].strip()).replace(" ", "%20")
+        if address.startswith(("http://", "https://")) and address not in [a for a, _ in self.found]:
+            self.found.append((address, " ".join(link.get("title", "").split())))
+
+
+def feeds_in_page(data, base):
+    page = FeedLinks(base)
+    page.feed(data.decode("utf-8", "replace"))
+    return page.found
+
+
+def read_feed(url):
+    """(source, entries) of the feed at url. A website's address stands for the first feed its page names."""
+    data = fetch(url)
+    try:
+        return parse(data)
+    except (ET.ParseError, ValueError):
+        named = feeds_in_page(data, url)
+        if not named:
+            raise
+        return parse(fetch(named[0][0]))
+
+
+def full_address(text):
+    """What was typed, as a web address: "orf.at" -> "https://orf.at"."""
+    text = text.strip()
+    if text.lower().startswith("feed:"):
+        text = text[len("feed:"):].lstrip("/")
+    return text if text.lower().startswith(("http://", "https://")) else "https://" + text
+
+
+def find_feeds(text):
+    """[(address, title)] of the feeds at an address: the feed itself, or the ones a website names."""
+    url = full_address(text)
+    data = fetch(url)
+    try:
+        return [(url, parse(data)[0])]
+    except (ET.ParseError, ValueError):
+        pass
+    working = []
+    for address, title in feeds_in_page(data, url)[:8]:
+        try:
+            working.append((address, parse(fetch(address))[0] or title))
+        except Exception:  # the page names a feed that is gone or broken
+            continue
+    # Feeds of one site often share a title; the page's own names tell them apart.
+    titles = [title for _, title in working]
+    if len(set(titles)) < len(titles):
+        named = dict(feeds_in_page(data, url))
+        working = [(address, named.get(address) or title) for address, title in working]
+    return working
+
+
+def find_feed_command(text):
+    """For Settings: one "address<Tab>title" line per feed, or a sentence saying what went wrong and status 1."""
+    try:
+        found = find_feeds(text)
+    except urllib.error.HTTPError as error:
+        print("The website answered with error %d." % error.code)
+        return 1
+    except (OSError, ValueError):  # no such host, no network, timeout, not an address
+        print("That address could not be reached. Check the spelling and your connection.")
+        return 1
+    if not found:
+        print("No news feed was found there. Try the address of the feed itself.")
+        return 1
+    for address, title in found:
+        print("%s\t%s" % (address, " ".join(title.split())))
+    return 0
+
+
 def self_test():
     rss = b"""<?xml version="1.0"?><rss version="2.0"><channel><title>Example News - World</title>
       <item><title>First  story</title><link>https://example.org/1</link>
@@ -108,6 +201,17 @@ def self_test():
         <updated>2026-12-09T11:30:00Z</updated></entry></feed>"""
     source, entries = parse(atom)
     assert source == "Atom Feed" and entries[0][:2] == ("Second", "https://example.org/2"), entries
+    rdf = b"""<?xml version="1.0"?><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"
+        xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns="http://purl.org/rss/1.0/">
+      <channel rdf:about="https://example.org/"><title>RDF Feed</title><items><rdf:Seq/></items></channel>
+      <item rdf:about="https://example.org/3"><title>Third</title><link>https://example.org/3</link>
+        <dc:date>2026-12-09T11:00:00+01:00</dc:date></item></rdf:RDF>"""
+    source, entries = parse(rdf)
+    assert source == "RDF Feed" and entries == [("Third", "https://example.org/3", 1796810400.0)], entries
+    page = b"""<html><head><link rel=stylesheet href=/a.css><link rel="alternate" type="application/rss+xml"
+      title="All  news" href="/feed.xml"><link rel="alternate" hreflang="de" href="/de"></head><p>Hi<br></html>"""
+    assert feeds_in_page(page, "https://example.org/x/") == [("https://example.org/feed.xml", "All news")]
+    assert full_address(" orf.at ") == "https://orf.at" and full_address("feed://a.org/f") == "https://a.org/f"
     assert ago(1000, now=1000 + 90 * 60) == "1 h ago" and ago(1000, now=1030) == "now"
     assert ago(0) == ""
     print("all passed")
@@ -143,7 +247,7 @@ class News:
         entries, problems, names = [], [], []
         for url in feeds:
             try:
-                source, found = parse(fetch(url))
+                source, found = read_feed(url)
                 names.append(short_source(source))
                 entries += [(title, link, seconds, short_source(source)) for title, link, seconds in found]
             except Exception as error:  # network down, not a feed, server error
@@ -175,5 +279,7 @@ class News:
 if __name__ == "__main__":
     if sys.argv[1:] == ["--self-test"]:
         sys.exit(self_test())
+    if len(sys.argv) == 3 and sys.argv[1] == "--find-feed":
+        sys.exit(find_feed_command(sys.argv[2]))
     import stillo
     News(stillo.Plugin()).plugin.run()

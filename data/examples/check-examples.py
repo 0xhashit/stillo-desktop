@@ -327,6 +327,13 @@ with tempfile.TemporaryDirectory(prefix="stillo-examples-") as tmp:
         sys.path.pop(0)
         with open(feed, "rb") as f:
             source, entries = module.parse(f.read())
+        with open(feed, "w") as f:
+            f.write('<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns="http://purl.org/rss/1.0/">'
+                    "<channel><title>Lab RDF</title></channel><item><title>RDF headline</title>"
+                    "<link>https://stillo.test/2</link></item></rdf:RDF>")
+        with open(feed, "rb") as f:
+            rdf = module.parse(f.read())
+        check(pid, "reads RSS 1.0", rdf == ("Lab RDF", [("RDF headline", "https://stillo.test/2", 0)]), rdf)
         check(pid, "reads RSS", source == "Lab News - World" and entries[0][:2] == ("Lab headline", "https://stillo.test/1"),
               entries)
 

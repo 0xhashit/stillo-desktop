@@ -78,6 +78,7 @@ void fg_wl_pip(struct Window *w, bool on) {
     if (d->drag == w) d->drag = NULL;
     fg_wl_snap_preview(d, FG_ZONE_NONE, 0, 0, NULL);
     if (w->minimized) fg_wl_minimize(w, false, false);
+    if (w->aside) fg_wl_aside_return(w);
     if (on) enter(w, true);
     else leave(w);
     fg_wl_toplevel_sync(w);
@@ -104,7 +105,7 @@ void fg_wl_pip_commit(struct Window *w) {
     if (!w->pip || !w->mapped || w->desktop->drag == w) return;
     FgRect box = fg_wl_geometry(w);
     FgRect r = fg_pip_anchor(area_of(w, box), box.width, box.height, w->pip_corner);
-    if (r.x != box.x || r.y != box.y) wlr_scene_node_set_position(&w->tree->node, r.x, r.y);
+    if (r.x != box.x || r.y != box.y) wlr_scene_node_set_position(&w->tree->node, r.x + w->slide_x, r.y + w->slide_y);
 }
 
 /* Browsers open their players as windows titled "Picture-in-Picture"; X11 apps may ask to stay above. */

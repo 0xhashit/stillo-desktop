@@ -20,7 +20,7 @@ static void announce(const char *output, bool covered, int reach) {
         g_dbus_connection_flush_sync(bus, NULL, NULL);
 }
 
-static bool dock_box(struct Monitor *m, struct wlr_box *out, uint32_t *anchor) {
+bool fg_wl_dock_box(struct Monitor *m, struct wlr_box *out, uint32_t *anchor) {
     struct Panel *p;
     wl_list_for_each(p, &m->desktop->panels, link) {
         if (!p->mapped || p->surface->output != m->output || strcmp(p->surface->namespace, "stillo-dock") != 0)
@@ -41,12 +41,12 @@ void fg_wl_dock_overlap_update(struct Monitor *m) {
     bool covered = false;
     int reach = DOCK_CLEAR;
     /* The overview and the lock screen show no windows over the dock. */
-    if (!d->locked && !d->overview && dock_box(m, &dock, &anchor)) {
+    if (!d->locked && !d->overview && fg_wl_dock_box(m, &dock, &anchor)) {
         bool left = (anchor & ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT) && !(anchor & ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT);
         bool right = (anchor & ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT) && !(anchor & ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT);
         struct Window *w;
         wl_list_for_each(w, &d->views, link) {
-            if (!w->mapped || w->minimized || !fg_wl_on_workspace(w)) continue;
+            if (!fg_wl_shown(w) || !fg_wl_on_workspace(w)) continue;
             FgRect r = fg_wl_geometry(w);
             struct wlr_box box = {r.x, r.y, r.width, r.height};
             if (!wlr_box_intersection(&overlap, &box, &dock)) continue;

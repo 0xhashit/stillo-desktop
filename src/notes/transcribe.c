@@ -836,7 +836,7 @@ static GtkWidget *build_window(Call *c) {
     gtk_style_context_add_class(gtk_widget_get_style_context(c->view), "nt-call-view");
     GtkTextBuffer *b = gtk_text_view_get_buffer(GTK_TEXT_VIEW(c->view));
     GdkRGBA accent;
-    gdk_rgba_parse(&accent, notes_dark() ? "#0a84ff" : "#007aff");
+    notes_accent(&accent);
     gtk_text_buffer_create_tag(b, "me", "weight", PANGO_WEIGHT_BOLD, "foreground-rgba", &accent, NULL);
     gtk_text_buffer_create_tag(b, "them", "weight", PANGO_WEIGHT_BOLD, NULL);
     gtk_container_add(GTK_CONTAINER(scroll), c->view);

@@ -17,7 +17,7 @@ pkgbase=stillo
 # It took over from stillo-apps (2026-12-13), which pacman swaps for it by itself.
 pkgname=(stillo stillo-terminal stillo-files stillo-greeter stillo-calendar stillo-updates stillo-agent stillo-drivers stillo-monitor stillo-backup
          stillo-notes stillo-desktop)
-pkgver=0.1.0.r20261217.103535
+pkgver=0.1.0.r20261222.211133
 pkgrel=1
 pkgdesc='Lightweight desktop with a native Xorg window manager, a Wayland compositor and a GTK shell'
 arch=('x86_64')
@@ -112,7 +112,7 @@ build() {
   fi
   # The same options as arch-meson. Jobs default to 4 to keep memory use down.
   meson setup "$srcdir/build" "$srcdir/$pkgname" \
-    -Dsystem_backend=pacman --prefix /usr --libexecdir lib --sbindir bin \
+    -Dsystem_backend=pacman -Dubuntu_theme=disabled --prefix /usr --libexecdir lib --sbindir bin \
     --buildtype plain --auto-features enabled --wrap-mode nodownload \
     -D b_pie=true -D python.bytecompile=1
   meson compile -C "$srcdir/build" -j "${STILLO_JOBS:-4}"

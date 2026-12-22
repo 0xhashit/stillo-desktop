@@ -148,7 +148,7 @@ static void update_colors(GtkWidget *view) {
     GdkRGBA muted = ink, faint = ink, accent, match, code_bg = ink;
     muted.alpha = 0.45;
     faint.alpha = 0.6;
-    gdk_rgba_parse(&accent, dark ? "#0a84ff" : "#007aff");
+    notes_accent(&accent);
     match = accent;
     match.alpha = dark ? 0.38 : 0.22;
     code_bg.alpha = 0.06;
@@ -350,7 +350,7 @@ static void first_char_rect(GtkTextView *tv, int line, int offset, GdkRectangle 
     gtk_text_view_get_iter_location(tv, &it, r);
 }
 
-static void accent_color(GdkRGBA *c) { gdk_rgba_parse(c, notes_dark() ? "#0a84ff" : "#007aff"); }
+static void accent_color(GdkRGBA *c) { notes_accent(c); }
 
 static gboolean draw_after(GtkWidget *view, cairo_t *cr, gpointer unused) {
     (void)unused;

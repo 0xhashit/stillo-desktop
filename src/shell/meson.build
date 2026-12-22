@@ -57,7 +57,7 @@ if menu_dep.found()
   shell_deps += [menu_dep]
   shell_args += ['-DHAVE_DBUSMENU']
 endif
-executable('stillo-shell', ['hover-probe.c', 'main.c', 'access.c', 'session.c', 'launcher.c', 'overview-motion.c', 'panel-motion.c', 'filesearch.c', 'tray.c', 'x11-previews.c', 'xsettings.c', 'dock.c', 'pinned-apps.c', 'tasks.c', 'profiles.c', 'profile-links.c', 'plugin-search.c', 'quick-settings.c', 'status-panel.c', 'status-network.c', 'status-sound.c', 'status-bluetooth.c', 'status-battery.c', 'status-phone.c', 'phone.c', 'phone-clipboard.c', 'clipboard-guard.c', 'clip-clean.c', 'night-light.c', 'notification-center.c', 'outside-catcher.c', 'calendar-events.c', 'banners.c', 'notification-apps.c', 'plugin-shortcuts.c', 'media-keys.c', 'desktop-widgets.c', '../plugins/api.c', 'outputs.c', 'background.c', 'dynamic.c', 'badges.c', '../plugins/supervisor.c'] + toplevel_protocol,
+executable('stillo-shell', ['hover-probe.c', 'main.c', 'access.c', 'session.c', 'launcher.c', 'overview-motion.c', 'panel-motion.c', 'filesearch.c', 'tray.c', 'x11-previews.c', 'xsettings.c', 'dock.c', 'pinned-apps.c', 'tasks.c', 'profiles.c', 'profile-links.c', 'plugin-search.c', 'quick-settings.c', 'status-panel.c', 'status-network.c', 'status-sound.c', 'status-bluetooth.c', 'status-battery.c', 'status-device-battery.c', 'status-phone.c', 'phone.c', 'phone-clipboard.c', 'clipboard-guard.c', 'clip-clean.c', 'night-light.c', 'notification-center.c', 'outside-catcher.c', 'calendar-events.c', 'banners.c', 'notification-apps.c', 'plugin-shortcuts.c', 'media-keys.c', 'desktop-widgets.c', '../plugins/api.c', 'outputs.c', 'background.c', 'dynamic.c', 'badges.c', '../plugins/supervisor.c'] + toplevel_protocol,
   dependencies: shell_deps, c_args: shell_args, install: true)
 
 install_data('stillo-notification-sound', install_dir: get_option('libexecdir') / 'stillo', install_mode: 'rwxr-xr-x')
@@ -70,7 +70,7 @@ file_search_test = executable('test-file-search', ['filesearch.c', 'filesearch-t
   dependencies: dependency('gio-2.0'), build_by_default: false)
 test('file search respects scope, symlinks, and cancellation', file_search_test)
 # The Dark Style pill's half-filled circle (neither Papirus nor every Adwaita ships dark-mode-symbolic).
-install_data('stillo-dark-style-symbolic.svg', 'stillo-widgets-symbolic.svg', install_dir: get_option('datadir') / 'icons' / 'hicolor' / 'scalable' / 'status')
+install_data('stillo-battery-low.svg', 'stillo-dark-style-symbolic.svg', 'stillo-widgets-symbolic.svg', install_dir: get_option('datadir') / 'icons' / 'hicolor' / 'scalable' / 'status')
 badges_test = executable('test-badges', ['../../tests/badges.c', 'badges.c'],
                          dependencies: [dependency('gtk+-3.0'), dependency('gio-unix-2.0')], build_by_default: false)
 dbus_run_session = find_program('dbus-run-session', required: false)

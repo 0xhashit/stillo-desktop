@@ -27,7 +27,7 @@ static gboolean opaque(void) {
     return fg_access_high_contrast() || (desktop && g_settings_get_boolean(desktop, "opaque-surfaces"));
 }
 
-static double text_scale(void) {
+double fg_access_text_scale(void) {
     return interface ? CLAMP(g_settings_get_double(interface, "text-scaling-factor"), 0.5, 3.0) : 1.0;
 }
 
@@ -77,7 +77,7 @@ static void append_text(GString *css, double scale) {
 
 static void apply(void) {
     g_autoptr(GString) css = g_string_new(NULL);
-    double scale = text_scale();
+    double scale = fg_access_text_scale();
     if (fg_access_high_contrast())
         append_contrast(css);
     else if (opaque())

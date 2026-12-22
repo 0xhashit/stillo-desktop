@@ -1,5 +1,6 @@
 #include "internal.h"
 #include "../core/double-tap.h"
+#include "../core/banner-hover.h"
 #include <linux/input-event-codes.h>
 #include <string.h>
 #include <sys/ioctl.h>
@@ -111,7 +112,7 @@ static struct Window *window_under_bar(struct Desktop *d, double x, double y) {
     FgRect area = fg_wl_area(d, x, y, true);
     struct Window *w;
     wl_list_for_each(w, &d->views, link) {
-        if (!w->mapped || w->minimized || w->pip || !fg_wl_on_workspace(w) ||
+        if (!fg_wl_shown(w) || w->pip || !fg_wl_on_workspace(w) ||
             (w->x11 ? w->x11->override_redirect || w->x11->fullscreen : w->xdg->current.fullscreen)) continue;
         FgRect r = fg_wl_geometry(w);
         if (x >= r.x && x < r.x + r.width && r.y <= area.y + 2 && r.y + r.height > area.y + 2) return w;
@@ -158,6 +159,49 @@ static void finish_drag(struct Desktop *d, bool drop) {
         fg_wl_snap_preview(d, FG_ZONE_NONE, 0, 0, NULL);
         fg_wl_snap(w, zone, d->cursor->x, d->cursor->y);
     }
+}
+
+/* ---- Banners the pointer rests on (../core/banner-hover.h) ----
+ * dunst's banners are one layer surface named "notifications". The wait starts when the pointer reaches
+ * them; moving within them does not restart it. A click on a banner stops it until the pointer leaves, so a
+ * banner being clicked, or one whose action menu is open, is not closed under the person's hand. */
+
+static struct wl_event_source *banner_timer;
+static bool banner_over, banner_touched;
+
+static bool is_banner(struct wlr_surface *s) {
+    struct wlr_layer_surface_v1 *layer = s ? wlr_layer_surface_v1_try_from_wlr_surface(wlr_surface_get_root_surface(s)) : NULL;
+    return layer && layer->namespace && strcmp(layer->namespace, "notifications") == 0;
+}
+
+static void cursor_update(struct Desktop *d, uint32_t time);
+
+static int banner_dwell(void *data) {
+    struct Desktop *d = data;
+    uint32_t now = (uint32_t)(g_get_monotonic_time() / 1000);
+    cursor_update(d, now); /* the banners may have moved or closed under a still pointer */
+    struct wlr_surface *s = d->seat->pointer_state.focused_surface;
+    if (!banner_over || banner_touched || !is_banner(s) || d->seat->pointer_state.button_count || d->locked ||
+        d->drag || !fg_banner_hover_dismisses())
+        return 0;
+    /* dunst closes the banner under the pointer on a right click (mouse_right_click = close_current). */
+    wlr_seat_pointer_notify_button(d->seat, now, BTN_RIGHT, WL_POINTER_BUTTON_STATE_PRESSED);
+    wlr_seat_pointer_notify_frame(d->seat);
+    wlr_seat_pointer_notify_button(d->seat, now, BTN_RIGHT, WL_POINTER_BUTTON_STATE_RELEASED);
+    wlr_seat_pointer_notify_frame(d->seat);
+    /* The stack closes up: a banner that slides under the pointer gets a wait of its own. */
+    wl_event_source_timer_update(banner_timer, FG_BANNER_DWELL_MS);
+    return 0;
+}
+
+static void banner_hover(struct Desktop *d, struct wlr_surface *s) {
+    bool over = is_banner(s);
+    if (over == banner_over) return;
+    banner_over = over;
+    banner_touched = false;
+    if (!banner_timer) banner_timer = wl_event_loop_add_timer(wl_display_get_event_loop(d->display), banner_dwell, d);
+    if (banner_timer)
+        wl_event_source_timer_update(banner_timer, over && fg_banner_hover_dismisses() ? FG_BANNER_DWELL_MS : 0);
 }
 
 static void cursor_update(struct Desktop *d, uint32_t time) {
@@ -222,6 +266,7 @@ static void cursor_update(struct Desktop *d, uint32_t time) {
         return;
     }
     if (fg_wl_decor_motion(d)) return; /* over, or dragging from, a title bar we draw */
+    banner_hover(d, s);
     if (s) {
         wlr_seat_pointer_notify_enter(d->seat, s, sx, sy);
         pointer_motion(d, time, sx, sy);
@@ -252,6 +297,12 @@ static void motion(struct wl_listener *listener, void *data) {
     bool constrained = fg_wl_constrain_motion(d, e->time_msec, dx, dy, e->unaccel_dx, e->unaccel_dy, &dx, &dy, &ox, &oy);
     if (dx != 0 || dy != 0) wlr_cursor_move(d->cursor, &e->pointer->base, dx, dy);
     constrained_update(d, e->time_msec, constrained, ox, oy);
+    fg_wl_hot_corners_motion(d);
+}
+
+void fg_wl_pointer_refresh(struct Desktop *d) {
+    cursor_update(d, (uint32_t)(g_get_monotonic_time() / 1000));
+    if (!d->locked) wlr_seat_pointer_notify_frame(d->seat);
 }
 
 static void absolute(struct wl_listener *listener, void *data) {
@@ -271,6 +322,7 @@ static void absolute(struct wl_listener *listener, void *data) {
     if (!constrained) wlr_cursor_warp_absolute(d->cursor, &e->pointer->base, e->x, e->y);
     else if (dx != 0 || dy != 0) wlr_cursor_move(d->cursor, &e->pointer->base, dx, dy);
     constrained_update(d, e->time_msec, constrained, ox, oy);
+    fg_wl_hot_corners_motion(d);
 }
 
 static void button(struct wl_listener *listener, void *data) {
@@ -292,6 +344,7 @@ static void button(struct wl_listener *listener, void *data) {
         return;
     }
     pay_owed_motion(d, e->time_msec);
+    if (!released && banner_over) banner_touched = true;
     if (d->switcher && !released && fg_wl_switcher_button(d, true)) {
         d->swallowed_button = e->button; /* its release goes nowhere either */
         return;
@@ -465,6 +518,9 @@ static void run_action(struct Desktop *d, int action) {
     case FG_ACT_SWITCH_WINDOWS: case FG_ACT_SWITCH_GROUP: /* reached without held modifiers: switch at once */
         fg_wl_switcher_open(d, action == FG_ACT_SWITCH_GROUP, false, 0);
         return;
+    case FG_ACT_SHOW_DESKTOP: case FG_ACT_SHOW_DESKTOP_DISPLAY:
+        fg_wl_aside_toggle(d, action == FG_ACT_SHOW_DESKTOP_DISPLAY);
+        return;
     case FG_ACT_WORKSPACE_PREV: case FG_ACT_WORKSPACE_NEXT:
         fg_wl_sync_workspace_count(d);
         fg_wl_switch_workspace(d, fg_workspace_step(&d->ws, d->ws.current, action == FG_ACT_WORKSPACE_NEXT ? 1 : -1));
@@ -504,6 +560,10 @@ static void run_action(struct Desktop *d, int action) {
         fg_wl_snap(w, tiles[action - FG_ACT_TILE_TOP_LEFT], cx, cy);
         break;
     }
+}
+
+void fg_wl_run_action(struct Desktop *d, int action) {
+    run_action(d, action);
 }
 
 /* Keyboard layouts come from the setting GNOME uses (org.gnome.desktop.input-sources), so a person's layouts
@@ -836,6 +896,7 @@ void fg_wl_test_pointer(struct Desktop *d, double x, double y) {
     fg_wl_lock_activity(d);
     wlr_cursor_warp_closest(d->cursor, NULL, x, y);
     cursor_update(d, (uint32_t)(g_get_monotonic_time() / 1000));
+    fg_wl_hot_corners_motion(d);
     wlr_seat_pointer_notify_frame(d->seat); /* clients such as dunst act on a pointer frame */
 }
 

@@ -5,6 +5,9 @@
 #include "gestures.h"
 #include "xkb-options.h"
 #include "switcher.h"
+#include "banners.h"
+#include "corners.h"
+#include "../core/hot-corners.h"
 #include <xcb/composite.h>
 #include "../core/session.h"
 #include "../core/app-profile.h"
@@ -86,6 +89,10 @@ struct Client {
     FgX11Motion motion;
     bool pip;                        /* picture in picture: above all, on every workspace, in a corner */
     FgPipCorner pip_corner;
+    bool aside;                      /* moved off its monitor by "show desktop"; away as well */
+    bool sliding;                    /* on its way there or back: drawn (slide_x, slide_y) from rect */
+    int slide_x, slide_y, slide_from_x, slide_from_y, slide_to_x, slide_to_y;
+    int64_t slide_start;
     FgRect pip_restore;
     uint64_t used, opened;           /* when it last had focus and when it was managed, for the switcher */
     bool held_offscreen;             /* redirected by the switcher for its previews (no compositor runs) */
@@ -116,6 +123,7 @@ struct WM {
     FgBindings bindings;
     GSettings *key_prefs, *desktop_prefs;
     xcb_window_t preview;
+    uint32_t accent; /* the color theme's, for the preview */
     FgZone preview_zone;
     bool has_shape;
     FgSession *restore;
@@ -123,6 +131,9 @@ struct WM {
     struct Client *bar_press;      /* the client whose title bar button is held */
     xcb_window_t last_click;       /* title bar double clicks */
     FgX11Gestures *gestures;       /* trackpad swipes and pointer preferences */
+    FgX11Corners *corners;         /* hot corners */
+    xcb_window_t aside_focus;      /* had the keyboard when it moved aside */
+    FgX11Banners *banners;         /* notification banners the pointer rests on */
     uint32_t last_click_time;
     struct Client *bar_hold;       /* pressed on a title bar: becomes a move once the pointer travels */
     int hold_x, hold_y;
@@ -413,6 +424,32 @@ static struct Client *client_for_bar(struct WM *wm, xcb_window_t id)
     return NULL;
 }
 
+/* The panel and new windows are raised over what is there, so the corners follow every restack. */
+static void restack_corners(struct WM *wm)
+{
+    if (!fg_x11_corners_count(wm->corners)) return;
+    xcb_query_tree_reply_t *tree = xcb_query_tree_reply(wm->c, xcb_query_tree(wm->c, wm->root), NULL);
+    if (!tree) return;
+    const xcb_window_t *ids = xcb_query_tree_children(tree);
+    for (int i = xcb_query_tree_children_length(tree) - 1; i >= 0; --i) {
+        bool ours = false;
+        for (struct Client *c = wm->clients; c && !ours; c = c->next)
+            ours = c->id == ids[i] ? !c->minimized : (c->decor.shown && c->decor.bar == ids[i]) ||
+                                                     (c->ring.shown && c->ring.window == ids[i]);
+        if (!ours) continue;
+        fg_x11_corners_stack(wm->corners, ids[i]);
+        break;
+    }
+    free(tree);
+}
+
+static void arrange_corners(struct WM *wm)
+{
+    fg_x11_corners_arrange(wm->corners, wm->monitors, wm->num_monitors);
+    restack_corners(wm);
+    xcb_flush(wm->c);
+}
+
 static int clamp(int value, int lo, int hi)
 {
     return value < lo ? lo : (value > hi ? hi : value);
@@ -474,6 +511,7 @@ static void restack_shell(struct WM *wm)
     for (struct Client *c = wm->clients; c; c = c->next)
         if (c->pip && !c->minimized && !c->away) stack(wm, c->id, XCB_STACK_MODE_ABOVE);
     restack_bars(wm);
+    restack_corners(wm);
 }
 
 static void publish_state(struct WM *wm, struct Client *c)
@@ -618,8 +656,12 @@ static void place(struct WM *wm, struct Client *c, enum Placement how, FgRect mo
     restack_shell(wm);
 }
 
+static void bring_back(struct WM *wm, int only, bool animate, bool refocus);
+
 static void update_outputs(struct WM *wm)
 {
+    int before = wm->num_monitors;
+    g_autofree FgRect *old = g_memdup2(wm->monitors, sizeof(*old) * (size_t)before);
     xcb_get_geometry_reply_t *g = xcb_get_geometry_reply(wm->c, xcb_get_geometry(wm->c, wm->root), NULL);
     if (g) { wm->screen = (FgRect){0, 0, g->width, g->height}; free(g); }
     if (wm->randr_event) {
@@ -672,6 +714,11 @@ static void update_outputs(struct WM *wm)
             r.x = m.x; r.y = work_area(wm, m).y;
             set_rect(wm, c, r);
         }
+    }
+    /* Only for another layout: this also runs for new struts, colours or mode lists. */
+    if (before != wm->num_monitors || (before && memcmp(old, wm->monitors, sizeof(*old) * (size_t)before))) {
+        bring_back(wm, -1, false, true);
+        arrange_corners(wm);
     }
 }
 
@@ -809,9 +856,160 @@ static bool advance_opening(struct WM *wm, struct Client *c, int64_t now, bool i
     return true;
 }
 
+/* ---- Show desktop ----
+ * Windows slide off the side of their monitor and are then unmapped, like those of another workspace, so the
+ * wallpaper and its widgets can be used. rect stays the place they come back to. */
+
+static void slide_draw(struct WM *wm, struct Client *c, int x, int y)
+{
+    c->slide_x = x;
+    c->slide_y = y;
+    const struct { xcb_window_t id; bool shown; FgRect box; } parts[] = {
+        {c->id, true, c->rect}, {c->decor.bar, c->decor.bar && c->decor.shown, c->decor.box}};
+    for (int i = 0; i < 2; ++i) {
+        if (!parts[i].shown) continue;
+        uint32_t at[] = {(uint32_t)(parts[i].box.x + x), (uint32_t)(parts[i].box.y + y)};
+        xcb_configure_window(wm->c, parts[i].id, XCB_CONFIG_WINDOW_X | XCB_CONFIG_WINDOW_Y, at);
+    }
+}
+
+/* Ends a slide where it was going. */
+static void slide_settle(struct WM *wm, struct Client *c)
+{
+    if (!c->sliding) return;
+    c->sliding = false;
+    if (c->aside) {
+        ++c->pending_unmaps;
+        xcb_unmap_window(wm->c, c->id);
+    }
+    slide_draw(wm, c, 0, 0);
+    sync_bar(wm, c);
+}
+
+static bool slide_advance(struct WM *wm, struct Client *c, int64_t now, bool immediate)
+{
+    if (!c->sliding) return false;
+    if (immediate || now - c->slide_start >= FG_ASIDE_MS || !fg_motion_enabled()) {
+        slide_settle(wm, c);
+        return false;
+    }
+    double t = fg_aside_progress(now - c->slide_start);
+    slide_draw(wm, c, c->slide_from_x + (int)((c->slide_to_x - c->slide_from_x) * t),
+               c->slide_from_y + (int)((c->slide_to_y - c->slide_from_y) * t));
+    return true;
+}
+
+static void slide(struct WM *wm, struct Client *c, bool aside, bool animate)
+{
+    int dx = 0, dy = 0;
+    FgRect monitor = monitor_at(wm, c->rect.x + c->rect.width / 2, c->rect.y + c->rect.height / 2);
+    bool moves = animate && fg_motion_enabled() &&
+                 fg_aside_offset(c->rect, monitor, wm->monitors, wm->num_monitors, &dx, &dy);
+    bool turning = c->sliding;
+    advance_opening(wm, c, 0, true);
+    if (aside && !turning) fg_x11_take_snapshot(&wm->renderer, &c->snapshot, c->id, c->rect); /* for Alt+Tab */
+    c->slide_from_x = turning ? c->slide_x : aside ? 0 : dx;
+    c->slide_from_y = turning ? c->slide_y : aside ? 0 : dy;
+    c->slide_to_x = aside ? dx : 0;
+    c->slide_to_y = aside ? dy : 0;
+    c->slide_start = fg_x11_milliseconds();
+    c->aside = c->away = aside;
+    c->sliding = true;
+    /* The line around a profile's window is not carried along; it goes first and comes back last. */
+    if (aside && c->ring.shown) sync_ring(wm, c);
+    if (!aside) {
+        if (moves) slide_draw(wm, c, c->slide_from_x, c->slide_from_y);
+        if (!turning) xcb_map_window(wm->c, c->id);
+        sync_bar(wm, c);
+        fg_x11_drop_snapshot(&wm->renderer, &c->snapshot);
+    }
+    if (moves) slide_draw(wm, c, c->slide_from_x, c->slide_from_y);
+    else slide_settle(wm, c);
+}
+
+static int client_monitor(const struct WM *wm, const struct Client *c);
+
+/* only: a monitor's index, or -1 for all of them. */
+static void bring_back(struct WM *wm, int only, bool animate, bool refocus)
+{
+    struct Client *back = NULL;
+    bool any = false;
+    for (struct Client *c = wm->clients; c; c = c->next) {
+        if (!c->aside || (only >= 0 && client_monitor(wm, c) != only)) continue;
+        if (!fg_workspace_shows(&wm->ws, c->workspace)) {
+            if (only < 0) c->aside = false; /* stays away with its workspace */
+            continue;
+        }
+        slide(wm, c, false, animate);
+        if (c->id == wm->aside_focus) back = c;
+        any = true;
+    }
+    if (!any) return;
+    if (back) wm->aside_focus = XCB_NONE;
+    if (refocus && back) focus(wm, back, XCB_CURRENT_TIME);
+    else if (refocus && !wm->focused) focus_remaining(wm, XCB_NONE);
+    restack_shell(wm);
+}
+
+static void toggle_aside(struct WM *wm, bool one_monitor)
+{
+    enum { MONITORS_MAX = 16 };
+    int shown[MONITORS_MAX] = {0}, aside[MONITORS_MAX] = {0}, only = -1;
+    int count = wm->num_monitors < MONITORS_MAX ? wm->num_monitors : MONITORS_MAX;
+    if (one_monitor) {
+        xcb_query_pointer_reply_t *p = xcb_query_pointer_reply(wm->c, xcb_query_pointer(wm->c, wm->root), NULL);
+        if (!p) return;
+        FgRect at = {p->root_x, p->root_y, 1, 1};
+        only = client_monitor(wm, &(struct Client){.rect = at});
+        free(p);
+        if (only < 0) return;
+    }
+    for (struct Client *c = wm->clients; c; c = c->next) {
+        int i = c->kind == APPLICATION && !c->minimized && fg_workspace_shows(&wm->ws, c->workspace) ? client_monitor(wm, c) : -1;
+        if (i >= 0 && i < count) ++(c->aside ? aside : shown)[i];
+    }
+    if (!fg_aside_hides(shown, aside, count, only)) {
+        bring_back(wm, only, true, true);
+        return;
+    }
+    if (wm->drag.window) {
+        wm->drag.window = XCB_NONE;
+        xcb_ungrab_pointer(wm->c, XCB_CURRENT_TIME);
+    }
+    for (struct Client *c = wm->clients; c; c = c->next) {
+        if (c->kind != APPLICATION || c->minimized || c->away) continue;
+        int i = client_monitor(wm, c);
+        /* A monitor that is already clear keeps what was opened there since. */
+        if (i < 0 || i >= count || aside[i] || (only >= 0 && i != only)) continue;
+        slide(wm, c, true, true);
+    }
+    struct Client *left = client_for(wm, wm->focused);
+    if (left && left->aside) {
+        wm->aside_focus = left->id;
+        focus_remaining(wm, left->id);
+    }
+}
+
+/* The overview shows every window: nothing may be aside once it opens. */
+static void toggle_overview(struct WM *wm)
+{
+    bring_back(wm, -1, false, true);
+    xcb_flush(wm->c);
+    fg_toggle_overview();
+}
+
 static void minimize(struct WM *wm, struct Client *c)
 {
     if (!c || c->kind != APPLICATION) return;
+    if (c->aside) { /* out of sight already */
+        slide_settle(wm, c);
+        c->aside = false;
+        c->away = !fg_workspace_shows(&wm->ws, c->workspace);
+        c->minimized = true;
+        if (c->snapshot.pixmap) property(wm, c->id, PREVIEW, XCB_ATOM_PIXMAP, 1, &c->snapshot.pixmap);
+        publish_state(wm, c);
+        return;
+    }
     if (c->minimized) {
         if (c->motion.restoring) fg_x11_end_motion(&wm->renderer, &c->motion);
         if (wm->restore_focus == c->id) wm->restore_focus = XCB_NONE;
@@ -861,6 +1059,7 @@ static void activate(struct WM *wm, struct Client *c, uint32_t time)
 {
     if (!c || c->kind != APPLICATION) return;
     if (!fg_workspace_shows(&wm->ws, c->workspace)) switch_workspace(wm, c->workspace, time);
+    if (c->aside) bring_back(wm, client_monitor(wm, c), true, false);
     if (!c->minimized) { focus(wm, c, time); return; }
     wm->restore_focus = c->id;
     if (c->motion.restoring) return;
@@ -876,6 +1075,7 @@ static bool advance_motions(struct WM *wm, bool immediate)
     int64_t now = fg_x11_milliseconds();
     for (struct Client *c = wm->clients; c; c = c->next) {
         if (advance_opening(wm, c, now, immediate)) running = true;
+        if (slide_advance(wm, c, now, immediate)) running = true;
         if (!c->motion.overlay) continue;
         if (!immediate && fg_motion_enabled() && fg_x11_draw_motion(&wm->renderer, &c->motion, &c->snapshot, now)) {
             running = true;
@@ -897,6 +1097,7 @@ static void close_window(struct WM *wm, struct Client *c, uint32_t time)
 /* Workspaces. A window on another workspace is unmapped by the manager and marked away. */
 static void set_away(struct WM *wm, struct Client *c, bool away)
 {
+    slide_settle(wm, c);
     if (c->away == away) return;
     c->away = away;
     if (c->minimized) return;
@@ -938,7 +1139,7 @@ static void switch_workspace(struct WM *wm, unsigned target, uint32_t time)
     wm->ws.current = target;
     /* Map the arriving windows first so that the desktop never shows an empty frame. */
     for (struct Client *c = wm->clients; c; c = c->next)
-        if (c->kind == APPLICATION && fg_workspace_shows(&wm->ws, c->workspace)) set_away(wm, c, false);
+        if (c->kind == APPLICATION && fg_workspace_shows(&wm->ws, c->workspace) && !c->aside) set_away(wm, c, false);
     for (struct Client *c = wm->clients; c; c = c->next)
         if (c->kind == APPLICATION && !fg_workspace_shows(&wm->ws, c->workspace)) set_away(wm, c, true);
     publish_workspaces(wm);
@@ -962,6 +1163,8 @@ static void move_to_workspace(struct WM *wm, struct Client *c, unsigned target)
     c->workspace = target;
     property(wm, c->id, WIN_DESKTOP, XCB_ATOM_CARDINAL, 1, &target);
     bool away = !fg_workspace_shows(&wm->ws, target);
+    slide_settle(wm, c);
+    c->aside = false;
     set_away(wm, c, away);
     if (away) {
         if (target != FG_WORKSPACE_ALL) fg_workspace_remember(&wm->ws, target, c);
@@ -987,7 +1190,7 @@ static void resize_workspaces(struct WM *wm, unsigned count)
     wm->ws.current = current;
     if (target != current) switch_workspace(wm, target, XCB_CURRENT_TIME);
     else for (struct Client *c = wm->clients; c; c = c->next)
-        if (c->kind == APPLICATION) set_away(wm, c, !fg_workspace_shows(&wm->ws, c->workspace));
+        if (c->kind == APPLICATION) set_away(wm, c, c->aside || !fg_workspace_shows(&wm->ws, c->workspace));
     publish_workspaces(wm);
 }
 
@@ -1143,6 +1346,8 @@ static void manage(struct WM *wm, xcb_window_t id, bool existing)
         ++c->pending_unmaps;
         xcb_unmap_window(wm->c, id);
     } else c->away = true;
+    /* Opened some other way than through the window manager (the top bar), so only now. */
+    if (c->title && strcmp(c->title, "Stillo Applications") == 0) bring_back(wm, -1, false, false);
     if (c->kind == APPLICATION) {
         sync_bar(wm, c);
         if (full || max) place(wm, c, full ? FULLSCREEN : MAXIMIZED, monitor_at(wm, c->rect.x, c->rect.y));
@@ -1247,7 +1452,8 @@ static void show_preview(struct WM *wm, FgZone zone, FgRect monitor, xcb_window_
     FgRect r = fg_zone_rect(work_area(wm, monitor), zone);
     if (!wm->preview) {
         wm->preview = xcb_generate_id(wm->c);
-        uint32_t values[] = {0x0a84ff, 0x0a84ff, true}; // the theme accent
+        uint32_t accent = wm->accent ? wm->accent : 0x0a84ff;
+        uint32_t values[] = {accent, accent, true};
         xcb_create_window(wm->c, XCB_COPY_FROM_PARENT, wm->preview, wm->root, 0, 0, 1, 1, 0,
                           XCB_WINDOW_CLASS_INPUT_OUTPUT, XCB_COPY_FROM_PARENT,
                           XCB_CW_BACK_PIXEL | XCB_CW_BORDER_PIXEL | XCB_CW_OVERRIDE_REDIRECT, values);
@@ -1286,7 +1492,8 @@ static void end_drag(struct WM *wm, bool snap, int x, int y)
 
 static void begin_drag(struct WM *wm, struct Client *c, int direction, int x, int y, uint32_t time)
 {
-    if (direction < 0 || direction > DRAG_MOVE || c->kind != APPLICATION) return;
+    if (direction < 0 || direction > DRAG_MOVE || c->kind != APPLICATION || c->away) return;
+    slide_settle(wm, c);
     xcb_grab_pointer_reply_t *r = xcb_grab_pointer_reply(wm->c,
         xcb_grab_pointer(wm->c, false, wm->root, XCB_EVENT_MASK_POINTER_MOTION | XCB_EVENT_MASK_BUTTON_RELEASE,
                          XCB_GRAB_MODE_ASYNC, XCB_GRAB_MODE_ASYNC, XCB_NONE, XCB_NONE, time), NULL);
@@ -1444,10 +1651,15 @@ static void bar_hover(struct WM *wm, struct Client *c, FgDecorButton which)
 static void appearance_changed(GSettings *settings, const char *key, gpointer data)
 {
     struct WM *wm = data;
-    if (key && strcmp(key, "color-scheme") != 0 && strcmp(key, "font-name") != 0) return;
+    if (key && strcmp(key, "color-scheme") != 0 && strcmp(key, "gtk-theme") != 0 &&
+        strcmp(key, "font-name") != 0) return;
     g_autofree char *scheme = g_settings_get_string(settings, "color-scheme");
     g_autofree char *font = g_settings_get_string(settings, "font-name");
-    fg_x11_decor_style(strcmp(scheme, "prefer-light") != 0, font);
+    bool dark = strcmp(scheme, "prefer-light") != 0;
+    const FgPalette *palette = fg_palette_current(settings);
+    fg_x11_decor_style(dark, palette, font);
+    wm->accent = fg_palette_rgb(palette, dark, FG_TONE_ACCENT);
+    if (wm->preview) xcb_change_window_attributes(wm->c, wm->preview, XCB_CW_BACK_PIXEL, &wm->accent);
     for (struct Client *c = wm->clients; c; c = c->next) draw_bar(wm, c);
     xcb_flush(wm->c);
 }
@@ -1603,6 +1815,7 @@ static void desktop_changed(GSettings *settings, const char *key, gpointer data)
         resize_workspaces(wm, (unsigned)g_settings_get_int(settings, key));
         xcb_flush(wm->c);
     }
+    if (key && g_str_has_prefix(key, "hot-corner-")) arrange_corners(wm);
 }
 
 /* ---- The window switcher (switcher.c) ---- */
@@ -1619,8 +1832,8 @@ static cairo_surface_t *switcher_preview(void *data, void *window, FgX11Snapshot
     struct WM *wm = data;
     struct Client *c = window;
     if (c->minimized || c->away) {
-        /* Not on screen: a minimized window's last look, or nothing (the icon shows). */
-        if (!c->minimized || !c->snapshot.image) return NULL;
+        /* Not on screen: the last look of a minimized or moved aside window, or nothing (the icon shows). */
+        if (!(c->minimized || c->aside) || !c->snapshot.image) return NULL;
         *width = c->snapshot.width;
         *height = c->snapshot.height;
         return c->snapshot.image;
@@ -1639,6 +1852,11 @@ static int monitor_index(const struct WM *wm, FgRect r)
         if (wm->monitors[i].x == m.x && wm->monitors[i].y == m.y && wm->monitors[i].width == m.width &&
             wm->monitors[i].height == m.height) return i;
     return -1;
+}
+
+static int client_monitor(const struct WM *wm, const struct Client *c)
+{
+    return monitor_index(wm, c->rect);
 }
 
 static int compare_use(const void *a, const void *b)
@@ -1736,7 +1954,10 @@ static void run_action(struct WM *wm, int action, uint32_t time)
                                    FG_ZONE_LEFT_THIRD, FG_ZONE_CENTER_THIRD, FG_ZONE_RIGHT_THIRD,
                                    FG_ZONE_LEFT_TWO_THIRDS, FG_ZONE_RIGHT_TWO_THIRDS};
     switch (action) {
-    case FG_ACT_OVERVIEW: fg_toggle_overview(); return;
+    case FG_ACT_OVERVIEW: toggle_overview(wm); return;
+    case FG_ACT_SHOW_DESKTOP: case FG_ACT_SHOW_DESKTOP_DISPLAY:
+        toggle_aside(wm, action == FG_ACT_SHOW_DESKTOP_DISPLAY);
+        return;
     case FG_ACT_TERMINAL: fg_launch_terminal(); return;
     case FG_ACT_AGENT_TRANSLATE: fg_agent_translate(); return;
     case FG_ACT_LOCK: advance_motions(wm, true); fg_lock_session(); return;
@@ -1807,7 +2028,7 @@ static void key(struct WM *wm, const xcb_key_press_event_t *e, bool pressed)
     if (sym == XK_Super_L || sym == XK_Super_R) {
         if (pressed) wm->super_tap = mod == 0;
         else {
-            if (wm->super_tap) fg_toggle_overview();
+            if (wm->super_tap) toggle_overview(wm);
             wm->super_tap = false;
         }
         return;
@@ -1965,6 +2186,8 @@ static void dispatch(struct WM *wm, xcb_generic_event_t *event)
           XCB_INPUT_HIERARCHY_MASK_DEVICE_ENABLED)))
         fg_x11_xkb_options_keyboard_added(); /* the trackpad preferences below see this event too */
     if (fg_x11_gestures_event(wm->gestures, event)) return;
+    if (fg_x11_banners_event(wm->banners, event)) return;
+    if (fg_x11_corners_event(wm->corners, event)) return;
     if (wm->switcher && (type == XCB_MOTION_NOTIFY || type == XCB_BUTTON_PRESS || type == XCB_EXPOSE)) {
         bool closed;
         bool used = fg_x11_switcher_event(wm->switcher, event, 0, -1, &closed);
@@ -2176,8 +2399,7 @@ static bool gesture_overview_open(void *data)
 
 static void gesture_toggle_overview(void *data)
 {
-    (void)data;
-    fg_toggle_overview();
+    toggle_overview(data);
 }
 
 static void gesture_step_workspace(void *data, int delta)
@@ -2190,11 +2412,28 @@ static void gesture_step_workspace(void *data, int delta)
     xcb_flush(wm->c);
 }
 
+/* A hot corner does nothing over a fullscreen window, and only closes or locks an open overview. */
+static void corner_action(void *data, int action, FgRect monitor)
+{
+    struct WM *wm = data;
+    if (wm->switcher || wm->drag.window) return;
+    if (gesture_overview_open(wm) && action != FG_ACT_OVERVIEW && action != FG_ACT_LOCK) return;
+    for (struct Client *c = wm->clients; c; c = c->next)
+        if (c->kind == APPLICATION && c->placement == FULLSCREEN && !c->minimized && !c->away &&
+            c->rect.x < monitor.x + monitor.width && c->rect.x + c->rect.width > monitor.x &&
+            c->rect.y < monitor.y + monitor.height && c->rect.y + c->rect.height > monitor.y) return;
+    run_action(wm, action, XCB_CURRENT_TIME);
+    xcb_flush(wm->c);
+}
+
 int fg_x11_run(void)
 {
     struct WM wm = {0};
     bool ready = initialize(&wm);
     if (ready) {
+        wm.banners = fg_x11_banners_new(wm.c, wm.root);
+        wm.corners = fg_x11_corners_new(wm.c, wm.root, corner_action, &wm);
+        arrange_corners(&wm);
         wm.gestures = fg_x11_gestures_new(wm.c, wm.root, (FgX11GestureActions){
             &wm, gesture_overview_open, gesture_toggle_overview, gesture_step_workspace});
         watch_raw_keys(&wm);
@@ -2217,6 +2456,7 @@ int fg_x11_run(void)
     }
     free(wm.monitors);
     fg_x11_gestures_free(wm.gestures);
+    fg_x11_corners_free(wm.corners);
     g_clear_object(&wm.key_prefs);
     g_clear_object(&wm.desktop_prefs);
     if (wm.compositor > 0 && waitpid(wm.compositor, NULL, WNOHANG) == 0)

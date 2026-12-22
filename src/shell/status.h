@@ -55,6 +55,13 @@ GtkWidget *status_sound_sliders(void);   /* the output and input rows with their
 const char *status_sound_icon(void);
 void status_bluetooth_init(void);
 const char *status_bluetooth_icon(void); /* NULL while off or nothing is connected */
+char *status_bluetooth_summary(void);    /* "WH-1000XM3 82%", a line per connected device, or NULL */
+/* Batteries of Bluetooth devices (status-device-battery.c): what UPower knows, and the low warnings. */
+void status_device_battery_init(void (*changed)(void));
+gboolean status_device_battery_lookup(const char *address, int *percent, gboolean *charging);
+gboolean status_device_battery_low(int percent, gboolean charging);
+void status_device_battery_update(const char *address, const char *name, gboolean connected, int percent,
+                                  gboolean charging);
 /* The laptop battery (status-battery.c), through UPower's display device. Nothing shows without a battery. */
 void status_battery_init(void);
 gboolean status_battery_present(void);
@@ -66,6 +73,7 @@ char *status_battery_time_text(void);         /* "2 h 15 min left", "40 min unti
 char *status_battery_summary(void);           /* "73% · Charging · 40 min until full" */
 char *status_battery_duration(gint64 seconds);
 GtkWidget *status_battery_glyph_new(void);    /* the drawn battery, redrawn as the charge changes */
+GtkWidget *status_battery_level_new(int level, gboolean plugged);  /* the same drawing for a device's level */
 void status_battery_draw(GtkWidget *widget, cairo_t *cr, double x, double y, double scale);
 void status_phone_init(void);            /* the Phone pill, through Valent (phone.h) */
 void fg_phone_clipboard_init(void);      /* Wayland: carry clipboard text to and from Valent on Xwayland */

@@ -1,3 +1,4 @@
+#define _GNU_SOURCE
 #include "settings.h"
 #include <stdlib.h>
 #include <string.h>
@@ -141,6 +142,38 @@ static void bluetooth(Devices *d) {
     g_variant_unref(r);
 }
 
+/* Game controllers and some keyboards report their battery through the kernel, so only UPower has it. */
+static void upower_batteries(Devices *d) {
+    GVariant *r = call(d->bus, "org.freedesktop.UPower", "/org/freedesktop/UPower", "org.freedesktop.UPower",
+                       "EnumerateDevices", NULL);
+    if (!r)
+        return;
+    GVariantIter *it;
+    const char *path;
+    g_variant_get(r, "(ao)", &it);
+    while (g_variant_iter_next(it, "&o", &path)) {
+        GVariant *p = properties(d->bus, "org.freedesktop.UPower", path, "org.freedesktop.UPower.Device");
+        if (!p)
+            continue;
+        const char *native = "", *serial = "";
+        double percent = 0;
+        gboolean present = FALSE;
+        g_variant_lookup(p, "NativePath", "&s", &native);
+        g_variant_lookup(p, "Serial", "&s", &serial);
+        g_variant_lookup(p, "Percentage", "d", &percent);
+        g_variant_lookup(p, "IsPresent", "b", &present);
+        for (guint i = 0; present && i < d->bt_devices->len; i++) {
+            BtDevice *b = g_ptr_array_index(d->bt_devices, i);
+            if (b->connected && b->battery < 0 && b->address && *b->address &&
+                (!g_ascii_strcasecmp(serial, b->address) || strcasestr(native, b->address)))
+                b->battery = (int)(percent + 0.5);
+        }
+        g_variant_unref(p);
+    }
+    g_variant_iter_free(it);
+    g_variant_unref(r);
+}
+
 static void collect(GTask *task, gpointer source, gpointer data, GCancellable *cancel) {
     (void)source;
     (void)cancel;
@@ -158,6 +191,7 @@ static void collect(GTask *task, gpointer source, gpointer data, GCancellable *c
     d->bus = system_bus ? g_object_ref(system_bus) : NULL;
     (void)page;
     bluetooth(d);
+    upower_batteries(d);
     g_task_return_pointer(task, d, free_devices);
 }
 
@@ -535,7 +569,7 @@ static void bluetooth_page(GtkWidget *slot, Devices *d) {
             if (!paired)
                 paired = fg_group(slot, "My devices");
             GString *detail = g_string_new(b->connected ? "Connected" : "Not connected");
-            if (b->battery >= 0)
+            if (b->connected && b->battery >= 0)
                 g_string_append_printf(detail, " · %d%% battery", b->battery);
             /* Hidden buttons do the work; the row and the ⋯ menu press them. */
             GtkWidget *toggle = bt_button(d, b, b->connected ? "Disconnect" : "Connect", "connect");
@@ -638,9 +672,42 @@ static gboolean watch_device_bus_once(GDBusConnection *bus) {
                                            GINT_TO_POINTER(services[i].page), NULL);
     return TRUE;
 }
-void fg_devices_page(GtkWidget *body, Page page) {
+static void level_changed(GtkComboBox *box, gpointer data) {
+    const char *id = gtk_combo_box_get_active_id(box);
+    if (id)
+        g_settings_set_int(data, "device-battery-level", atoi(id));
+}
+static void battery_options(GtkWidget *body, GSettings *desktop) {
+    g_autoptr(GSettingsSchema) schema = NULL;
+    if (desktop)
+        g_object_get(desktop, "settings-schema", &schema, NULL);
+    if (!schema || !g_settings_schema_has_key(schema, "device-battery-level"))
+        return;
+    GtkWidget *group = fg_group(body, "Device batteries");
+    GtkWidget *warn = gtk_switch_new();
+    g_settings_bind(desktop, "device-battery-warning", warn, "active", G_SETTINGS_BIND_DEFAULT);
+    fg_row(group, "Low battery warning", "A notification when a connected device runs low, and again at 10%.", warn);
+    GtkWidget *level = gtk_combo_box_text_new();
+    const int levels[] = {10, 15, 20, 25, 30};
+    for (gsize i = 0; i < G_N_ELEMENTS(levels); i++) {
+        g_autofree char *id = g_strdup_printf("%d", levels[i]), *name = g_strdup_printf("%d%%", levels[i]);
+        gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(level), id, name);
+    }
+    g_autofree char *now = g_strdup_printf("%d", g_settings_get_int(desktop, "device-battery-level"));
+    if (!gtk_combo_box_set_active_id(GTK_COMBO_BOX(level), now)) {
+        g_autofree char *name = g_strdup_printf("%s%%", now);
+        gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(level), now, name);
+        gtk_combo_box_set_active_id(GTK_COMBO_BOX(level), now);
+    }
+    g_signal_connect(level, "changed", G_CALLBACK(level_changed), desktop);
+    g_object_bind_property(warn, "active", level, "sensitive", G_BINDING_SYNC_CREATE);
+    fg_row(group, "Warn at", NULL, level);
+}
+void fg_devices_page(GtkWidget *body, Page page, GSettings *desktop) {
     GtkWidget *slot = gtk_box_new(GTK_ORIENTATION_VERTICAL, 19);
     gtk_box_pack_start(GTK_BOX(body), slot, FALSE, FALSE, 0);
+    if (page == BLUETOOTH)
+        battery_options(body, desktop);
     GtkWidget *loading = gtk_spinner_new();
     gtk_spinner_start(GTK_SPINNER(loading));
     gtk_box_pack_start(GTK_BOX(slot), loading, FALSE, FALSE, 0);

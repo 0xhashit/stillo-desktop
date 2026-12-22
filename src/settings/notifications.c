@@ -341,6 +341,18 @@ static void banners(GtkWidget *body) {
     g_settings_bind(prefs, "notification-critical-sticky", sticky, "active", G_SETTINGS_BIND_DEFAULT);
     fg_row(group, "Keep urgent alerts on screen", "Critical alerts, such as a low battery, stay until you close them.",
            sticky);
+    GSettingsSchema *hover_schema = NULL;
+    g_object_get(prefs, "settings-schema", &hover_schema, NULL);
+    if (hover_schema && g_settings_schema_has_key(hover_schema, "notification-hover")) {
+        GtkWidget *hover = gtk_combo_box_text_new();
+        gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(hover), "dismiss", "Dismiss it");
+        gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(hover), "none", "Let it time out");
+        g_settings_bind(prefs, "notification-hover", hover, "active-id", G_SETTINGS_BIND_DEFAULT);
+        fg_row(group, "When the pointer rests on a banner",
+               "Dismiss it closes the banner after about a second. A click before then works as usual.",
+               hover);
+    }
+    if (hover_schema) g_settings_schema_unref(hover_schema);
 
     GtkWidget *center = fg_group(body, "Notification center");
     GtkWidget *width = gtk_scale_new_with_range(GTK_ORIENTATION_HORIZONTAL, 340, 720, 10);

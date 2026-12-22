@@ -22,6 +22,7 @@ struct Overview {
     int lane_width, lane_height;
     GdkMonitor *monitor; /* only the windows on this monitor, or every window when NULL */
     int scale;           /* X pixels per GDK unit */
+    int title_size, icon_size; /* captions, from Settings > Multitasking > Overview */
     unsigned listed_anywhere;
     GtkWidget *lane;     /* the scrolled previews: a window from another monitor can be dropped on it */
     GHashTable *buttons;
@@ -32,7 +33,7 @@ struct Tile {
     GdkDisplay *display;
     Display *x;
     Window window;
-    GtkWidget *picture, *name, *button, *status;
+    GtkWidget *picture, *name, *button, *status, *caption;
     GdkPixbuf *icon;
     gboolean minimized, redirected;
     Pixmap pixmap;
@@ -93,13 +94,14 @@ static void free_tile(gpointer data)
 
 static GdkPixbuf *window_icon(struct Overview *o, Window window)
 {
+    const unsigned long wanted = MAX(48, o->icon_size * o->scale);
     unsigned long count;
     unsigned long *v = (unsigned long *)read_property(o, window, o->icon, XA_CARDINAL, 262144, 32, &count);
     unsigned long best = 0, pos = 0, score = G_MAXULONG;
     while (v && pos + 2 <= count) {
         unsigned long w = v[pos], h = v[pos+1];
         if (!w || !h || w > 1024 || h > 1024 || w*h > count-pos-2) break;
-        unsigned long distance = w > 48 ? w-48 : 48-w;
+        unsigned long distance = w > wanted ? w-wanted : wanted-w;
         if (distance < score) { best = pos; score = distance; }
         pos += 2 + w*h;
     }
@@ -119,12 +121,12 @@ static GdkPixbuf *window_icon(struct Overview *o, Window window)
         XClassHint hint = {0};
         if (XGetClassHint(o->x, window, &hint)) {
             if (hint.res_name)
-                icon = gtk_icon_theme_load_icon(gtk_icon_theme_get_default(), hint.res_name, 48, 0, NULL);
+                icon = gtk_icon_theme_load_icon(gtk_icon_theme_get_default(), hint.res_name, (int)wanted, 0, NULL);
             if (hint.res_name) XFree(hint.res_name);
             if (hint.res_class) XFree(hint.res_class);
         }
     }
-    if (!icon) icon = gtk_icon_theme_load_icon(gtk_icon_theme_get_default(), "application-x-executable", 48, 0, NULL);
+    if (!icon) icon = gtk_icon_theme_load_icon(gtk_icon_theme_get_default(), "application-x-executable", (int)wanted, 0, NULL);
     return icon;
 }
 
@@ -546,6 +548,31 @@ static void make_drop_target(GtkWidget *widget, GCallback received, gpointer dat
     g_signal_connect(widget, "drag-data-received", received, data);
 }
 
+/* Pixel sizes chosen in Settings, times the accessibility text size; attributes win over the stylesheet. */
+static void text_size(GtkWidget *label, int pixels)
+{
+    PangoAttrList *list = pango_attr_list_new();
+    pango_attr_list_insert(list, pango_attr_size_new_absolute((int)(pixels * fg_access_text_scale() * PANGO_SCALE)));
+    gtk_label_set_attributes(GTK_LABEL(label), list);
+    pango_attr_list_unref(list);
+}
+
+static void read_caption_sizes(struct Overview *o)
+{
+    o->title_size = 13;
+    o->icon_size = 18;
+    GSettingsSchemaSource *source = g_settings_schema_source_get_default();
+    GSettingsSchema *schema = source ? g_settings_schema_source_lookup(source, "org.stillo.desktop", TRUE) : NULL;
+    if (!schema) return;
+    if (g_settings_schema_has_key(schema, "overview-title-size") && g_settings_schema_has_key(schema, "overview-icon-size")) {
+        GSettings *settings = g_settings_new_full(schema, NULL, NULL);
+        o->title_size = g_settings_get_int(settings, "overview-title-size");
+        o->icon_size = g_settings_get_int(settings, "overview-icon-size");
+        g_object_unref(settings);
+    }
+    g_settings_schema_unref(schema);
+}
+
 static GtkWidget *make_tile(struct Overview *o, Window window)
 {
     struct Tile *tile = g_new0(struct Tile, 1);
@@ -562,12 +589,16 @@ static GtkWidget *make_tile(struct Overview *o, Window window)
     tile->picture = gtk_drawing_area_new();
     gtk_widget_set_size_request(tile->picture, 154 + 2 * SHADE, 104 + 2 * SHADE);
     /* Under the picture: the app icon and window title in a pill, as in the Wayland overview. */
-    GtkWidget *caption = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 7);
+    GtkWidget *caption = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, MAX(7, o->title_size / 2));
+    tile->caption = caption;
     gtk_style_context_add_class(gtk_widget_get_style_context(caption), "fg-preview-title");
     gtk_widget_set_halign(caption, GTK_ALIGN_CENTER);
     if (tile->icon) {
-        GdkPixbuf *small = gdk_pixbuf_scale_simple(tile->icon, 18, 18, GDK_INTERP_BILINEAR);
-        GtkWidget *image = gtk_image_new_from_pixbuf(small);
+        int size = o->icon_size * o->scale;
+        GdkPixbuf *small = gdk_pixbuf_scale_simple(tile->icon, size, size, GDK_INTERP_BILINEAR);
+        cairo_surface_t *sharp = gdk_cairo_surface_create_from_pixbuf(small, o->scale, NULL);
+        GtkWidget *image = gtk_image_new_from_surface(sharp);
+        cairo_surface_destroy(sharp);
         g_object_unref(small);
         gtk_box_pack_start(GTK_BOX(caption), image, FALSE, FALSE, 0);
     }
@@ -578,6 +609,8 @@ static GtkWidget *make_tile(struct Overview *o, Window window)
     gtk_label_set_xalign(GTK_LABEL(tile->name), 0);
     tile->status = gtk_label_new("Minimized");
     gtk_style_context_add_class(gtk_widget_get_style_context(tile->status), "fg-secondary");
+    text_size(tile->name, o->title_size);
+    text_size(tile->status, o->title_size - 1);
     gtk_widget_set_no_show_all(tile->status, TRUE);
     gtk_box_pack_start(GTK_BOX(caption), tile->name, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(caption), tile->status, FALSE, FALSE, 0);
@@ -608,21 +641,32 @@ static void size_cards(struct Overview *o)
     if (!count) return;
     /* The workspace strip sits above the previews; the grid takes the rest. Pick the column count that
      * gives the largest previews (assuming 16:10 windows), at most three rows before scrolling. */
-    int lane_height = o->lane_height - (o->count > 1 ? 112 : 0);
+    int strip = 0, caption = 28;
+    gtk_widget_get_preferred_height(o->strip, NULL, &strip);
+    int lane_height = o->lane_height - MAX(112, strip + 9);
+    GHashTableIter iter;
+    gpointer button;
+    g_hash_table_iter_init(&iter, o->buttons);
+    while (g_hash_table_iter_next(&iter, NULL, &button)) {
+        struct Tile *tile = g_object_get_data(G_OBJECT(button), "fg-preview-tile");
+        int natural = 0;
+        gtk_widget_get_preferred_height(tile->caption, NULL, &natural);
+        caption = MAX(caption, natural);
+    }
     int cols = 1, rows = 1, box_width = 96, box_height = 80;
     double best = -1;
     for (int c = 1; c <= MIN(count, 4); ++c) {
         int r = MIN(3, (count + c - 1) / c);
         int bw = MAX(96, (o->lane_width - 12*(c-1)) / c - 18 - 2 * SHADE);
-        int bh = MAX(80, (lane_height - 40 - 10*(r-1)) / r - 50 - 2 * SHADE);
+        int bh = MAX(80, (lane_height - 40 - 10*(r-1)) / r - 22 - caption - 2 * SHADE);
         double size = MIN(bw / 16.0, bh / 10.0);
         if (size > best + 0.5) { best = size; cols = c; rows = r; box_width = bw; box_height = bh; }
     }
     (void)rows;
     gtk_flow_box_set_min_children_per_line(GTK_FLOW_BOX(o->row), cols);
     gtk_flow_box_set_max_children_per_line(GTK_FLOW_BOX(o->row), cols);
-    GHashTableIter iter;
-    gpointer button;
+    int beside = o->icon_size + MAX(7, o->title_size / 2) + 21; /* the icon, its gap and the pill's padding */
+    double letter = o->title_size * fg_access_text_scale() * 0.56;
     g_hash_table_iter_init(&iter, o->buttons);
     gdk_x11_display_error_trap_push(o->display);
     while (g_hash_table_iter_next(&iter, NULL, &button)) {
@@ -630,7 +674,10 @@ static void size_cards(struct Overview *o)
         XWindowAttributes attr;
         if (!XGetWindowAttributes(o->x, tile->window, &attr) || attr.width < 1 || attr.height < 1) continue;
         double scale = MIN((double)box_width/attr.width, (double)box_height/attr.height);
-        gtk_widget_set_size_request(tile->picture, MAX(1,(int)(attr.width*scale)) + 2 * SHADE,
+        /* A caption wider than its preview would push the columns out of the lane. */
+        int width = MAX(1,(int)(attr.width*scale)) + 2 * SHADE;
+        gtk_label_set_max_width_chars(GTK_LABEL(tile->name), CLAMP((int)((width - beside) / letter), 3, 48));
+        gtk_widget_set_size_request(tile->picture, width,
                                     MAX(1,(int)(attr.height*scale)) + 2 * SHADE);
     }
     gdk_x11_display_error_trap_pop_ignored(o->display);
@@ -1065,6 +1112,7 @@ GtkWidget *fg_x11_previews_new(GdkMonitor *monitor)
     o->display = display; o->x = x; o->root = RootWindow(x, screen);
     o->monitor = monitor;
     o->scale = MAX(1, gdk_window_get_scale_factor(gdk_get_default_root_window()));
+    read_caption_sizes(o);
     o->list = XInternAtom(x, "_NET_CLIENT_LIST", False);
     o->type = XInternAtom(x, "_NET_WM_WINDOW_TYPE", False);
     o->dock = XInternAtom(x, "_NET_WM_WINDOW_TYPE_DOCK", False);

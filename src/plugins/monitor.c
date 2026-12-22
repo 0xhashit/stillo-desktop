@@ -1,4 +1,4 @@
-/* The Resource Monitor: CPU, memory, swap, network and temperature in the top bar.
+/* The Resource Monitor: CPU, memory, swap, graphics card, network and temperature in the top bar.
  *
  * It is a C plugin that reads its settings the way any plugin does, through stillo-plugin.h. Settings >
  * Plugins > Resource Monitor shows the form described in org.stillo.ResourceMonitor.plugin: which values to
@@ -6,21 +6,23 @@
  * each value is its own top-bar item (the tray counts them as one); with labels only, they share one item
  * without an icon.
  *
- * It also offers a desktop widget (org.stillo.DesktopWidgets1): rings for the processor, memory, swap and
- * temperature, the processor's recent history and the network speed. Settings > Widgets chooses whether the
+ * It also offers a desktop widget (org.stillo.DesktopWidgets1): rings for the processor, memory, swap, graphics
+ * card and temperature, the processor's recent history and the network speed. The graphics card (monitor-gpu.c)
+ * shows only on a computer whose card can be read; its memory shares the card's top-bar item. Settings > Widgets chooses whether the
  * monitor shows in the top bar, on the desktop or both; the shell hides whichever is not wanted. */
 #include <gtk/gtk.h>
 #include <libayatana-appindicator/app-indicator.h>
 #include <stdio.h>
 #include <string.h>
 #include "sdk/stillo-plugin.h"
+#include "monitor-gpu.h"
 
 #define PLUGIN_ID "org.stillo.ResourceMonitor"
 
 typedef struct { guint64 rx, tx; } Traffic;
 typedef struct { guint64 total, idle; } Cpu;
 
-enum { CPU, MEMORY, SWAP, UPLOAD, DOWNLOAD, TEMPERATURE, METRICS };
+enum { CPU, MEMORY, SWAP, GPU, GPU_MEMORY, UPLOAD, DOWNLOAD, TEMPERATURE, METRICS };
 typedef struct {
     const char *key, *legacy, *name, *label, *icon, *fallback_icon;
 } Metric;
@@ -29,6 +31,8 @@ static const Metric metrics[METRICS] = {
     {"show-cpu", "monitor-cpu", "CPU", "CPU", "cpu-symbolic", "utilities-system-monitor-symbolic"},
     {"show-memory", "monitor-memory", "Memory", "RAM", "memory-symbolic", "media-flash-symbolic"},
     {"show-swap", "monitor-swap", "Swap", "Swap", "drive-harddisk-solidstate-symbolic", "drive-harddisk-symbolic"},
+    {"show-gpu", NULL, "Graphics Card", "GPU", "stillo-gpu-symbolic", "video-display-symbolic"},
+    {"show-gpu-memory", NULL, "Graphics Memory", "VRAM", "stillo-gpu-symbolic", "video-display-symbolic"},
     {"show-upload", "monitor-upload", "Upload", "Up", "network-transmit-symbolic", "go-up-symbolic"},
     {"show-download", "monitor-download", "Download", "Down", "network-receive-symbolic", "go-down-symbolic"},
     {"show-temperature", NULL, "Temperature", "Temp", "sensors-temperature-symbolic", "temperature-symbolic"},
@@ -42,7 +46,8 @@ static GHashTable *previous_links;
 static gint64 previous_time;
 static guint timer;
 static char *temperature_path;
-static double fractions[METRICS] = {-1, -1, -1, -1, -1, -1}; /* 0..1 for the rings, -1 when unknown */
+static double fractions[METRICS]; /* 0..1 for the rings, -1 when unknown (set in main) */
+static char values[METRICS][24]; /* the latest readings, "…" until the first */
 #define HISTORY 60
 static double history[HISTORY]; /* the processor load, oldest first */
 static guint history_len;
@@ -166,6 +171,38 @@ static void temperature_value(char text[24]) {
     else g_snprintf(text, 24, "%.0f°C", celsius);
 }
 
+/* Whether a value can be shown on this computer at all: a graphics card that can be read, a temperature
+ * sensor. Values that cannot are left out of the top bar, the menu and the widget. */
+static gboolean available(guint metric) {
+    if (metric == GPU) return gpu_available();
+    if (metric == GPU_MEMORY) return gpu_available() && gpu_has_memory();
+    if (metric == TEMPERATURE) return temperature_path != NULL;
+    return TRUE;
+}
+
+static gboolean wanted(guint metric) {
+    return available(metric) && stillo_settings_get_boolean(settings, metrics[metric].key);
+}
+
+/* The graphics card is read only while one of its values is shown, so the NVIDIA library stays unloaded
+ * otherwise. */
+static void gpu_values(void) {
+    if (!stillo_settings_get_boolean(settings, "show-gpu") && !stillo_settings_get_boolean(settings, "show-gpu-memory"))
+        return;
+    GpuReading gpu;
+    if (!gpu_read(&gpu)) {
+        fractions[GPU] = fractions[GPU_MEMORY] = -1;
+        g_strlcpy(values[GPU], "n/a", 24);
+        g_strlcpy(values[GPU_MEMORY], "n/a", 24);
+        return;
+    }
+    fractions[GPU] = gpu.busy;
+    g_snprintf(values[GPU], 24, "%.0f%%", 100.0 * gpu.busy);
+    fractions[GPU_MEMORY] = gpu.memory;
+    if (gpu.memory >= 0) g_snprintf(values[GPU_MEMORY], 24, "%.0f%%", 100.0 * gpu.memory);
+    else g_strlcpy(values[GPU_MEMORY], "n/a", 24);
+}
+
 /* ---- The top bar ---- */
 
 static const char *style(void) {
@@ -181,9 +218,10 @@ static const char *icon_for(guint metric) {
     return gtk_icon_theme_has_icon(theme, metrics[metric].icon) ? metrics[metric].icon : metrics[metric].fallback_icon;
 }
 
-static char values[METRICS][24] = {"…", "…", "…", "…", "…", "…"}; /* the latest readings */
 
 static void render(void);
+static void sync_menus(void);
+static gboolean gpu_was_available;
 
 /* Takes new readings. Rates and the processor load compare with the previous reading. */
 static gboolean sample(gpointer unused) {
@@ -203,7 +241,12 @@ static gboolean sample(gpointer unused) {
         previous_cpu = cpu;
     }
     memory_values(memory, swap);
+    gpu_values();
     temperature_value(heat);
+    if (gpu_was_available != gpu_available()) { /* the card could not be read after all */
+        gpu_was_available = gpu_available();
+        sync_menus();
+    }
     Traffic delta = {0};
     gboolean measured = network_rates(&delta) && previous_time && now > previous_time;
     double seconds = (now - previous_time) / 1e6;
@@ -224,12 +267,21 @@ static void render(void) {
     gboolean icons = !g_str_equal(mode, "labels"), words = !g_str_equal(mode, "icons");
     GString *line = g_string_new(NULL);
     guint shown = 0;
+    /* With icons, the graphics memory joins the graphics card's item, since both would show the card's icon. */
+    gboolean shared = icons && wanted(GPU) && wanted(GPU_MEMORY);
     for (guint i = 0; i < METRICS; i++) {
-        gboolean on = stillo_settings_get_boolean(settings, metrics[i].key);
+        gboolean on = wanted(i);
         shown += on;
         /* Network arrows stand in for an icon when the label is the only thing shown. */
         const char *label = i == UPLOAD && !icons ? "↑" : i == DOWNLOAD && !icons ? "↓" : metrics[i].label;
-        g_autofree char *text = words ? g_strdup_printf("%s %s", label, values[i]) : g_strdup(values[i]);
+        g_autofree char *text = words || (i == GPU_MEMORY && icons) ? g_strdup_printf("%s %s", label, values[i])
+                                                                    : g_strdup(values[i]);
+        if (i == GPU && shared) {
+            char *both = g_strdup_printf("%s · %s %s", text, metrics[GPU_MEMORY].label, values[GPU_MEMORY]);
+            g_free(text);
+            text = both;
+        }
+        if (i == GPU_MEMORY && shared) on = FALSE;
         if (on && !icons) {
             if (line->len) g_string_append(line, "   ");
             g_string_append(line, text);
@@ -271,6 +323,7 @@ static void sync_menus(void) {
         GtkCheckMenuItem *item = g_ptr_array_index(checks, n);
         guint metric = GPOINTER_TO_UINT(g_object_get_data(G_OBJECT(item), "metric"));
         gtk_check_menu_item_set_active(item, stillo_settings_get_boolean(settings, metrics[metric].key));
+        gtk_widget_set_visible(GTK_WIDGET(item), available(metric));
     }
     updating_menus = FALSE;
 }
@@ -311,7 +364,6 @@ static GtkWidget *add_item(GtkWidget *menu, const char *label, GCallback callbac
 static GtkMenu *build_menu(void) {
     GtkWidget *menu = gtk_menu_new();
     for (guint i = 0; i < METRICS; i++) {
-        if (i == TEMPERATURE && !temperature_path) continue;
         GtkWidget *item = gtk_check_menu_item_new_with_label(metrics[i].name);
         g_object_set_data(G_OBJECT(item), "metric", GUINT_TO_POINTER(i));
         g_signal_connect(item, "toggled", G_CALLBACK(metric_toggled), GUINT_TO_POINTER(i));
@@ -355,14 +407,13 @@ static const char widget_xml[] =
 static void open_monitor(GtkMenuItem *item, gpointer unused);
 
 static GVariant *widget_content(void) {
-    static const char *const short_names[METRICS] = {"CPU", "Memory", "Swap", "Up", "Down", "Temp"};
+    static const char *const short_names[METRICS] = {"CPU", "Memory", "Swap", "GPU", "VRAM", "Up", "Down", "Temp"};
     GVariantBuilder content, gauges, rows;
     g_variant_builder_init(&content, G_VARIANT_TYPE_VARDICT);
     g_variant_builder_init(&gauges, G_VARIANT_TYPE("a(ssd)"));
     g_variant_builder_init(&rows, G_VARIANT_TYPE("a(sss)"));
     for (guint i = 0; i < METRICS; i++) {
-        if (i == UPLOAD || i == DOWNLOAD || !stillo_settings_get_boolean(settings, metrics[i].key)) continue;
-        if (i == TEMPERATURE && !temperature_path) continue;
+        if (i == UPLOAD || i == DOWNLOAD || !wanted(i)) continue;
         g_variant_builder_add(&gauges, "(ssd)", short_names[i], values[i], fractions[i]);
     }
     gboolean up = stillo_settings_get_boolean(settings, "show-upload");
@@ -453,7 +504,8 @@ int main(int argc, char **argv) {
     /* The installed manifest gives the defaults; these cover a monitor run straight from a build tree. */
     static const char *const fallbacks[][2] = {
         {"show-cpu", "true"}, {"show-memory", "true"}, {"show-swap", "false"}, {"show-upload", "true"},
-        {"show-download", "true"}, {"show-temperature", "false"}, {"style", "icons"}, {"interval", "2"},
+        {"show-download", "true"}, {"show-temperature", "false"}, {"show-gpu", "true"}, {"show-gpu-memory", "false"},
+        {"style", "icons"}, {"interval", "2"},
         {"temperature-unit", "celsius"}};
     for (guint n = 0; n < G_N_ELEMENTS(fallbacks); n++) {
         g_autofree char *known = stillo_settings_get_string(settings, fallbacks[n][0]);
@@ -461,6 +513,12 @@ int main(int argc, char **argv) {
     }
     migrate();
     temperature_path = find_temperature();
+    gpu_find();
+    gpu_was_available = gpu_available();
+    for (guint i = 0; i < METRICS; i++) {
+        fractions[i] = -1;
+        g_strlcpy(values[i], "…", sizeof values[i]);
+    }
     checks = g_ptr_array_new();
     /* The tray sorts items by their ID, so the combined item comes first and the values follow in order. */
     combined = indicator("stillo-resource-monitor", "utilities-system-monitor-symbolic", "Resource Monitor");

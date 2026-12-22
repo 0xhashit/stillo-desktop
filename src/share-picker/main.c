@@ -2,6 +2,7 @@
  * xdg-desktop-portal-wlr runs it as its dmenu-style chooser: one choice per line on stdin, "Monitor: NAME
  * DESCRIPTION" or "Window: TITLE (IDENTIFIER)". The chosen line is printed unchanged; cancelling prints
  * nothing and exits 1, which refuses the share. Windows and screens are shown as live thumbnails. */
+#include "../core/palette.h"
 #include "thumbs.h"
 #include <gio/gdesktopappinfo.h>
 #include <gtk/gtk.h>
@@ -40,11 +41,11 @@ static GOptionEntry entries[] = {
 
 static const char css_light[] =
     "@define-color sp_bg #f5f5f7; @define-color sp_tile #e3e3e8; @define-color sp_ink #1d1d1f;"
-    "@define-color sp_muted #6e6e73; @define-color sp_accent #007aff; @define-color sp_button #e5e5ea;"
+    "@define-color sp_muted #6e6e73; @define-color sp_button #e5e5ea;"
     "@define-color sp_button_hover #dcdce1; @define-color sp_line rgba(0,0,0,0.08);";
 static const char css_dark[] =
     "@define-color sp_bg #1e1e20; @define-color sp_tile #2c2c2e; @define-color sp_ink #f2f2f7;"
-    "@define-color sp_muted #a1a1a6; @define-color sp_accent #0a84ff; @define-color sp_button #3a3a3c;"
+    "@define-color sp_muted #a1a1a6; @define-color sp_button #3a3a3c;"
     "@define-color sp_button_hover #444446; @define-color sp_line rgba(255,255,255,0.08);";
 static const char css[] =
     ".share-picker { background-color: @sp_bg; color: @sp_ink; font-family: Inter, 'Inter Variable', sans-serif; }"
@@ -71,8 +72,8 @@ static const char css[] =
     ".share-picker .sp-button { background-image: none; background-color: @sp_button; color: @sp_ink; border: none;"
     "  box-shadow: none; text-shadow: none; border-radius: 8px; min-height: 30px; padding: 0 20px; font-weight: 500; }"
     ".share-picker .sp-button:hover { background-color: @sp_button_hover; }"
-    ".share-picker .sp-button.sp-share { background-color: @sp_accent; color: white; font-weight: 600; }"
-    ".share-picker .sp-button.sp-share label { color: white; }"
+    ".share-picker .sp-button.sp-share { background-color: @sp_accent; color: @sp_on_accent; font-weight: 600; }"
+    ".share-picker .sp-button.sp-share label { color: @sp_on_accent; }"
     ".share-picker .sp-button.sp-share:hover { background-color: shade(@sp_accent, 1.08); }"
     ".share-picker .sp-button.sp-share:disabled { background-color: alpha(@sp_accent, 0.4); }"
     ".share-picker .sp-empty { color: @sp_muted; font-size: 13px; }"
@@ -97,7 +98,13 @@ static gboolean prefers_dark(void) {
 }
 
 static void load_css(void) {
-    char *all = g_strconcat(prefers_dark() ? css_dark : css_light, css, NULL);
+    gboolean dark = prefers_dark();
+    g_autofree char *theme = NULL;
+    g_object_get(gtk_settings_get_default(), "gtk-theme-name", &theme, NULL);
+    const FgPalette *colors = fg_palette_of_theme(theme);
+    g_autofree char *accent = g_strdup_printf("@define-color sp_accent %s; @define-color sp_on_accent %s;",
+        fg_palette_color(colors, dark, FG_TONE_ACCENT), fg_palette_color(colors, dark, FG_TONE_ON_ACCENT));
+    char *all = g_strconcat(dark ? css_dark : css_light, accent, css, NULL);
     GtkCssProvider *p = gtk_css_provider_new();
     gtk_css_provider_load_from_data(p, all, -1, NULL);
     gtk_style_context_add_provider_for_screen(gdk_screen_get_default(), GTK_STYLE_PROVIDER(p),

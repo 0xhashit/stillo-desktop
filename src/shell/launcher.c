@@ -78,14 +78,15 @@ static void open_companion(GdkMonitor *monitor, gboolean dark) {
     GtkWidget *backdrop = gtk_drawing_area_new();
     g_signal_connect(backdrop, "draw", G_CALLBACK(fg_draw_overview_wallpaper), NULL);
     gtk_container_add(GTK_CONTAINER(face), backdrop);
-    int dock = fg_dock_bottom_space(monitor);
-    gtk_widget_set_margin_start(previews, 22);
-    gtk_widget_set_margin_end(previews, 22);
+    GtkBorder room = fg_dock_overview_room(monitor);
+    int dock = room.bottom;
+    gtk_widget_set_margin_start(previews, 22 + room.left);
+    gtk_widget_set_margin_end(previews, 22 + room.right);
     gtk_widget_set_margin_top(previews, 20);
     gtk_widget_set_margin_bottom(previews, MAX(20, dock + 8));
     gtk_overlay_add_overlay(GTK_OVERLAY(face), previews);
     int height = area.height - 36;
-    fg_x11_previews_set_viewport(previews, area.width - 48, height - 46 - dock);
+    fg_x11_previews_set_viewport(previews, area.width - 48 - room.left - room.right, height - 46 - dock);
     GtkWidget *motion_box = fg_overview_motion_new(window, face, FALSE);
     gtk_container_add(GTK_CONTAINER(window), motion_box);
     gtk_widget_add_events(window, GDK_BUTTON_PRESS_MASK);
@@ -599,24 +600,27 @@ static void show_library(GdkMonitor *monitor, gboolean side) {
     measure_library(content, scroll, split_library, column_width);
     /* Show whole rows only: the grid's visible height is a multiple of the row pitch. */
     int limit = MAX(180, area.height - 72);
-    if (split_library) limit = MAX(180, area.height - 36 - fg_dock_bottom_space(monitor) - 48);
-    if (!GDK_IS_X11_DISPLAY(display)) limit = MIN(limit, MAX(180, area.height - 36 - fg_dock_bottom_space(monitor) - 24));
+    GtkBorder room = fg_dock_overview_room(monitor);
+    if (split_library) limit = MAX(180, area.height - 36 - room.bottom - 48);
+    if (!GDK_IS_X11_DISPLAY(display)) limit = MIN(limit, MAX(180, area.height - 36 - room.bottom - 24));
     int shown = MIN(rows, 6);
     while (shown > 1 && chrome_height + shown * row_pitch > limit) shown--;
     int height = chrome_height + shown * row_pitch;
     if (split_library) {
         /* Mission Control on Xorg: the overview fills the display under the top bar, previews on the left
          * and the library drawer on the right, sized to whole rows and kept clear of the dock. */
-        int dock = fg_dock_bottom_space(monitor);
-        gtk_widget_set_margin_bottom(gtk_widget_get_parent(content), MAX(20, dock + 8));
+        GtkWidget *panes = gtk_widget_get_parent(content);
+        gtk_widget_set_margin_bottom(panes, MAX(20, room.bottom + 8));
+        gtk_widget_set_margin_start(panes, 22 + room.left);
+        gtk_widget_set_margin_end(panes, 20 + room.right);
         gtk_widget_set_size_request(content, drawer_width, height - 40);
         gtk_widget_set_valign(content, GTK_ALIGN_CENTER);
         width = area.width;
         height = area.height - 36;
     }
     if (preview_list) fg_x11_previews_set_viewport(preview_list,
-        split_library ? width - drawer_width - 66 : width - 48,
-        split_library ? height - 46 - fg_dock_bottom_space(monitor) : 150);
+        split_library ? width - drawer_width - 66 - room.left - room.right : width - 48,
+        split_library ? height - 46 - room.bottom : 150);
     library_width = width;
     library_height_limit = height;
     library_columns = columns;
@@ -631,7 +635,7 @@ static void show_library(GdkMonitor *monitor, gboolean side) {
         gtk_widget_set_size_request(launcher, width, height);
         gtk_layer_set_anchor(GTK_WINDOW(launcher), GTK_LAYER_SHELL_EDGE_TOP, TRUE);
         /* The compositor places this surface inside the area the bar and dock leave free. */
-        int usable = area.height - 36 - fg_dock_bottom_space(monitor);
+        int usable = area.height - 36 - room.bottom;
         gtk_layer_set_margin(GTK_WINDOW(launcher), GTK_LAYER_SHELL_EDGE_TOP, MAX(0, (usable - height) / 2));
     }
     gtk_widget_show_all(launcher);

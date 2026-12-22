@@ -1,5 +1,6 @@
 #include "settings.h"
 #include "stillo.h"
+#include "hot-corners.h"
 
 /* Keyboard shortcuts and window snapping preferences. The desktop reads the same keys at run time. */
 
@@ -23,7 +24,7 @@ static const struct {
 } groups[] = {
     {"System", FG_ACT_OVERVIEW, FG_ACT_AGENT_TRANSLATE},
     {"Screenshots", FG_ACT_SCREENSHOT_UI, FG_ACT_SCREEN_RECORD},
-    {"Windows", FG_ACT_SWITCH_WINDOWS, FG_ACT_PIP},
+    {"Windows", FG_ACT_SWITCH_WINDOWS, FG_ACT_SHOW_DESKTOP_DISPLAY},
     {"Tiling", FG_ACT_TILE_TOP_LEFT, FG_ACT_TILE_RIGHT_TWO_THIRDS},
     {"Workspaces", FG_ACT_WORKSPACE_PREV, FG_ACT_COUNT - 1},
 };
@@ -357,7 +358,7 @@ static const struct {
 } kinds[] = {
     {"system", "computer-symbolic", "gray", "Overview, terminal and screen lock"},
     {"screenshots", "camera-photo-symbolic", "pink", "Capture bar, screen, window and screen recording"},
-    {"windows", "focus-windows-symbolic", "blue", "Switch, close, minimize and snap to halves"},
+    {"windows", "focus-windows-symbolic", "blue", "Switch, close, minimize, snap and show the desktop"},
     {"tiling", "view-grid-symbolic", "indigo", "Quarters and thirds of the screen"},
     {"workspaces", "view-paged-symbolic", "teal", "Switch workspaces and move windows between them"},
 };
@@ -768,6 +769,132 @@ static GtkWidget *zone_diagram(GSettings *desktop) {
     return frame;
 }
 
+/* ---- Hot corners ---- */
+
+/* What a corner can do, in the menu's order; a gap starts a new group. The names are the shortcuts' own keys. */
+static const struct {
+    const char *value, *title;
+    gboolean gap;
+} corner_choices[] = {
+    {"none", "Nothing", FALSE},
+    {"show-desktop", "Show desktop", TRUE},
+    {"show-desktop-display", "Show desktop here", FALSE},
+    {"toggle-overview", "Overview", FALSE},
+    {"workspace-previous", "Previous workspace", TRUE},
+    {"workspace-next", "Next workspace", FALSE},
+    {"screenshot-ui", "Screenshot bar", TRUE},
+    {"terminal", "Terminal", FALSE},
+    {"lock-screen", "Lock screen", FALSE},
+};
+static const char *const corner_titles[FG_CORNER_COUNT] = {"Top-left corner", "Top-right corner",
+                                                           "Bottom-left corner", "Bottom-right corner"};
+
+static guint corner_choice(const char *value) {
+    for (guint i = 0; i < G_N_ELEMENTS(corner_choices); ++i)
+        if (g_strcmp0(corner_choices[i].value, value) == 0)
+            return i;
+    return 0;
+}
+
+static void corner_label(GSettings *desktop, const char *key, gpointer button) {
+    int corner = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(button), "corner"));
+    g_autofree char *value = g_settings_get_string(desktop, key);
+    guint choice = corner_choice(value);
+    gtk_button_set_label(GTK_BUTTON(button), corner_choices[choice].title);
+    GtkStyleContext *style = gtk_widget_get_style_context(button);
+    if (choice == 0)
+        gtk_style_context_add_class(style, "fg-zone-off");
+    else
+        gtk_style_context_remove_class(style, "fg-zone-off");
+    g_autofree char *spoken = g_strdup_printf("%s: %s", corner_titles[corner], corner_choices[choice].title);
+    atk_object_set_name(gtk_widget_get_accessible(button), spoken);
+    gtk_widget_set_tooltip_text(button, spoken);
+}
+
+static void corner_picked(GtkMenuItem *item, gpointer desktop) {
+    if (!gtk_check_menu_item_get_active(GTK_CHECK_MENU_ITEM(item)))
+        return;
+    int corner = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(item), "corner"));
+    guint choice = GPOINTER_TO_UINT(g_object_get_data(G_OBJECT(item), "choice"));
+    g_settings_set_string(desktop, fg_corner_keys[corner], corner_choices[choice].value);
+}
+
+static void corner_clicked(GtkButton *button, gpointer desktop) {
+    int corner = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(button), "corner"));
+    g_autofree char *current = g_settings_get_string(desktop, fg_corner_keys[corner]);
+    GtkWidget *menu = gtk_menu_new();
+    GSList *group = NULL;
+    for (guint i = 0; i < G_N_ELEMENTS(corner_choices); ++i) {
+        if (corner_choices[i].gap)
+            gtk_menu_shell_append(GTK_MENU_SHELL(menu), gtk_separator_menu_item_new());
+        GtkWidget *item = gtk_radio_menu_item_new_with_label(group, corner_choices[i].title);
+        group = gtk_radio_menu_item_get_group(GTK_RADIO_MENU_ITEM(item));
+        gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(item), i == corner_choice(current));
+        g_object_set_data(G_OBJECT(item), "corner", GINT_TO_POINTER(corner));
+        g_object_set_data(G_OBJECT(item), "choice", GUINT_TO_POINTER(i));
+        g_signal_connect(item, "toggled", G_CALLBACK(corner_picked), desktop);
+        gtk_menu_shell_append(GTK_MENU_SHELL(menu), item);
+    }
+    gtk_widget_show_all(menu);
+    gtk_menu_attach_to_widget(GTK_MENU(menu), GTK_WIDGET(button), NULL);
+    gtk_menu_popup_at_widget(GTK_MENU(menu), GTK_WIDGET(button), GDK_GRAVITY_SOUTH_WEST, GDK_GRAVITY_NORTH_WEST, NULL);
+}
+
+static void corner_delay_picked(GtkComboBox *box, gpointer desktop) {
+    const char *id = gtk_combo_box_get_active_id(box);
+    if (id)
+        g_settings_set_int(desktop, "hot-corner-delay", atoi(id));
+}
+
+static void corners_section(GtkWidget *body, GSettings *desktop) {
+    g_autoptr(GSettingsSchema) schema = NULL;
+    g_object_get(desktop, "settings-schema", &schema, NULL);
+    if (!g_settings_schema_has_key(schema, fg_corner_keys[0]))
+        return;
+    GtkWidget *card = fg_group(body, "Hot corners");
+    if (fg_indexing())
+        for (int c = 0; c < FG_CORNER_COUNT; ++c)
+            fg_row(card, corner_titles[c], "Hot corner", NULL);
+    GtkWidget *frame = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+    gtk_style_context_add_class(gtk_widget_get_style_context(frame), "fg-screen");
+    gtk_widget_set_size_request(frame, -1, 200);
+    g_object_set_data_full(G_OBJECT(frame), "fg-title", g_strdup("Hot corners"), g_free);
+    GtkWidget *grid = gtk_grid_new();
+    gtk_grid_set_row_homogeneous(GTK_GRID(grid), TRUE);
+    gtk_grid_set_column_homogeneous(GTK_GRID(grid), TRUE);
+    gtk_container_set_border_width(GTK_CONTAINER(grid), 10);
+    gtk_box_pack_start(GTK_BOX(frame), grid, TRUE, TRUE, 0);
+    for (int c = 0; c < FG_CORNER_COUNT; ++c) {
+        gboolean right = c == FG_CORNER_TOP_RIGHT || c == FG_CORNER_BOTTOM_RIGHT;
+        gboolean bottom = c == FG_CORNER_BOTTOM_LEFT || c == FG_CORNER_BOTTOM_RIGHT;
+        GtkWidget *button = gtk_button_new_with_label("");
+        g_object_set_data(G_OBJECT(button), "corner", GINT_TO_POINTER(c));
+        gtk_widget_set_halign(button, right ? GTK_ALIGN_END : GTK_ALIGN_START);
+        gtk_widget_set_valign(button, bottom ? GTK_ALIGN_END : GTK_ALIGN_START);
+        gtk_widget_set_hexpand(button, TRUE);
+        gtk_widget_set_vexpand(button, TRUE);
+        g_signal_connect(button, "clicked", G_CALLBACK(corner_clicked), desktop);
+        g_autofree char *changed = g_strconcat("changed::", fg_corner_keys[c], NULL);
+        g_signal_connect_object(desktop, changed, G_CALLBACK(corner_label), button, 0);
+        corner_label(desktop, fg_corner_keys[c], button);
+        gtk_grid_attach(GTK_GRID(grid), button, right, bottom, 1, 1);
+    }
+    fg_card_add(card, frame);
+    GtkWidget *delay = gtk_combo_box_text_new();
+    static const struct { int ms; const char *title; } waits[] = {{0, "At once"}, {150, "After a moment"},
+                                                                  {500, "After half a second"}};
+    int current = g_settings_get_int(desktop, "hot-corner-delay");
+    for (guint i = 0; i < G_N_ELEMENTS(waits); ++i) {
+        g_autofree char *id = g_strdup_printf("%d", waits[i].ms);
+        gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(delay), id, waits[i].title);
+        if (current >= waits[i].ms)
+            gtk_combo_box_set_active(GTK_COMBO_BOX(delay), (int)i);
+    }
+    g_signal_connect(delay, "changed", G_CALLBACK(corner_delay_picked), desktop);
+    fg_row(card, "Act when the pointer rests there",
+           "Corners do nothing over a fullscreen window, or where another display continues.", delay);
+}
+
 static char *pixel_text(GtkScale *scale, double value, gpointer data) {
     (void)scale;
     (void)data;
@@ -786,6 +913,7 @@ static GtkWidget *pixel_slider(GSettings *desktop, const char *key, double low, 
 
 void fg_multitasking_page(GtkWidget *body, GSettings *desktop) {
     fg_switcher_section(body);
+    if (desktop) fg_overview_section(body, desktop);
     GtkWidget *card = fg_group(body, "Workspaces");
     if (!desktop) {
         fg_row(card, "Desktop preferences unavailable", NULL, NULL);
@@ -794,6 +922,7 @@ void fg_multitasking_page(GtkWidget *body, GSettings *desktop) {
     GtkWidget *count = gtk_spin_button_new_with_range(1, FG_WORKSPACES_MAX, 1);
     g_settings_bind(desktop, "workspace-count", count, "value", G_SETTINGS_BIND_DEFAULT);
     fg_row(card, "Number of workspaces", "Windows on a removed workspace move to the last one.", count);
+    corners_section(body, desktop);
     card = fg_group(body, "Snap zones");
     GtkWidget *diagram = zone_diagram(desktop);
     g_object_set_data_full(G_OBJECT(diagram), "fg-title", g_strdup("Snap zones"), g_free);

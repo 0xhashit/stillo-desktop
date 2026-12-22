@@ -26,6 +26,8 @@ static const struct {
     [FG_ACT_MAXIMIZE] = {"maximize", "Maximize window"},
     [FG_ACT_RESTORE] = {"restore", "Restore window size"},
     [FG_ACT_PIP] = {"picture-in-picture", "Picture in picture"},
+    [FG_ACT_SHOW_DESKTOP] = {"show-desktop", "Show the desktop, or bring the windows back"},
+    [FG_ACT_SHOW_DESKTOP_DISPLAY] = {"show-desktop-display", "Show the desktop on the current display only"},
     [FG_ACT_TILE_TOP_LEFT] = {"tile-top-left", "Tile to the top-left quarter"},
     [FG_ACT_TILE_TOP_RIGHT] = {"tile-top-right", "Tile to the top-right quarter"},
     [FG_ACT_TILE_BOTTOM_LEFT] = {"tile-bottom-left", "Tile to the bottom-left quarter"},

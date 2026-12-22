@@ -34,7 +34,7 @@ static const Category categories[] = {
     [NETWORK] = {"network", "Network", "network-wired-symbolic", "ethernet connections IP wired internet"},
     [WIFI] = {"wifi", "Wi-Fi", "network-wireless-symbolic", "wifi wireless SSID internet"},
     [VPN] = {"vpn", "VPN", "network-vpn-symbolic", "private network WireGuard OpenVPN"},
-    [BLUETOOTH] = {"bluetooth", "Bluetooth", "bluetooth-active-symbolic", "pair devices headphones radio"},
+    [BLUETOOTH] = {"bluetooth", "Bluetooth", "bluetooth-active-symbolic", "pair devices headphones radio battery"},
     [PHONE] = {"phone", "Phone", "phone-symbolic",
                "Android iPhone KDE Connect Valent pair notifications clipboard sync send files battery ring find my phone"},
     [POWER] = {"power", "Power", "battery-full-charged-symbolic",
@@ -543,10 +543,10 @@ static void scheme_changed(GSettings *s, const char *key, gpointer unused) {
 }
 
 static void appearance(GtkWidget *body) {
-    fg_background_section(body, interface, indexing >= 0);
     GtkWidget *card = fg_group(body, "Color");
     if (!interface) {
         fg_row(card, "Desktop preferences unavailable", "Install gsettings-desktop-schemas.", NULL);
+        fg_background_section(body, interface, indexing >= 0);
         return;
     }
     GtkWidget *modes = gtk_combo_box_text_new();
@@ -555,6 +555,8 @@ static void appearance(GtkWidget *body) {
     gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(modes), "prefer-light", "Light");
     g_settings_bind(interface, "color-scheme", modes, "active-id", G_SETTINGS_BIND_DEFAULT);
     fg_row(card, "Color scheme", "Applied to Stillo and compatible applications.", modes);
+    fg_color_themes(card, desktop, interface);
+    fg_background_section(body, interface, indexing >= 0);
     card = fg_group(body, "Text and motion");
     fg_font_rows(card, interface);
     GtkWidget *scale = gtk_spin_button_new_with_range(0.75, 2.50, 0.05);
@@ -791,7 +793,7 @@ static void build_page(GtkWidget *contents, Page page) {
         fg_phone_page(contents, desktop);
         break;
     case BLUETOOTH:
-        fg_devices_page(contents, page);
+        fg_devices_page(contents, page, desktop);
         break;
     case POWER:
         fg_power_page(contents, desktop);
@@ -1050,6 +1052,8 @@ static void show_results(void) {
 
 static gboolean refresh_now(gpointer data) {
     (void)data;
+    /* An open menu or list belongs to a widget a rebuild destroys: wait until it closes. */
+    if (gtk_grab_get_current()) return G_SOURCE_CONTINUE;
     pending_refresh = 0;
     fg_rebuild();
     return G_SOURCE_REMOVE;
@@ -1328,7 +1332,7 @@ static int command(GApplication *application, GApplicationCommandLine *cli, gpoi
         return 2;
     }
     if (page && g_str_equal(page, "background"))
-        page = "appearance"; /* the Background section leads the Appearance page */
+        page = "appearance"; /* the Background section is near the top of the Appearance page */
     if (plugin) {
         if (page && g_str_equal(page, "widgets"))
             fg_widgets_select(plugin);

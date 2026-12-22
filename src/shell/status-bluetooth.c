@@ -1,14 +1,14 @@
 /* Bluetooth in the status panel: a pill that powers the first adapter, and a menu of paired devices to
- * connect or disconnect, with their battery level when BlueZ knows it. Pairing new devices stays in
+ * connect or disconnect, with their battery level when BlueZ or UPower knows it. Pairing new devices stays in
  * Settings > Bluetooth, which owns the pairing agent. */
 #include "status.h"
 
 #define BLUEZ "org.bluez"
 
 typedef struct {
-    char *path, *name, *icon;
-    gboolean paired, connected, busy;
-    int battery; /* -1: unknown */
+    char *path, *address, *name, *icon;
+    gboolean paired, connected, busy, charging;
+    int bluez_battery, battery; /* -1: unknown */
 } Device;
 
 static GDBusConnection *bus;
@@ -20,10 +20,27 @@ static Pill pill = {.id = "bluetooth"};
 
 static void device_free(gpointer data) {
     Device *d = data;
-    g_free(d->path); g_free(d->name); g_free(d->icon); g_free(d);
+    g_free(d->path); g_free(d->address); g_free(d->name); g_free(d->icon); g_free(d);
 }
 
 static void fetch(void);
+
+/* BlueZ's own reading wins; UPower fills in the devices only the kernel reads, and whether they charge. */
+static void read_batteries(void) {
+    for (guint i = 0; i < devices->len; i++) {
+        Device *d = g_ptr_array_index(devices, i);
+        int percent = -1;
+        d->charging = FALSE;
+        if (d->connected) status_device_battery_lookup(d->address, &percent, &d->charging);
+        d->battery = !d->connected ? -1 : d->bluez_battery >= 0 ? d->bluez_battery : percent;
+        status_device_battery_update(d->address, d->name, d->connected, d->battery, d->charging);
+    }
+}
+
+static void readings_changed(void) {
+    read_batteries();
+    status_changed();
+}
 
 static void objects_ready(GObject *source, GAsyncResult *result, gpointer data) {
     (void)data;
@@ -54,15 +71,16 @@ static void objects_ready(GObject *source, GAsyncResult *result, gpointer data) 
             if (p) {
                 Device *d = g_new0(Device, 1);
                 d->path = g_strdup(path);
-                d->battery = -1;
+                d->bluez_battery = d->battery = -1;
                 if (!g_variant_lookup(p, "Alias", "s", &d->name)) g_variant_lookup(p, "Name", "s", &d->name);
                 g_variant_lookup(p, "Icon", "s", &d->icon);
+                g_variant_lookup(p, "Address", "s", &d->address);
                 g_variant_lookup(p, "Paired", "b", &d->paired);
                 g_variant_lookup(p, "Connected", "b", &d->connected);
                 d->busy = g_hash_table_contains(busy, path);
                 GVariant *b = g_variant_lookup_value(ifaces, "org.bluez.Battery1", G_VARIANT_TYPE("a{sv}"));
                 guint8 level;
-                if (b && g_variant_lookup(b, "Percentage", "y", &level)) d->battery = level;
+                if (b && g_variant_lookup(b, "Percentage", "y", &level)) d->bluez_battery = level;
                 if (b) g_variant_unref(b);
                 if (d->paired) g_ptr_array_add(devices, d);
                 else device_free(d);
@@ -74,6 +92,7 @@ static void objects_ready(GObject *source, GAsyncResult *result, gpointer data) 
         g_variant_unref(reply);
     }
     g_hash_table_destroy(busy);
+    read_batteries();
     status_changed();
     if (again) {
         again = FALSE;
@@ -117,11 +136,30 @@ static int connected_count(const Device **first) {
     return count;
 }
 
+/* The connected device most in need of charging, or NULL. */
+static const Device *lowest(void) {
+    const Device *low = NULL;
+    for (guint i = 0; i < devices->len; i++) {
+        const Device *d = g_ptr_array_index(devices, i);
+        if (d->connected && status_device_battery_low(d->battery, d->charging) && (!low || d->battery < low->battery))
+            low = d;
+    }
+    return low;
+}
+
+/* "82% · WH-1000XM3": the level first, so a long name never cuts it off. */
+static char *device_text(const Device *d) {
+    const char *name = d->name ? d->name : "1 device";
+    return d->battery >= 0 ? g_strdup_printf("%d%% · %s", d->battery, name) : g_strdup(name);
+}
+
 static void bt_sync(Pill *p) {
     const Device *first = NULL;
     int count = powered ? connected_count(&first) : 0;
+    const Device *low = count > 1 ? lowest() : NULL;
     g_autofree char *subtitle = !powered ? g_strdup("Off")
-        : count == 1 ? g_strdup(first->name ? first->name : "1 device")
+        : count == 1 ? device_text(first)
+        : low ? device_text(low)
         : count > 1 ? g_strdup_printf("%d devices", count) : g_strdup("On");
     status_pill_set(p, powered ? "bluetooth-active-symbolic" : "bluetooth-disabled-symbolic", "Bluetooth",
                     subtitle, powered, adapter != NULL);
@@ -179,6 +217,18 @@ static const char *device_icon(const Device *d) {
     return "bluetooth-active-symbolic";
 }
 
+/* "82%" and the drawn battery at the end of a device's row, as the top bar shows a laptop's. */
+static void add_level(GtkWidget *row, const Device *d, const char *detail) {
+    GtkWidget *line = g_object_get_data(G_OBJECT(row), "fg-line");
+    g_autofree char *percent = g_strdup_printf("%d%%", d->battery);
+    GtkWidget *label = gtk_label_new(percent);
+    status_style(label, "fg-qs-detail");
+    gtk_box_pack_end(GTK_BOX(line), status_battery_level_new(d->battery, d->charging), FALSE, FALSE, 0);
+    gtk_box_pack_end(GTK_BOX(line), label, FALSE, FALSE, 0);
+    g_autofree char *spoken = g_strdup_printf("%s, %s, battery %s", d->name ? d->name : "Device", detail, percent);
+    atk_object_set_name(gtk_widget_get_accessible(row), spoken);
+}
+
 static void menu(GtkWidget *box, gpointer data) {
     (void)data;
     if (!powered) {
@@ -190,9 +240,11 @@ static void menu(GtkWidget *box, gpointer data) {
         for (guint i = 0; i < devices->len; i++) {
             Device *d = g_ptr_array_index(devices, i);
             g_autofree char *detail = d->busy ? g_strdup(d->connected ? "Disconnecting…" : "Connecting…")
-                : d->connected && d->battery >= 0 ? g_strdup_printf("Connected · battery %d%%", d->battery)
+                : d->connected && d->battery >= 0 && d->charging ? g_strdup("Connected · charging")
+                : d->connected && status_device_battery_low(d->battery, d->charging) ? g_strdup("Connected · low battery")
                 : g_strdup(d->connected ? "Connected" : "Not connected");
             GtkWidget *row = status_menu_row(box, device_icon(d), d->name ? d->name : "Device", detail, d->connected);
+            if (d->connected && d->battery >= 0) add_level(row, d, detail);
             g_object_set_data_full(G_OBJECT(row), "fg-path", g_strdup(d->path), g_free);
             g_signal_connect(row, "clicked", G_CALLBACK(device_clicked), NULL);
         }
@@ -204,6 +256,18 @@ const char *status_bluetooth_icon(void) {
     return powered && connected_count(NULL) > 0 ? "bluetooth-active-symbolic" : NULL;
 }
 
+char *status_bluetooth_summary(void) {
+    if (!powered) return NULL;
+    GString *s = g_string_new(NULL);
+    for (guint i = 0; i < devices->len; i++) {
+        const Device *d = g_ptr_array_index(devices, i);
+        if (!d->connected) continue;
+        g_string_append_printf(s, "%s%s", s->len ? "\n" : "", d->name ? d->name : "Device");
+        if (d->battery >= 0) g_string_append_printf(s, " %d%%%s", d->battery, d->charging ? ", charging" : "");
+    }
+    return g_string_free(s, s->len == 0);
+}
+
 void status_bluetooth_init(void) {
     devices = g_ptr_array_new_with_free_func(device_free);
     pill.sync = bt_sync;
@@ -212,6 +276,7 @@ void status_bluetooth_init(void) {
     status_pill_register(&pill);
     bus = g_bus_get_sync(G_BUS_TYPE_SYSTEM, NULL, NULL);
     if (!bus) return;
+    status_device_battery_init(readings_changed);
     g_dbus_connection_signal_subscribe(bus, BLUEZ, NULL, NULL, NULL, NULL, G_DBUS_SIGNAL_FLAGS_NONE, bluez_signal,
                                        NULL, NULL);
     g_dbus_connection_signal_subscribe(bus, "org.freedesktop.DBus", "org.freedesktop.DBus", "NameOwnerChanged",

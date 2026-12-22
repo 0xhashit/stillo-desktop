@@ -50,7 +50,7 @@ pkgver() {
 }
 
 build() {
-  arch-meson "$_repo" build -Dsystem_backend=pacman
+  arch-meson "$_repo" build -Dsystem_backend=pacman -Dubuntu_theme=disabled
   meson compile -C build
 }
 

@@ -89,6 +89,8 @@ struct Overview {
     double progress;
     bool closing;
     FgWlStyle style;
+    int title, icon; /* caption sizes, from Settings > Multitasking > Overview */
+    int caption;     /* the room a caption takes under its preview */
     /* progress is drawn as is. A swipe sets it directly; otherwise it glides on a critically damped spring,
      * which keeps its speed when the direction reverses halfway (Super pressed twice, a released swipe). */
     bool direct, gliding;
@@ -111,8 +113,8 @@ static struct Backdrop {
     cairo_surface_t *thumb;
 } backdrops[SCREENS_MAX];
 
-/* PAD keeps room for the focus ring around a preview, CAPTION holds the icon and title pill under it. */
-enum { PAD = 12, CAPTION = 46, LABEL_GAP = 10, RADIUS = 12, RING_GAP = 3, STRIP_LABEL = 20 };
+/* PAD keeps room for the focus ring around a preview. */
+enum { PAD = 12, LABEL_GAP = 10, LABEL_BELOW = 8, RADIUS = 12, RING_GAP = 3, STRIP_LABEL = 20 };
 /* The close button sits on the preview's top-left corner, as in Mission Control; HIT is its round target. */
 enum { CLOSE = 26, CLOSE_INSET = 5, CLOSE_HIT = 17 };
 
@@ -120,14 +122,14 @@ static int pixels(double value) {
     return (int)(value + 0.5);
 }
 
-static double fit(struct Tile *t, int width, int height) {
+static double fit(struct Tile *t, int width, int height, int caption) {
     return MIN(1., MIN(MAX(1, width - 2 * PAD) / (double)t->crop.width,
-                       MAX(1, height - PAD - CAPTION) / (double)t->crop.height));
+                       MAX(1, height - PAD - caption) / (double)t->crop.height));
 }
 
 static void layout_tiles(struct Screen *o) {
     FgRect a = o->lane;
-    const int gap = CLAMP(MIN(a.width, a.height) / 28, 8, 24);
+    const int gap = CLAMP(MIN(a.width, a.height) / 28, 8, 24), caption = o->overview->caption;
     double best = -1;
     int count = (int)o->count;
     int columns = 1, cw = 1, ch = 1, gy = gap;
@@ -139,7 +141,7 @@ static void layout_tiles(struct Screen *o) {
         double score = 0;
         for (int i = 0; i < count; ++i) {
             struct Tile *t = &o->tiles[i];
-            double zoom = fit(t, width, height);
+            double zoom = fit(t, width, height, caption);
             score += zoom * zoom * t->crop.width * t->crop.height;
         }
         if (score > best) {
@@ -156,18 +158,18 @@ static void layout_tiles(struct Screen *o) {
         int end = MIN(first + columns, count), rw = 0, rh = 0;
         for (int i = first; i < end; ++i) {
             struct Tile *t = &o->tiles[i];
-            t->zoom = fit(t, cw, ch);
+            t->zoom = fit(t, cw, ch, caption);
             t->bounds.width = MAX(1, pixels(t->crop.width * t->zoom));
             t->bounds.height = MAX(1, pixels(t->crop.height * t->zoom));
             rw += t->bounds.width + 2 * PAD + (i == first ? 0 : gap);
-            rh = MAX(rh, t->bounds.height + PAD + CAPTION);
+            rh = MAX(rh, t->bounds.height + PAD + caption);
         }
         int x = a.x + (a.width - rw) / 2;
         for (int i = first; i < end; ++i) {
             struct Tile *t = &o->tiles[i];
             /* Previews of one row share a baseline for their captions, as in Mission Control. */
             t->bounds.x = x + PAD;
-            t->bounds.y = y + PAD + (rh - PAD - CAPTION - t->bounds.height);
+            t->bounds.y = y + PAD + (rh - PAD - caption - t->bounds.height);
             x += t->bounds.width + 2 * PAD + gap;
         }
         y += rh + (end == count ? 0 : gy);
@@ -220,8 +222,8 @@ static void paint_tile(struct Screen *s, struct Tile *tile, bool marked) {
         tile->label_marked = marked;
         tile->minimized = w->minimized;
         g_autofree char *clean = g_utf8_make_valid(title, -1);
-        fg_wl_label_paint(tile->label, s->scale, clean, window_app(w), marked, w->minimized, room, o->style,
-                          &tile->label_width, &tile->label_height);
+        fg_wl_label_paint(tile->label, s->scale, clean, window_app(w), marked, w->minimized, room, o->title, o->icon,
+                          o->style, &tile->label_width, &tile->label_height);
     }
 }
 
@@ -695,6 +697,22 @@ static FgWlStyle overview_style(void) {
     return light ? FG_WL_STYLE_LIGHT : FG_WL_STYLE_DARK;
 }
 
+/* The caption sizes chosen in Settings, read when the overview opens. */
+static void caption_sizes(struct Overview *o) {
+    o->title = 13;
+    o->icon = 18;
+    GSettingsSchemaSource *schemas = g_settings_schema_source_get_default();
+    g_autoptr(GSettingsSchema) schema =
+        schemas ? g_settings_schema_source_lookup(schemas, "org.stillo.desktop", TRUE) : NULL;
+    if (schema && g_settings_schema_has_key(schema, "overview-title-size") &&
+        g_settings_schema_has_key(schema, "overview-icon-size")) {
+        g_autoptr(GSettings) prefs = g_settings_new_full(schema, NULL, NULL);
+        o->title = g_settings_get_int(prefs, "overview-title-size");
+        o->icon = g_settings_get_int(prefs, "overview-icon-size");
+    }
+    o->caption = LABEL_GAP + fg_wl_label_height(o->title, o->icon) + LABEL_BELOW;
+}
+
 /* Lays the blurred wallpaper over the sharp copy; it fades in with the overview. */
 static void soften(struct Screen *s, struct wlr_surface *bg) {
     struct wlr_client_buffer *client = bg->buffer;
@@ -760,6 +778,24 @@ static bool open_screen(struct Overview *o, struct Screen *s, struct wlr_output 
     int right = MIN(usable.x + usable.width, area.x + area.width - library) - margin;
     s->lane = (FgRect){usable.x + margin, usable.y + margin, MAX(1, right - usable.x - margin),
                        MAX(1, usable.height - 2 * margin)};
+    /* A dock that hides reserves no space, but over the overview nothing covers it, so it shows (or comes up
+     * under the pointer). Keep the previews and their captions off its whole surface, magnified icons included. */
+    struct wlr_box dock;
+    uint32_t anchor = 0;
+    if (m && fg_wl_dock_box(m, &dock, &anchor)) {
+        enum { CLEAR = 8 };
+        bool left = (anchor & ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT) && !(anchor & ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT);
+        bool side = left || ((anchor & ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT) && !(anchor & ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT));
+        int x2 = s->lane.x + s->lane.width, y2 = s->lane.y + s->lane.height;
+        if (left)
+            s->lane.x = MAX(s->lane.x, dock.x + dock.width + CLEAR);
+        else if (side)
+            x2 = MIN(x2, dock.x - CLEAR);
+        else
+            y2 = MIN(y2, dock.y - CLEAR);
+        s->lane.width = MAX(1, x2 - s->lane.x);
+        s->lane.height = MAX(1, y2 - s->lane.y);
+    }
     s->base_lane = s->lane;
     // A fresh copy of this output's wallpaper lies beneath its previews.
     struct Panel *panel;
@@ -816,6 +852,7 @@ void fg_wl_overview_toggle(struct Desktop *d) {
     }
     fg_wl_gestures_cancel(d);
     fg_wl_motion_cancel_all(d);
+    fg_wl_aside_return_all(d);
     fg_wl_sync_workspace_count(d);
     /* With no windows on any workspace the shell shows its library instead. */
     if (!has_windows(d)) {
@@ -833,6 +870,7 @@ void fg_wl_overview_toggle(struct Desktop *d) {
     d->overview = o;
     o->desktop = d;
     o->style = overview_style();
+    caption_sizes(o);
     fg_wl_style_backdrop(o->style, o->veil, o->fallback, &o->blur);
     o->progress = fg_motion_enabled() ? 0. : 1.;
     struct wlr_output *pressed = wlr_output_layout_output_at(d->layout, d->cursor->x, d->cursor->y);

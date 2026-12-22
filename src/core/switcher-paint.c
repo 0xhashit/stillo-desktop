@@ -4,6 +4,7 @@
  * window pixmaps on Xorg). */
 #include "switcher.h"
 #include "art.h"
+#include "palette.h"
 #include <cairo.h>
 #include <gio/gio.h>
 #include <math.h>
@@ -42,8 +43,16 @@ static const Look looks[] = {
 
 enum { PREVIEW_RADIUS = 10, CARD_RADIUS = 16, CAPTION_ICON = 18, SHADOW_MARGIN = 44 };
 
+/* The accent of the chosen color theme, read with the look when the switcher opens. */
+static const FgPalette *colors = &fg_palettes[0];
+
 static const Look *look(FgSwitchLook l) {
-    return &looks[(unsigned)l < G_N_ELEMENTS(looks) ? l : FG_SWITCH_DARK];
+    static Look tinted;
+    if ((unsigned)l >= G_N_ELEMENTS(looks)) l = FG_SWITCH_DARK;
+    if (l != FG_SWITCH_DARK && l != FG_SWITCH_LIGHT) return &looks[l];
+    tinted = looks[l];
+    fg_rgb_parts(fg_palette_rgb(colors, l == FG_SWITCH_DARK, FG_TONE_ACCENT), tinted.accent);
+    return &tinted;
 }
 
 FgSwitchLook fg_switch_look(void) {
@@ -55,6 +64,7 @@ FgSwitchLook fg_switch_look(void) {
         g_autoptr(GSettings) prefs = g_settings_new_full(interface, NULL, NULL);
         g_autofree char *scheme = g_settings_get_string(prefs, "color-scheme");
         light = g_str_equal(scheme, "prefer-light");
+        colors = fg_palette_current(prefs);
     }
     g_autoptr(GSettingsSchema) a11y = g_settings_schema_source_lookup(schemas, "org.gnome.desktop.a11y.interface", TRUE);
     if (a11y && g_settings_schema_has_key(a11y, "high-contrast")) {

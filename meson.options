@@ -1,4 +1,5 @@
 option('system_backend', type: 'combo', choices: ['auto', 'apt', 'pacman', 'none'], value: 'auto',
        description: 'Select native package hooks for the target system. Runtime checks are independent.')
-option('ubuntu_theme', type: 'feature', value: 'auto',
+# Not a feature option: Arch builds pass --auto-features enabled, which would switch the Ubuntu look on there.
+option('ubuntu_theme', type: 'combo', choices: ['auto', 'enabled', 'disabled'], value: 'auto',
        description: 'Use the Ubuntu edition artwork and palettes (auto on native Ubuntu builds).')

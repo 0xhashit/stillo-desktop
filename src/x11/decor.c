@@ -1,5 +1,6 @@
 #include "decor.h"
 #include "../core/profile-style.h"
+#include "../core/palette.h"
 #include <cairo-xcb.h>
 #include <math.h>
 #include <pango/pangocairo.h>
@@ -17,7 +18,7 @@ static struct {
     xcb_visualtype_t *visual;
     bool has_shape;
     /* The theme palette: bar, bar when inactive, text, dimmed text, hairline, accent. */
-    Color bar, idle, ink, muted, line, accent;
+    Color bar, idle, ink, muted, line, accent, on_accent;
     char *font;
 } s;
 
@@ -37,16 +38,18 @@ void fg_x11_decor_setup(xcb_connection_t *connection, xcb_screen_t *screen, bool
     s.screen = screen;
     s.visual = root_visual(screen);
     s.has_shape = has_shape;
-    fg_x11_decor_style(true, NULL);
+    fg_x11_decor_style(true, NULL, NULL);
 }
 
-void fg_x11_decor_style(bool dark, const char *font) {
-    s.bar = hex(dark ? 0x2c2c2e : 0xececee);
-    s.idle = hex(dark ? 0x252527 : 0xf5f5f7);
-    s.ink = hex(dark ? 0xf2f2f7 : 0x1d1d1f);
-    s.muted = hex(dark ? 0xa1a1a6 : 0x6e6e73);
-    s.line = hex(dark ? 0x48484a : 0xc7c7cc);
-    s.accent = hex(dark ? 0x0a84ff : 0x007aff);
+void fg_x11_decor_style(bool dark, const FgPalette *p, const char *font) {
+    if (!p) p = &fg_palettes[0];
+    s.bar = hex(fg_palette_rgb(p, dark, FG_TONE_SURFACE));
+    s.idle = hex(fg_palette_rgb(p, dark, dark ? FG_TONE_VIEW : FG_TONE_BACKGROUND));
+    s.ink = hex(fg_palette_rgb(p, dark, FG_TONE_INK));
+    s.muted = hex(fg_palette_rgb(p, dark, FG_TONE_MUTED));
+    s.line = hex(fg_palette_rgb(p, dark, FG_TONE_BORDER));
+    s.accent = hex(fg_palette_rgb(p, dark, FG_TONE_ACCENT));
+    s.on_accent = hex(fg_palette_rgb(p, dark, FG_TONE_ON_ACCENT));
     g_free(s.font);
     s.font = g_strdup(font && *font ? font : "Sans 10");
 }
@@ -183,7 +186,7 @@ void fg_x11_decor_draw(FgX11Decor *d, const char *title, bool active, bool maxim
             else source(cr, s.ink, d->pressed == b ? 0.18 : 0.10);
             cairo_fill(cr);
         }
-        if (accent) cairo_set_source_rgb(cr, 1, 1, 1);
+        if (accent) source(cr, s.on_accent, 1);
         else source(cr, active ? s.ink : s.muted, 1);
         glyph(cr, b, maximized, cx, cy);
     }

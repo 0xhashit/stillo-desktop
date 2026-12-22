@@ -271,12 +271,13 @@ void fg_wl_request_frames(struct Desktop *d) {
 }
 
 void fg_wl_motion_cancel(struct Window *w) {
+    fg_wl_aside_settle(w);
     if (!w->motion)
         return;
     fg_wl_snapshot_destroy(w->motion->image);
     free(w->motion);
     w->motion = NULL;
-    wlr_scene_node_set_enabled(&w->tree->node, w->mapped && !w->minimized);
+    wlr_scene_node_set_enabled(&w->tree->node, fg_wl_shown(w));
 }
 
 void fg_wl_motion_cancel_all(struct Desktop *d) {
@@ -298,7 +299,7 @@ void fg_wl_motion_start(struct Window *w, bool opening) {
         from_alpha = w->motion->alpha;
     }
     fg_wl_motion_cancel(w);
-    wlr_scene_node_set_enabled(&w->tree->node, w->mapped && !w->minimized);
+    wlr_scene_node_set_enabled(&w->tree->node, fg_wl_shown(w));
     if (w->desktop->locked || w->desktop->overview || !w->mapped || !fg_motion_enabled())
         return;
     struct WindowMotion *m = calloc(1, sizeof(*m));
@@ -330,6 +331,7 @@ bool fg_wl_motion_frame(struct Desktop *d, int64_t now) {
     bool active = fg_wl_overview_frame(d, now);
     active |= fg_wl_gestures_frame(d, now);
     active |= fg_wl_switcher_frame(d, now);
+    active |= fg_wl_aside_frame(d, now);
     struct Window *w;
     wl_list_for_each(w, &d->views, link) {
         struct WindowMotion *m = w->motion;

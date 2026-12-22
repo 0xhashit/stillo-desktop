@@ -6,8 +6,8 @@ camera_args = camera_deps[0].found() and camera_deps[1].found() ? ['-DHAVE_GSTRE
 # Settings > Agent talks JSON with the optional stillo-agent; without json-glib the page stays hidden.
 settings_json = dependency('json-glib-1.0', required: false)
 camera_args += settings_json.found() ? ['-DHAVE_JSON_GLIB'] : []
-executable('stillo-settings', ['settings.c', 'network.c', 'network-details.c', 'devices.c', 'power.c', 'sound.c', 'notifications.c', 'lockscreen.c', 'loginscreen.c', 'plugins.c', 'widgets.c', 'accounts.c', 'users.c', 'users-picture.c', 'clipboard.c', 'terminal.c', 'notes.c', 'updates.c', 'backup.c', 'drivers.c', 'agent.c', 'shortcuts.c', 'app-shortcuts.c', '../portal/app-shortcuts.c', 'switcher.c', 'access.c', 'trackpad.c', 'dock.c', 'defaults.c', 'apps.c', 'background.c', 'fonts.c', '../shell/background.c', '../shell/dynamic.c', '../shell/pinned-apps.c', '../shell/phone.c', '../shell/notification-apps.c', 'phone.c',
-                               '../core/bindings.c', '../core/layout.c', '../terminal/clipboard-provider.c',
+executable('stillo-settings', ['settings.c', 'network.c', 'network-details.c', 'devices.c', 'power.c', 'sound.c', 'notifications.c', 'lockscreen.c', 'loginscreen.c', 'plugins.c', 'widgets.c', 'accounts.c', 'users.c', 'users-picture.c', 'clipboard.c', 'terminal.c', 'notes.c', 'updates.c', 'backup.c', 'drivers.c', 'agent.c', 'shortcuts.c', 'app-shortcuts.c', '../portal/app-shortcuts.c', 'switcher.c', 'overview.c', 'access.c', 'trackpad.c', 'dock.c', 'defaults.c', 'apps.c', 'background.c', 'fonts.c', 'colors.c', '../shell/background.c', '../shell/dynamic.c', '../shell/pinned-apps.c', '../shell/phone.c', '../shell/notification-apps.c', 'phone.c',
+                               '../core/bindings.c', '../core/layout.c', '../core/hot-corners.c', '../terminal/clipboard-provider.c',
                                '../displays/editor.c', '../displays/backend.c'],
   dependencies: [motion_dep, dependency('gio-unix-2.0'), dependency('libnm', version: '>=1.20'),
                  dependency('xkbcommon'), dependency('gtk-layer-shell-0', version: '>=0.6'),

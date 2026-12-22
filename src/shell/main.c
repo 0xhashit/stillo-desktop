@@ -95,7 +95,7 @@ static const char stylesheet[] =
     ".fg-surface button.fg-preview:focus {border:none;box-shadow:none;}"
     ".fg-workspace-label {font-size:12px;font-weight:500;color:white;text-shadow:0 1px 2px rgba(0,0,0,0.6);}"
     ".fg-preview-title {font-size:13px;font-weight:500;color:@stillo_ink;background:alpha(@stillo_bg,0.74);"
-    "border-radius:14px;padding:4px 11px 4px 8px;border:1px solid alpha(@stillo_ink,0.10);}"
+    "border-radius:999px;padding:4px 11px 4px 8px;border:1px solid alpha(@stillo_ink,0.10);}"
     ".fg-preview:hover .fg-preview-title,.fg-preview:focus .fg-preview-title {background:@stillo_accent;"
     "color:@stillo_on_accent;border-color:@stillo_accent;}"
     ".fg-error {color:@stillo_danger;}";
@@ -214,6 +214,26 @@ static void font_changed(GSettings *preferences, const char *key, gpointer unuse
 
 static void fade_background(Output *out);
 
+/* The color theme from Settings; org.stillo.desktop may come from an older release without the key. */
+static GSettings *color_settings(void) {
+    static GSettings *settings;
+    static gboolean looked;
+    if (!looked) {
+        looked = TRUE;
+        GSettingsSchemaSource *source = g_settings_schema_source_get_default();
+        g_autoptr(GSettingsSchema) schema =
+            source ? g_settings_schema_source_lookup(source, "org.stillo.desktop", TRUE) : NULL;
+        if (schema && g_settings_schema_has_key(schema, "color-theme")) settings = g_settings_new("org.stillo.desktop");
+    }
+    return settings;
+}
+
+static const FgPalette *chosen_palette(void) {
+    GSettings *settings = color_settings();
+    g_autofree char *id = settings ? g_settings_get_string(settings, "color-theme") : NULL;
+    return fg_palette_find(id);
+}
+
 static void apply_appearance(void) {
     if (appearance_settings) {
         char *choice = g_settings_get_string(appearance_settings, "color-scheme");
@@ -221,7 +241,9 @@ static void apply_appearance(void) {
         g_free(choice);
     }
     const char *icons = fg_icon_theme(light);
-    const char *theme = fg_theme_name(light);
+    const FgPalette *palette = chosen_palette();
+    g_autofree char *chosen = fg_palette_theme(palette, light);
+    const char *theme = chosen;
     if (!has_data("icons", icons, "index.theme")) icons = "Adwaita";
     if (!has_data("themes", theme, "gtk-3.0/gtk.css")) theme = light ? "Adwaita" : "Adwaita-dark";
     if (fg_access_high_contrast()) theme = "HighContrast"; // the toolkit ships no inverse variant
@@ -229,7 +251,7 @@ static void apply_appearance(void) {
         publish_preference("gtk-theme", theme);
         publish_preference("icon-theme", icons);
     }
-    fg_banners_set_light(light);
+    fg_banners_set_look(light, palette);
     g_object_set(gtk_settings_get_default(), "gtk-application-prefer-dark-theme", !light,
                  "gtk-icon-theme-name", icons, "gtk-theme-name", theme, NULL);
     publish_toolkit_settings();
@@ -245,6 +267,19 @@ static void apply_appearance(void) {
         }
     }
     fg_desktop_widgets_restyle();
+}
+
+static void color_theme_changed(GSettings *settings, const char *key, gpointer unused) {
+    (void)settings;
+    (void)key;
+    (void)unused;
+    apply_appearance();
+    /* GTK 4 apps take their accent from GNOME's fixed list. It is set on a change only, so that a color
+     * someone picked for them by hand stays until they choose another theme here. */
+    g_autoptr(GSettingsSchema) schema = NULL;
+    if (appearance_settings) g_object_get(appearance_settings, "settings-schema", &schema, NULL);
+    if (schema && g_settings_schema_has_key(schema, "accent-color"))
+        publish_preference("accent-color", chosen_palette()->accent);
 }
 
 static void xwayland_started(GDBusConnection *bus, const char *name, const char *owner, gpointer data) {
@@ -957,7 +992,9 @@ int main(int argc, char **argv) {
     install_styles("panels", GTK_STYLE_PROVIDER_PRIORITY_APPLICATION + 1, panels);
     fg_session_init();
     apply_appearance();
-    fg_banners_init(light);
+    if (color_settings())
+        g_signal_connect(color_settings(), "changed::color-theme", G_CALLBACK(color_theme_changed), NULL);
+    fg_banners_init(light, chosen_palette());
     g_autoptr(GSettings) window_settings = NULL;
     if (appearance_settings) {
         window_settings = g_settings_new("org.gnome.desktop.wm.preferences");

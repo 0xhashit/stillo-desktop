@@ -1,6 +1,7 @@
 #ifndef STILLO_SHELL_H
 #define STILLO_SHELL_H
 
+#include "../core/palette.h"
 #include <gtk/gtk.h>
 #include <gio/gdesktopappinfo.h>
 
@@ -70,8 +71,8 @@ void fg_calendar_events_init(void (*changed)(void));
 void fg_calendar_events_show(gint64 from, gint64 to);
 GPtrArray *fg_calendar_events_between(gint64 from, gint64 to); /* borrowed events; free the array only */
 /* Notification banners: writes the dunst drop-in from Settings > Notifications and the light or dark mode. */
-void fg_banners_init(gboolean light);
-void fg_banners_set_light(gboolean light);
+void fg_banners_init(gboolean light, const FgPalette *palette);
+void fg_banners_set_look(gboolean light, const FgPalette *palette);
 /* An app sent a notification: Settings > Notifications lists it from then on (banners.c). */
 void fg_banners_record(const char *appname, const char *entry);
 guint fg_notification_unseen_for(const char *app, gint64 since);
@@ -113,6 +114,7 @@ void fg_xsettings_set_font(const char *font, const char *antialiasing, const cha
 void fg_xsettings_set_scale(int window_scale, int unscaled_dpi);
 void fg_access_init(void (*restyle_shell)(void));
 gboolean fg_access_high_contrast(void);
+double fg_access_text_scale(void);
 GtkWidget *fg_session_button_new(void);
 typedef enum { FG_SESSION_LOG_OUT, FG_SESSION_RESTART, FG_SESSION_RESTORE, FG_SESSION_POWER_OFF } FgSessionAction;
 void fg_session_lock(void);
@@ -124,6 +126,9 @@ void fg_dock_free(FgDock *dock);
 void fg_dock_set_light(FgDock *dock, gboolean light);
 /* Space the dock keeps free at the bottom of this monitor, in logical pixels. */
 int fg_dock_bottom_space(GdkMonitor *monitor);
+/* The room the overview leaves for this monitor's dock on each side, in logical pixels: the bar and its magnified
+ * icons, also when the dock hides itself (it comes up over the overview). */
+GtkBorder fg_dock_overview_room(GdkMonitor *monitor);
 /* A menu styled like the dock's context menu, and one of its rows (icon column, label). */
 GtkWidget *fg_dock_menu_new(void);
 GtkWidget *fg_dock_menu_row(GtkWidget *menu, const char *label, const char *icon);
