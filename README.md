@@ -2,25 +2,29 @@
 
 # Stillo
 
-Stillo is a lightweight Linux desktop written in C17: a native Xorg window manager, a native Wayland compositor (wlroots 0.20) and a GTK shell. It has a Mission Control style Super overview, workspaces, an Alt+Tab switcher, a dock, a top bar with Quick Settings and a notification center, smooth optional motion, trackpad gestures, picture in picture, dynamic wallpapers, desktop widgets and plugins that keep working across upgrades.
+Stillo is a lightweight Linux desktop written in C17: a native Xorg window manager, a native Wayland compositor (wlroots 0.20) and a GTK shell. It has a Mission Control style Super overview, workspaces, an Alt+Tab switcher, a dock, a top bar with Quick Settings and a notification center, smooth optional motion, trackpad gestures, picture in picture, dynamic wallpapers, color themes, hot corners, desktop widgets on a grid, notifications with settings per app, and plugins that keep working across upgrades.
 
 ![The Stillo desktop with Files and Terminal](docs/readme/desk.webp)
 
 | Super overview | Window switcher |
 | --- | --- |
 | ![Overview](docs/readme/desk-overview.webp) | ![Alt+Tab switcher](docs/readme/desk-switcher.webp) |
-| **Settings** | **Screenshots and markup** |
+| **Settings and color themes** | **Screenshots and markup** |
 | ![Settings](docs/readme/st-settings.webp) | ![Screenshot tool](docs/readme/screenshot-tool.webp) |
+| **Notes** | **Desktop widgets** |
+| ![Notes](docs/readme/st-notes.webp) | ![Widgets on the grid](docs/readme/desk-widgets.webp) |
 
 ## Install
-
-For Ubuntu 24.04 LTS, Ubuntu 26.04 LTS and Debian 13, see [APT availability](https://stillo.org/download.html#apt)
-and the [native build guide](packaging/debian/README.md). Stillo detects the installed system and uses
-its native package manager for updates, driver packages and restore points.
 
 Download [Stillo Linux](https://github.com/0xhashit/stillo-linux/releases/latest), the installation image with everything set up, or add the desktop to Arch Linux or Manjaro from Stillo's signed pacman repository ([four steps on stillo.org](https://stillo.org/packages.html)):
 
     sudo pacman -Syu stillo-keyring stillo-desktop
+
+On Ubuntu 24.04 LTS, Ubuntu 26.04 LTS or Debian 13 (64-bit PCs), add Stillo's signed APT repository ([steps for each release](https://stillo.org/download.html#apt)):
+
+    sudo apt update && sudo apt install stillo-desktop
+
+Stillo uses the system's own package manager for updates, drivers and restore points. To build the packages yourself, see the [Debian and Ubuntu guide](packaging/debian/README.md).
 
 `stillo-desktop` installs the desktop with every app. For less, install `stillo` (the desktop and its terminal) and pick from the packages below, then choose **Stillo** or **Stillo on Xorg** on the login screen.
 
@@ -28,6 +32,7 @@ Download [Stillo Linux](https://github.com/0xhashit/stillo-linux/releases/latest
 | --- | --- | --- |
 | `stillo` | Window manager, compositor, shell, Settings, lock screen, screenshot tool, installer | this repository |
 | `stillo-greeter` | Optional login screen for greetd ([docs/GREETER.md](docs/GREETER.md)) | this repository |
+| `stillo-notes` | Notes and to-do lists in Markdown, with dictation, call transcripts and Notion sync | this repository |
 | `stillo-calendar` | Google and Microsoft 365 calendars in the top bar ([docs/CALENDAR.md](docs/CALENDAR.md)) | this repository |
 | `stillo-updates` | Software Update for pacman and APT ([docs/UPDATES.md](docs/UPDATES.md)) | this repository |
 | `stillo-terminal` | Terminal | [stillo-terminal](https://github.com/0xhashit/stillo-terminal) |
@@ -36,13 +41,14 @@ Download [Stillo Linux](https://github.com/0xhashit/stillo-linux/releases/latest
 | `stillo-backup` | File backups and restore points | [stillo-backup](https://github.com/0xhashit/stillo-backup) |
 | `stillo-drivers` | Hardware detection and drivers | [stillo-drivers](https://github.com/0xhashit/stillo-drivers) |
 | `stillo-agent` | AI agent overlay | [stillo-agent](https://github.com/0xhashit/stillo-agent) |
-| `stillo-keyring` | The key that signs the repository ([packaging/repo/keyring](packaging/repo/keyring)) | this repository |
+| `stillo-keyring` | The keys that sign the repository ([packaging/repo/keyring](packaging/repo/keyring)) | this repository |
 
 ## What is in this repository
 
 - `src/core`, `src/x11`, `src/wayland`: window placement, the Xorg window manager and the Wayland compositor
 - `src/shell`, `src/settings`, `src/plugins`: top bar, dock, overview, Settings and the plugin host ([plugin v1 contract](data/examples/PLUGINS.md))
 - `src/lock`, `src/greeter`: the lock screen and the login screen
+- `src/notes`: Stillo Notes
 - `src/screenshot`, `src/installer`, `src/calendar`, `src/displays`, `src/share-picker`: tools that ship in the desktop packages
 - `data/`, `docs/`, `tests/`, `vm/` (the KVM test launcher), `packaging/arch/` (pacman packages) and `packaging/repo/` (the signed repository)
 

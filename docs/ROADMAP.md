@@ -5,8 +5,10 @@ Where Stillo stands in December 2026 and what comes next. Feature details live i
 
 ## Debian and Ubuntu rollout
 
-Native package builds target Ubuntu 24.04, Ubuntu 26.04 and Debian 13 on amd64. Keep each release in
-testing until signed APT installs, offline installer boots, recovery, driver and desktop checks pass.
+Signed packages for Ubuntu 24.04, Ubuntu 26.04 and Debian 13 on amd64 are published on stillo.org.
+`stillo-desktop` and the login screen install from that repository in a clean container of each release. A full
+desktop session from those packages, recovery and drivers on real hardware still need checking. The live image
+stays in testing until offline installer boots pass too.
 See the [build and qualification steps](../packaging/debian/README.md).
 
 ## Working today
@@ -17,11 +19,12 @@ Tested in the project VM and nested labs on native Wayland and native Xorg (Xway
   drag to a workspace or screen, the Alt+Tab switcher, picture in picture, show desktop (every
   display or just one), hot corners, title bars for frameless apps, app profiles, trackpad gestures, game mouse capture (pointer constraints), screen sharing for browsers.
 - **Shell:** top bar with Quick Settings, the notification center and calendar events; dock; app library and search;
-  desktop widgets; dynamic wallpapers; lock screen; optional greetd login screen; session recovery.
-- **Settings:** one window for network, Bluetooth, sound, displays, keyboard and shortcuts, trackpad, users,
+  desktop widgets that move and resize on a grid; notifications with settings per app; Bluetooth battery levels and
+  warnings; clipboard cleaning; dynamic wallpapers; lock screen; optional greetd login screen; session recovery.
+- **Settings:** seven color themes, and one window for network, Bluetooth, sound, displays, keyboard and shortcuts, trackpad, users,
   notifications, default apps, fonts, plugins, widgets, updates, backups, drivers and the agent.
-- **Apps:** Terminal, Files, System Monitor, Backups, Drivers, Agent, screenshot and screen recording, installer.
-- **Distribution:** pacman packages, the signed `[stillo]` repository on stillo.org, and the Stillo Linux image.
+- **Apps:** Terminal, Files, Notes (with dictation, call transcripts and Notion sync), System Monitor, Backups, Drivers, Agent, screenshot and screen recording, installer.
+- **Distribution:** pacman and APT packages, built and signed on GitHub after every change and published on stillo.org, and the Stillo Linux image.
 
 ## Next
 

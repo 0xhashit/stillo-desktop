@@ -40,7 +40,7 @@ Stillo ships ten plugins that double as examples, plus the built-in Resource Mon
 | **Emoji & Symbols** (`emoji/`) | JavaScript | Ship a data file and answer searches quickly from memory. |
 | **Bookmarks & SSH** (`bookmarks/`) | Python | Read other programs' files safely (SQLite, JSON, `~/.ssh/config`), open web addresses and terminals. |
 | **Weather** (`weather/`) | Python | Do network work on a thread, keep a top-bar item and a desktop widget current, send the user to the plugin's settings, respect privacy. |
-| **News** (`news/`) | Python | Offer a desktop widget only: headlines from RSS and Atom feeds that open when clicked. |
+| **News** (`news/`) | Python | Offer a desktop widget only: headlines from RSS and Atom feeds that open when clicked. Edit a list in Settings and check each entry first (`List` and `Check`). |
 | **Keep Awake** (`keep-awake.py`) | Python | Use search, quick settings and shortcuts with plain PyGObject, without the helper library, and read settings straight from the key file. |
 | **World Clock** (`world-clock.js`) | JavaScript | Make a top-bar item with GTK and AyatanaAppIndicator instead of the helper library, and use only the helper's `Settings` class. |
 | **Resource Monitor** (`src/plugins/monitor.c`) | C | Read settings with `stillo-plugin.h`, show one top-bar item per value, keep its menu in step with Settings, export a desktop widget with plain GDBus. |
