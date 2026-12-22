@@ -2,7 +2,7 @@
 # The public key that signs the [stillo] pacman repository. Built by packaging/repo/build-repo.
 
 pkgname=stillo-keyring
-pkgver=20261213
+pkgver=20261222
 pkgrel=1
 pkgdesc='Key that signs the Stillo pacman repository'
 arch=('any')
