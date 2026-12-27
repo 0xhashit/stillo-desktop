@@ -1,6 +1,6 @@
 [Desktop Entry]
 Name=Stillo on Xorg
-Comment=Stillo desktop on a native X server
+Comment=Fallback for computers where the Wayland session has problems
 Exec=stillo-core --backend x11
 TryExec=stillo-core
 Type=Application

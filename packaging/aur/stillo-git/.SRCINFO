@@ -1,5 +1,5 @@
 pkgbase = stillo-git
-	pkgdesc = Lightweight desktop with a native Xorg window manager, a Wayland compositor and a GTK shell
+	pkgdesc = Lightweight Wayland desktop with its own compositor and a GTK shell, plus an Xorg fallback session
 	pkgver = 0.1.0.r7.g6ba724c
 	pkgrel = 1
 	url = https://stillo.org

@@ -4,6 +4,8 @@
 
 The [roadmap](docs/ROADMAP.md) lists what works, what comes next and what still needs real hardware. Contributor instructions are in [AGENTS.md](AGENTS.md).
 
+**Sessions, decided 27 December 2026.** Wayland is the main session. The native Xorg session is a fallback that gets bug fixes only, and it goes once the [roadmap's list](docs/ROADMAP.md#retiring-the-xorg-session) is met. Where this plan asks for a feature in both sessions, build it for Wayland. The verification record below predates this decision.
+
 Stillo is an independent Linux desktop written in C. The defining interaction is pressing Super, recognizing a window from its live preview, and returning focus to it. Ship native Xorg and Wayland login sessions, a configurable top bar and dash, a built-in system tray, edge snapping, display controls, and integrated connectivity. Use an original visual design with restrained translucency, rounded surfaces, and modern icons.
 
 The present prototype includes two C display backends, the GTK 3 shell, native Settings and Terminal, a two-monitor KVM lab and original artwork. The shell can launch real applications, show live window previews and host indicators. The remaining milestones below turn this working prototype into a daily-use desktop. Multi-workspace policy, broader tray interoperability, shortcut rebinding, accessibility, public plugin API releases and physical hardware qualification have their own acceptance gates.

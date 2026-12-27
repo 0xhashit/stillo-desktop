@@ -12,7 +12,7 @@ package **stillo-greeter** and does nothing until you turn it on. The security d
   Wrong passwords shake the field; faillock lockouts and messages come from PAM.
 - Every installed session: Stillo, Stillo on Xorg, GNOME and others from `wayland-sessions` and `xsessions`. X11
   sessions run a rootless Xorg on the session's VT through `xinit`. Each person's last session and keyboard layout
-  are remembered.
+  are remembered. Someone who has not logged in here before gets Stillo on Wayland; Stillo on Xorg is a fallback.
 - Keyboard layout menu (from Settings, else the system layout set with `localectl`), Accessibility menu (larger
   text, high contrast, reduce motion, Orca screen reader and wvkbd on-screen keyboard when installed), and Sleep,
   Restart and Shut Down through logind.

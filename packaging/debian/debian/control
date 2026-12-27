@@ -22,8 +22,9 @@ Depends: ${shlibs:Depends}, ${misc:Depends}, stillo-wlroots (= ${binary:Version}
  network-manager, accountsservice, upower, wl-clipboard, fonts-inter, fonts-dejavu-core, papirus-icon-theme, librsvg2-common,
  policykit-1-gnome | lxpolkit, gnome-keyring, libpam-gnome-keyring
 Recommends: xinit, xauth, xserver-xorg-core, xserver-xorg-input-libinput, gjs, python3-gi, xclip, i3lock, swaylock
-Description: Stillo Wayland and Xorg desktop
- Compositor, shell, Settings, screen locker and plugin support.
+Description: Stillo Wayland desktop
+ Compositor, shell, Settings, screen locker and plugin support. Includes an
+ Xorg session as a fallback.
 
 Package: stillo-wlroots
 Architecture: amd64

@@ -1,6 +1,6 @@
 # Working on Stillo
 
-Stillo is a C17 Linux desktop with a native Xorg window manager, a native Wayland compositor and a GTK shell. Users test it through one KVM launcher. The product priorities are a recognizable Super overview, smooth optional motion, configurability, lightweight everyday apps and plugins that survive upgrades.
+Stillo is a C17 Linux desktop with a native Wayland compositor and a GTK shell. Wayland is the main session. A native Xorg window manager remains as a fallback. Users test it through one KVM launcher. The product priorities are a recognizable Super overview, smooth optional motion, configurability, lightweight everyday apps and plugins that survive upgrades.
 
 ## Start here
 
@@ -10,7 +10,8 @@ Stillo is a C17 Linux desktop with a native Xorg window manager, a native Waylan
 
 ## Project conventions
 
-- Keep shared placement policy in `src/core/`, display-protocol behavior in `src/x11/` or `src/wayland/`, and app-library and panel UI in `src/shell/`. Verify cross-session behaviors on native Xorg and native Wayland. Xwayland exercises X11 app compatibility inside the Wayland session.
+- Keep shared placement policy in `src/core/`, display-protocol behavior in `src/x11/` or `src/wayland/`, and app-library and panel UI in `src/shell/`. Xwayland exercises X11 app compatibility inside the Wayland session.
+- Build new features for the Wayland session and verify them there. The Xorg session (`src/x11/` and the Xorg paths in the shell) gets bug fixes only. A feature that is missing on Xorg should be absent or say so there, never broken. When a change touches code that both sessions share, check that the Xorg session still starts and works. Keep the Xorg session until every item under [Retiring the Xorg session](docs/ROADMAP.md#retiring-the-xorg-session) is met and the maintainer agrees to remove it.
 - Ship individual apps and shared libraries. Keep GNOME Shell, Plasma and full desktop-session metapackages out of the default installation. File search stays opt-in. The C resource monitor is optional, and the JavaScript runtime is needed only for plugins that use it.
 - Run the check that exercises the changed behavior. Core shortcuts, clipboard ownership and display changes should be demonstrated through their real UI entry points. Treat real-hardware validation as a separate result.
 - Use the project VM for changes to session settings or devices. The launcher owns its persistent disk in `.vm/`. Save guest work before switching sessions. Keep that disk, private keys, passwords and user clipboard contents out of handoff material.

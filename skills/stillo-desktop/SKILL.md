@@ -5,6 +5,8 @@ description: Develop and verify the Stillo Linux desktop. Use for its C shell, X
 
 # Stillo desktop development
 
+Wayland is the main session, and new features go there. The Xorg session is a fallback that gets bug fixes only, so a check below that names both sessions needs the Xorg run when the change touches shared code or `src/x11/`.
+
 Pick the task from the [roadmap](../../docs/ROADMAP.md). The [implementation plan](../../IMPLEMENTATION_PLAN.md) records architecture, package choices and previous experiments. Read the relevant section for the change.
 
 ## Find the owner

@@ -15,7 +15,7 @@ Build from a complete assembled tree, including the optional app sources.
 ## What `meson install` installs
 
 - Programs: `stillo-core`, `stillo-shell`, `stillo-settings`, `stillo-displays`, `stillo-terminal`, `stillo-tray-bridge`, `stillo-choose` and `stillo-resource-monitor`, the optional resource monitor plugin.
-- Sessions: `wayland-sessions/stillo-wayland.desktop` and `xsessions/stillo-x11.desktop`. A display manager lists both as "Stillo" and "Stillo on Xorg".
+- Sessions: `wayland-sessions/stillo-wayland.desktop` and `xsessions/stillo-x11.desktop`. A display manager lists them as "Stillo" (Wayland, the default) and "Stillo on Xorg" (the fallback).
 - Data under `share/stillo`: the theme, the dconf profile and defaults, the GSettings schemas, the wallpapers, the example plugins (Calculator, Clipboard History, Focus Timer, Media Controls, Emoji & Symbols, Bookmarks & SSH, Weather, World Clock and Keep Awake, all off until enabled) and the plugin helper libraries `stillo.py` and `stillo.js` in `share/stillo/plugin-sdk`.
 
 Test programs and the plugin compatibility fixtures are not built by `meson compile` or installed. `meson test` builds them when it needs them, so a release build can run the tests without shipping their binaries.

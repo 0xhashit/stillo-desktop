@@ -19,7 +19,7 @@ pkgname=(stillo stillo-terminal stillo-files stillo-greeter stillo-calendar stil
          stillo-notes stillo-desktop)
 pkgver=0.1.0.r20261222.211133
 pkgrel=1
-pkgdesc='Lightweight desktop with a native Xorg window manager, a Wayland compositor and a GTK shell'
+pkgdesc='Lightweight Wayland desktop with its own compositor and a GTK shell, plus an Xorg fallback session'
 arch=('x86_64')
 url='https://stillo.org'
 # Apache-2.0; NOTICE lists the few files under other licenses. The Apache text itself is in the licenses package.

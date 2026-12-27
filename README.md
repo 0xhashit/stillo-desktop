@@ -2,7 +2,7 @@
 
 # Stillo
 
-Stillo is a lightweight Linux desktop written in C17: a native Xorg window manager, a native Wayland compositor (wlroots 0.20) and a GTK shell. It has a Mission Control style Super overview, workspaces, an Alt+Tab switcher, a dock, a top bar with Quick Settings and a notification center, smooth optional motion, trackpad gestures, picture in picture, dynamic wallpapers, color themes, hot corners, desktop widgets on a grid, notifications with settings per app, and plugins that keep working across upgrades.
+Stillo is a lightweight Linux desktop written in C17: a native Wayland compositor (wlroots 0.20) and a GTK shell, with a native Xorg session as a fallback. It has a Mission Control style Super overview, workspaces, an Alt+Tab switcher, a dock, a top bar with Quick Settings and a notification center, smooth optional motion, trackpad gestures, picture in picture, dynamic wallpapers, color themes, hot corners, desktop widgets on a grid, notifications with settings per app, and plugins that keep working across upgrades.
 
 ![The Stillo desktop with Files and Terminal](docs/readme/desk.webp)
 
@@ -26,7 +26,7 @@ On Ubuntu 24.04 LTS, Ubuntu 26.04 LTS or Debian 13 (64-bit PCs), add Stillo's si
 
 Stillo uses the system's own package manager for updates, drivers and restore points. To build the packages yourself, see the [Debian and Ubuntu guide](packaging/debian/README.md).
 
-`stillo-desktop` installs the desktop with every app. For less, install `stillo` (the desktop and its terminal) and pick from the packages below, then choose **Stillo** or **Stillo on Xorg** on the login screen.
+`stillo-desktop` installs the desktop with every app. For less, install `stillo` (the desktop and its terminal) and pick from the packages below, then choose **Stillo** on the login screen. **Stillo on Xorg** is a fallback for computers where the Wayland session has problems; it gets bug fixes only.
 
 | Package | What it is | Source |
 | --- | --- | --- |
@@ -45,7 +45,7 @@ Stillo uses the system's own package manager for updates, drivers and restore po
 
 ## What is in this repository
 
-- `src/core`, `src/x11`, `src/wayland`: window placement, the Xorg window manager and the Wayland compositor
+- `src/core`, `src/x11`, `src/wayland`: window placement, the fallback Xorg window manager and the Wayland compositor
 - `src/shell`, `src/settings`, `src/plugins`: top bar, dock, overview, Settings and the plugin host ([plugin v1 contract](data/examples/PLUGINS.md))
 - `src/lock`, `src/greeter`: the lock screen and the login screen
 - `src/notes`: Stillo Notes

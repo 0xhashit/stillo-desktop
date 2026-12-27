@@ -1,6 +1,6 @@
 # Arch and Manjaro package
 
-`PKGBUILD` builds Stillo from this source tree with meson against the system `wlroots0.20` and installs the programs, both login sessions (Stillo and Stillo on Xorg), data, schemas and example plugins. Tests and fixtures are not built or installed.
+`PKGBUILD` builds Stillo from this source tree with meson against the system `wlroots0.20` and installs the programs, both login sessions (Stillo on Wayland, and Stillo on Xorg as a fallback), data, schemas and example plugins. Tests and fixtures are not built or installed.
 
 First time only, install the build tool and the runtime services the package depends on:
 
