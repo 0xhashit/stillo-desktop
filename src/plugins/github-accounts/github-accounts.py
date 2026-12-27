@@ -638,7 +638,12 @@ class Accounts:
     def remove(self, login):
         if not self.gh:
             return "The GitHub CLI (gh) is not installed."
-        result = self.run(self.gh, "auth", "logout", "--hostname", HOST, "--user", login)
+        logout = [self.gh, "auth", "logout", "--hostname", HOST, "--user", login]
+        result = self.run(*logout)
+        # Newer gh versions revoke the token first and keep the account when that fails. A 404 means GitHub no
+        # longer knows the token, so there is nothing left to revoke.
+        if result.returncode and "--no-revoke" in result.stderr and "HTTP 404" in result.stderr:
+            result = self.run(*logout, "--no-revoke")
         if result.returncode:
             return (result.stderr or result.stdout).strip() or "gh could not sign out."
         self.refresh()
