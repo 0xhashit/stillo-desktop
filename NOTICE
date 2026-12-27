@@ -11,6 +11,8 @@ It includes the following material under other licenses, whose notices are kept 
   wlr-screencopy-unstable-v1.xml (Copyright 2018 Simon Ser, 2019 Andri Yngvason).
 - Icons of the GitHub Accounts plugin (src/plugins/github-accounts/icons) are based on GitHub's Octicons,
   Copyright (c) GitHub Inc., MIT License. "GitHub" and the GitHub mark are trademarks of GitHub, Inc.
+- Mail provider logos (src/mail/providers) are partly based on Simple Icons (CC0 1.0) and, for Yahoo, Font Awesome
+  Free (Fonticons, Inc., CC BY 4.0, changed). The logos are trademarks of their owners and only name the provider.
 - Stillo Terminal's colour themes reproduce these MIT-licensed colour schemes: Catppuccin (Catppuccin
   contributors), Dracula (Dracula Theme), GitHub Dark (GitHub Inc., Primer), Gruvbox (Pavel Pertsev),
   Nord (Arctic Ice Studio), One Dark (GitHub Inc., Atom), Rose Pine (Rose Pine contributors),

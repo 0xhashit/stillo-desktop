@@ -23,6 +23,7 @@ Checked 2026-12-13. This is a careful reading, not legal advice.
 | stillo-terminal | Yes | The features came from traash, your own project, which is itself Apache-2.0. No traash code from `third_party/` was taken. The colour themes reproduce Catppuccin, Dracula, GitHub, Gruvbox, Nord, One Dark, Rosé Pine, Solarized and Tokyo Night; all of these are MIT-licensed schemes, so credit them in a NOTICE file |
 | stillo-files | Yes | Behaves like Nautilus in places but contains no Nautilus code. It links poppler-glib (GPL-2.0 or GPL-3.0). That is fine through GPL-3.0, so the binary as distributed follows GPL-3.0 terms |
 | stillo-monitor | Yes | Nothing to note |
+| stillo-mail | Yes | Links WebKitGTK, GPGME, libsecret and gspell (LGPL) as shared libraries. Provider logos are listed in NOTICE |
 | stillo-backup | Yes | Calls restic (BSD) as a separate program |
 | stillo-agent | Yes | FlintVM is only started as a separate program, so its license does not reach Stillo. WebKitGTK and the other linked libraries are LGPL or permissive |
 | stillo-drivers | Yes | Python scripts and data only |

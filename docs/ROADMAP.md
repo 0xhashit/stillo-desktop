@@ -24,7 +24,7 @@ on both (Xwayland for X11 apps):
   warnings; clipboard cleaning; dynamic wallpapers; lock screen; optional greetd login screen; session recovery.
 - **Settings:** seven color themes, and one window for network, Bluetooth, sound, displays, keyboard and shortcuts, trackpad, users,
   notifications, default apps, fonts, plugins, widgets, updates, backups, drivers and the agent.
-- **Apps:** Terminal, Files, Notes (with dictation, call transcripts and Notion sync), System Monitor, Backups, Drivers, Agent, screenshot and screen recording, installer.
+- **Apps:** Terminal, Files, Notes (with dictation, call transcripts and Notion sync), Mail (optional), System Monitor, Backups, Drivers, Agent, screenshot and screen recording, installer.
 - **Distribution:** pacman and APT packages, built and signed on GitHub after every change and published on stillo.org, and the Stillo Linux image.
 
 ## Next

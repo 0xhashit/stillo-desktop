@@ -13,10 +13,11 @@ pkgbase=stillo
 # stillo-monitor, the System Monitor (processes, CPU, memory, GPU, disks and network), is its own package too.
 # stillo-backup, Backups (file backups and system restore points before updates), is optional; Settings shows
 # its Backup page only with it.
+# stillo-mail, the email client, is optional; Settings shows its Mail page only with it.
 # stillo-desktop installs the desktop with every Stillo app at once (it holds no files of its own); Stillo Linux has it.
 # It took over from stillo-apps (2026-12-13), which pacman swaps for it by itself.
 pkgname=(stillo stillo-terminal stillo-files stillo-greeter stillo-calendar stillo-updates stillo-agent stillo-drivers stillo-monitor stillo-backup
-         stillo-notes stillo-desktop)
+         stillo-notes stillo-mail stillo-desktop)
 pkgver=0.1.0.r20261222.211133
 pkgrel=1
 pkgdesc='Lightweight Wayland desktop with its own compositor and a GTK shell, plus an Xorg fallback session'
@@ -54,7 +55,7 @@ depends=(
 )
 makedepends=(meson ninja pkgconf glib2-devel wayland-protocols python python-gobject json-glib gtk-layer-shell vte3
              gnome-online-accounts libgoa gtk4 libadwaita libsoup3 libxml2 libical webkit2gtk-4.1
-             libarchive poppler-glib)
+             libarchive poppler-glib sqlite gpgme gspell)
 optdepends=(
   'stillo-monitor: System Monitor, opened from the Resource Monitor in the top bar'
   'gst-plugins-good: taking a profile picture with the camera in Settings > Users'
@@ -154,6 +155,12 @@ _notes_files=(
   usr/share/icons/hicolor/scalable/apps/org.stillo.Notes.svg
   usr/share/stillo/plugins/org.stillo.NotesDesktop.plugin usr/share/stillo/plugins/notes-desktop.py
 )
+# What belongs to Mail.
+_mail_files=(
+  usr/bin/stillo-mail usr/lib/stillo/stillo-mail-setup usr/share/applications/org.stillo.Mail.desktop
+  usr/share/glib-2.0/schemas/org.stillo.mail.gschema.xml usr/share/stillo/mail-providers
+  usr/share/icons/hicolor/scalable/apps/org.stillo.Mail.svg
+)
 # What belongs to calendar sync.
 _calendar_files=(
   usr/lib/stillo/stillo-calendar usr/lib/stillo/stillo-online-accounts
@@ -217,7 +224,7 @@ package_stillo() {
   fi
   meson install -C "$srcdir/build" --destdir "$pkgdir" --no-rebuild
   local f
-  for f in "${_greeter_files[@]}" "${_calendar_files[@]}" "${_terminal_files[@]}" "${_files_files[@]}" "${_updates_files[@]}" "${_agent_files[@]}" "${_drivers_files[@]}" "${_monitor_files[@]}" "${_backup_files[@]}" "${_notes_files[@]}"; do rm -rf "${pkgdir:?}/$f"; done
+  for f in "${_greeter_files[@]}" "${_calendar_files[@]}" "${_terminal_files[@]}" "${_files_files[@]}" "${_updates_files[@]}" "${_agent_files[@]}" "${_drivers_files[@]}" "${_monitor_files[@]}" "${_backup_files[@]}" "${_notes_files[@]}" "${_mail_files[@]}"; do rm -rf "${pkgdir:?}/$f"; done
   rmdir "$pkgdir/usr/share/dbus-1/services" "$pkgdir/usr/share/dbus-1" 2>/dev/null || true
   rmdir "$pkgdir/usr/share/polkit-1/actions" "$pkgdir/usr/share/polkit-1" "$pkgdir/usr/lib/tmpfiles.d" 2>/dev/null || true
   rmdir "$pkgdir/usr/lib/systemd/system" "$pkgdir/usr/lib/systemd/user" "$pkgdir/usr/lib/systemd" \
@@ -330,6 +337,28 @@ package_stillo-notes() {
   rm -rf "$root"
   meson install -C "$srcdir/build" --destdir "$root" --no-rebuild >/dev/null
   for f in "${_notes_files[@]}"; do
+    install -d "$pkgdir/$(dirname "$f")"
+    cp -a "$root/$f" "$pkgdir/$f"
+  done
+  rm -rf "$root"
+}
+
+package_stillo-mail() {
+  _notice
+  pkgdesc='Stillo Mail: an email client for Gmail, iCloud, Yahoo, GMX, Proton and any IMAP account, with tracker blocking, sender checks and OpenPGP'
+  depends=(gtk3 glib2 webkit2gtk-4.1 libsoup3 glib-networking libsecret sqlite gpgme gnupg gspell cairo pango)
+  optdepends=('stillo: Settings > Mail, where accounts are added'
+              'gnome-keyring: keeps the passwords (any Secret Service works)'
+              'inter-font: the Stillo interface font')
+  provides=()
+  conflicts=()
+  replaces=()
+  backup=()
+  install=
+  local root="$srcdir/mail-root" f
+  rm -rf "$root"
+  meson install -C "$srcdir/build" --destdir "$root" --no-rebuild >/dev/null
+  for f in "${_mail_files[@]}"; do
     install -d "$pkgdir/$(dirname "$f")"
     cp -a "$root/$f" "$pkgdir/$f"
   done

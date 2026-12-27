@@ -12,7 +12,8 @@ Build-Depends: debhelper-compat (= 13), meson (>= 1.3), ninja-build, pkg-config,
  libxcb-xinput-dev, libxcb-icccm4-dev, libxcb-dpms0-dev, libxcomposite-dev, libxtst-dev, libxdamage-dev,
  libxrandr-dev, libxrender-dev, libxext-dev, libxfixes-dev, libsecret-1-dev, libjson-glib-dev, libsoup-3.0-dev,
  libwebkit2gtk-4.1-dev, libgstreamer-plugins-base1.0-dev, libheif-dev, libcrypt-dev,
- libgoa-1.0-dev, libgoa-backend-1.0-dev, libgtk-4-dev, libadwaita-1-dev, libical-dev, libxml2-dev
+ libgoa-1.0-dev, libgoa-backend-1.0-dev, libgtk-4-dev, libadwaita-1-dev, libical-dev, libxml2-dev,
+ libsqlite3-dev, libgpgme-dev, libgspell-1-dev
 
 Package: stillo
 Architecture: amd64
@@ -56,6 +57,13 @@ Architecture: amd64
 Depends: ${shlibs:Depends}, ${misc:Depends}
 Description: Stillo Notes
  Notes editor and desktop search integration.
+
+Package: stillo-mail
+Architecture: amd64
+Depends: ${shlibs:Depends}, ${misc:Depends}, glib-networking, gnupg
+Recommends: stillo, gnome-keyring, fonts-inter
+Description: Stillo Mail
+ Email client for IMAP accounts with tracker blocking and sender checks.
 
 Package: stillo-calendar
 Architecture: amd64

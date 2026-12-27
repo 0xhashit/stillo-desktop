@@ -49,6 +49,7 @@ agent=$(ls -t "$PKGDEST"/stillo-agent-[0-9]*.pkg.tar.zst | head -n1)
 drivers=$(ls -t "$PKGDEST"/stillo-drivers-[0-9]*.pkg.tar.zst | head -n1)
 backup=$(ls -t "$PKGDEST"/stillo-backup-[0-9]*.pkg.tar.zst | head -n1)
 notes=$(ls -t "$PKGDEST"/stillo-notes-[0-9]*.pkg.tar.zst | head -n1)
+mail=$(ls -t "$PKGDEST"/stillo-mail-[0-9]*.pkg.tar.zst | head -n1)
 apps=$(ls -t "$PKGDEST"/stillo-desktop-[0-9]*.pkg.tar.zst | head -n1)
 if command -v namcap >/dev/null; then
   echo "== namcap PKGBUILD"; namcap PKGBUILD || true
@@ -73,6 +74,7 @@ ls -t "$PKGDEST"/stillo-agent-[0-9]*.pkg.tar.zst | tail -n +4 | xargs -r rm -f
 ls -t "$PKGDEST"/stillo-drivers-[0-9]*.pkg.tar.zst | tail -n +4 | xargs -r rm -f
 ls -t "$PKGDEST"/stillo-backup-[0-9]*.pkg.tar.zst | tail -n +4 | xargs -r rm -f
 ls -t "$PKGDEST"/stillo-notes-[0-9]*.pkg.tar.zst | tail -n +4 | xargs -r rm -f
+ls -t "$PKGDEST"/stillo-mail-[0-9]*.pkg.tar.zst | tail -n +4 | xargs -r rm -f
 ls -t "$PKGDEST"/stillo-desktop-[0-9]*.pkg.tar.zst | tail -n +4 | xargs -r rm -f
 echo
 echo "Built $pkg"
@@ -85,7 +87,8 @@ echo "  and $agent (the optional AI agent overlay)"
 echo "  and $drivers (optional hardware detection and drivers)"
 echo "  and $backup (optional Backups: file backups and restore points before updates)"
 echo "  and $notes (Stillo Notes)"
-echo "  and $apps (installs all of the apps above except the login screen)"
+echo "  and $mail (optional Stillo Mail)"
+echo "  and $apps (installs all of the apps above except the login screen and Mail)"
 if [[ -n ${STILLO_GTK_PACKAGES:-} ]]; then
   pair=$("$here/gtk-pair" "$STILLO_GTK_PACKAGES")
   mapfile -t toolkit <<< "$pair"

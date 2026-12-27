@@ -36,6 +36,7 @@ Stillo uses the system's own package manager for updates, drivers and restore po
 | `stillo-calendar` | Google and Microsoft 365 calendars in the top bar ([docs/CALENDAR.md](docs/CALENDAR.md)) | this repository |
 | `stillo-updates` | Software Update for pacman and APT ([docs/UPDATES.md](docs/UPDATES.md)) | this repository |
 | `stillo-terminal` | Terminal | [stillo-terminal](https://github.com/0xhashit/stillo-terminal) |
+| `stillo-mail` | Email for Gmail, iCloud, GMX, Proton and any IMAP account (optional) | [stillo-mail](https://github.com/0xhashit/stillo-mail) |
 | `stillo-files` | File manager | [stillo-files](https://github.com/0xhashit/stillo-files) |
 | `stillo-monitor` | System Monitor | [stillo-monitor](https://github.com/0xhashit/stillo-monitor) |
 | `stillo-backup` | File backups and restore points | [stillo-backup](https://github.com/0xhashit/stillo-backup) |

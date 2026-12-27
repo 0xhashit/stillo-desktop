@@ -96,6 +96,17 @@ if fs.is_file('src/notes/meson.build') and dependency('json-glib-1.0', required:
    dependency('libsoup-3.0', required: false).found() and dependency('libsecret-1', required: false).found()
   subdir('src/notes')
 endif
+# Stillo Mail (stillo-mail, its own package): an email client for IMAP accounts.
+mail_deps_ok = fs.is_file('src/mail/meson.build')
+foreach d : ['webkit2gtk-4.1', 'libsoup-3.0', 'libsecret-1', 'sqlite3', 'gpgme']
+  if mail_deps_ok and not dependency(d, required: false).found()
+    mail_deps_ok = false
+    message('Skipping Mail (src/mail): ' + d + ' not found')
+  endif
+endforeach
+if mail_deps_ok
+  subdir('src/mail')
+endif
 if backup_deps_ok
   subdir('src/backup')
   subdir('data/backup')

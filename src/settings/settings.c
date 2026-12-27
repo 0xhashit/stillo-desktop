@@ -23,7 +23,7 @@ static const char *const tile_colors[PAGE_COUNT] = {
     [APPEARANCE] = "graphite", [DISPLAYS] = "blue",        [SOUND] = "pink",       [NETWORK] = "blue",
     [WIFI] = "blue",           [VPN] = "indigo",           [BLUETOOTH] = "blue",   [PHONE] = "green",   [POWER] = "green",   [DRIVERS] = "teal",
     [NOTIFICATIONS] = "red",   [LOCK_SCREEN] = "graphite",   [LOGIN_SCREEN] = "blue",   [MULTITASKING] = "indigo",  [DOCK] = "graphite", [WIDGETS] = "blue",    [KEYBOARD] = "gray", [TRACKPAD] = "gray",
-    [ACCESSIBILITY] = "blue",  [CLIPBOARD] = "orange",     [TERMINAL] = "graphite", [NOTES] = "blue",     [SEARCH] = "gray",      [PLUGINS] = "green",
+    [ACCESSIBILITY] = "blue",  [CLIPBOARD] = "orange",     [TERMINAL] = "graphite", [NOTES] = "blue", [MAIL] = "blue",     [SEARCH] = "gray",      [PLUGINS] = "green",
     [DEFAULT_APPS] = "purple", [APPS] = "teal",            [USERS] = "blue", [ACCOUNTS] = "orange",  [AGENT] = "blue", [BACKUP] = "blue", [SOFTWARE_UPDATE] = "blue", [SYSTEM] = "gray"};
 static const Category categories[] = {
     [APPEARANCE] = {"appearance", "Appearance", "preferences-desktop-appearance-symbolic",
@@ -71,6 +71,9 @@ static const Category categories[] = {
     [NOTES] = {"notes", "Notes", "document-edit-symbolic",
                "notes quick note widget Super+N dictation voice Vosk agent summarize summary action items rewrite "
                "proofread translate title markdown folder text size notion sync transcribe transcript call calls meeting microphone to-do todo list checklist tasks checked whisper punctuation capitals"},
+    [MAIL] = {"mail", "Mail", "mail-unread-symbolic",
+              "email e-mail account inbox Gmail iCloud Yahoo GMX WEB.DE Proton AOL Zoho Fastmail QQ NetEase IMAP SMTP app password "
+              "signature undo send notifications tracking pictures privacy blocked senders OpenPGP S/MIME encrypt sign spelling"},
     [SEARCH] = {"search", "Search", "system-search-symbolic",
                 "applications files folders documents overview"},
     [PLUGINS] = {"plugins", "Plugins", "application-x-addon-symbolic",
@@ -720,6 +723,9 @@ static void build_page(GtkWidget *contents, Page page) {
     case NOTES:
         fg_notes_page(contents);
         break;
+    case MAIL:
+        fg_mail_page(contents);
+        break;
     case TERMINAL:
         fg_terminal_page(contents);
         break;
@@ -831,7 +837,7 @@ void fg_rebuild(void) {
  * screen would start device watchers just to read names that change. */
 /* Pages of optional packages that are not installed. */
 static gboolean page_hidden(int page) {
-    return (page == SOFTWARE_UPDATE && !fg_updates_available()) || (page == AGENT && !fg_agent_available()) || (page == NOTES && !fg_notes_available()) || (page == BACKUP && !fg_backup_available()) ||
+    return (page == SOFTWARE_UPDATE && !fg_updates_available()) || (page == AGENT && !fg_agent_available()) || (page == NOTES && !fg_notes_available()) || (page == MAIL && !fg_mail_available()) || (page == BACKUP && !fg_backup_available()) ||
            (page == DRIVERS && !fg_drivers_available());
 }
 
@@ -1192,7 +1198,7 @@ static const struct {
     {KEYBOARD, "Hardware"},       {TRACKPAD, "Hardware"},       {POWER, "Hardware"},       {DRIVERS, "Hardware"},       {APPEARANCE, "Desktop"},
     {DOCK, "Desktop"},            {WIDGETS, "Desktop"},      {MULTITASKING, "Desktop"}, {NOTIFICATIONS, "Desktop"}, {LOCK_SCREEN, "Desktop"}, {LOGIN_SCREEN, "Desktop"},
     {SEARCH, "Desktop"},          {APPS, "Apps"},            {DEFAULT_APPS, "Apps"},
-    {CLIPBOARD, "Apps"},          {TERMINAL, "Apps"}, {NOTES, "Apps"}, {PLUGINS, "Apps"},         {ACCESSIBILITY, "System"},
+    {CLIPBOARD, "Apps"},          {TERMINAL, "Apps"}, {NOTES, "Apps"}, {MAIL, "Apps"}, {PLUGINS, "Apps"},         {ACCESSIBILITY, "System"},
     {ACCOUNTS, "System"},         {AGENT, "System"}, {BACKUP, "System"}, {SOFTWARE_UPDATE, "System"}, {SYSTEM, "System"},
 };
 G_STATIC_ASSERT(G_N_ELEMENTS(sidebar_order) == PAGE_COUNT);

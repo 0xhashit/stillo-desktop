@@ -24,6 +24,7 @@ typedef enum {
     CLIPBOARD,
     TERMINAL,
     NOTES,
+    MAIL,
     SEARCH,
     PLUGINS,
     DEFAULT_APPS,
@@ -104,6 +105,9 @@ void fg_terminal_page(GtkWidget *body);
 gboolean fg_terminal_available(void);
 void fg_notes_page(GtkWidget *body);
 gboolean fg_notes_available(void);
+/* Settings > Mail (mail.c): accounts and options of Stillo Mail, when the stillo-mail package is installed. */
+void fg_mail_page(GtkWidget *body);
+gboolean fg_mail_available(void);
 void fg_shortcuts_page(GtkWidget *body);
 /* Settings > Keyboard: shortcuts apps may use while another app has the focus (app-shortcuts.c). */
 void fg_app_shortcuts_section(GtkWidget *body);

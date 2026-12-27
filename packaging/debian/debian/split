@@ -3,7 +3,7 @@ from pathlib import Path
 import re
 
 root = Path("debian/tmp")
-components = "terminal files monitor calendar notes agent greeter drivers installer backup updates".split()
+components = "terminal files monitor calendar notes mail agent greeter drivers installer backup updates".split()
 special = {"stillo-install-apt": "installer", "world.map": "installer", "stillo-online-accounts": "calendar", "stillo-apt-snapshot": "backup",
            "apt-updates": "updates", "notes-desktop.py": "notes", "srv-stillo-flint.mount": "agent"}
 groups = {"stillo": [], **{"stillo-" + name: [] for name in components}}
