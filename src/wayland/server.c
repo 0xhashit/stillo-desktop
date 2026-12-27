@@ -46,6 +46,14 @@ FgRect fg_wl_area(struct Desktop *d, double x, double y, bool usable) {
     return (FgRect){box.x, box.y, box.width, box.height};
 }
 
+/* The top bar and a bottom dock take their space first, so the bar spans the whole display beside a dock on the left
+ * or right, whichever was mapped first. Surfaces that reserve nothing get what is left. */
+static int arrange_step(struct wlr_layer_surface_v1 *surface) {
+    if (surface->current.exclusive_zone <= 0) return 2;
+    enum wlr_edges edge = wlr_layer_surface_v1_get_exclusive_edge(surface);
+    return edge == WLR_EDGE_LEFT || edge == WLR_EDGE_RIGHT ? 1 : 0;
+}
+
 static void arrange(struct Desktop *d) {
     struct wlr_output_layout_output *lo;
     wl_list_for_each(lo, &d->layout->outputs, link) {
@@ -54,11 +62,11 @@ static void arrange(struct Desktop *d) {
         struct wlr_box full;
         wlr_output_layout_get_box(d->layout, lo->output, &full);
         m->usable = full;
-        for (int exclusive = 1; exclusive >= 0; --exclusive) {
+        for (int step = 0; step < 3; ++step) {
             struct Panel *p;
             wl_list_for_each(p, &d->panels, link) {
                 if (p->surface->output != lo->output || !p->surface->initialized ||
-                    (p->surface->current.exclusive_zone > 0) != exclusive) continue;
+                    arrange_step(p->surface) != step) continue;
                 struct wlr_box avail = m->usable;
                 wlr_scene_layer_surface_v1_configure(p->scene, &full, &avail);
                 if (p->mapped) m->usable = avail;
