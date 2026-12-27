@@ -194,6 +194,8 @@ class ClipboardHistory:
                 import gi
                 gi.require_version("Gtk", "3.0")
                 gi.require_version("Gdk", "3.0")
+                from gi.repository import GLib
+                GLib.set_prgname("Clipboard History")  # the top bar shows it; GTK reads it when it loads
                 from gi.repository import Gdk, Gtk
                 self.gtk = (Gtk, Gdk) if Gtk.init_check(None)[0] else False
             except (ImportError, ValueError):
