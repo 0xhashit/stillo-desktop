@@ -33,7 +33,7 @@ from gi.repository import Atspi
 
 def app():
     # FG_APP picks another application, such as a portal dialog; the newest instance wins.
-    wanted, found = os.environ.get("FG_APP", "stillo-settings"), None
+    wanted, found = os.environ.get("FG_APP", "org.stillo.Settings"), None
     desktop = Atspi.get_desktop(0)
     for i in range(desktop.get_child_count()):
         a = desktop.get_child_at_index(i)
@@ -163,7 +163,7 @@ def guest(command, timeout=60, check=True):
     return result.stdout.strip()
 
 
-def drive(*args, check=True, app="stillo-settings"):
+def drive(*args, check=True, app="org.stillo.Settings"):
     return guest(f"FG_APP={shlex.quote(app)} python3 - " + shlex.join(args) + " <<'EOF'\n" + DRIVER + "\nEOF", timeout=60,
                  check=check)
 

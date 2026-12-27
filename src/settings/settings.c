@@ -1411,6 +1411,9 @@ static void startup(GApplication *app, gpointer data) {
 int main(int argc, char **argv) {
     /* File choosers (Add Picture, VPN imports) go through the desktop portal when one runs. */
     g_setenv("GTK_USE_PORTAL", "1", FALSE);
+    /* GTK 3 names windows after the program. With the desktop file's name, the dock and top bar find Settings
+     * itself and not another entry that runs it, such as Drivers. */
+    g_set_prgname("org.stillo.Settings");
     GtkApplication *app = gtk_application_new("org.stillo.Settings", G_APPLICATION_HANDLES_COMMAND_LINE);
     g_signal_connect(app, "startup", G_CALLBACK(startup), NULL);
     g_signal_connect(app, "command-line", G_CALLBACK(command), NULL);

@@ -50,7 +50,7 @@ def app():
     desktop = Atspi.get_desktop(0)
     for i in range(desktop.get_child_count()):
         a = desktop.get_child_at_index(i)
-        if a is not None and a.get_name() == "stillo-settings":
+        if a is not None and a.get_name() == "org.stillo.Settings":
             return a
     return None
 
