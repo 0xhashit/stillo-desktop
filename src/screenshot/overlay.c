@@ -199,7 +199,9 @@ static void ensure_cache(GtkWidget *area, Surface *s) {
     s->cache_scale = scale;
     GdkRectangle g = s->screen->geo;
     for (int dim = 0; dim < 2; ++dim) {
-        cairo_surface_t *c = win ? gdk_window_create_similar_image_surface(win, CAIRO_FORMAT_RGB24, g.width, g.height, scale)
+        /* Unlike the other similar-surface calls, this one takes its size in device pixels. */
+        cairo_surface_t *c = win ? gdk_window_create_similar_image_surface(win, CAIRO_FORMAT_RGB24, g.width * scale,
+                                                                           g.height * scale, scale)
                                  : cairo_image_surface_create(CAIRO_FORMAT_RGB24, g.width, g.height);
         cairo_t *cr = cairo_create(c);
         if (s->screen->image) {
