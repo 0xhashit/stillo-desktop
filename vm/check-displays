@@ -224,7 +224,7 @@ def main():
           # what the replug restores. They are put back afterwards.
           "rm -rf ~/.config/stillo/displays")
     guest(f"cat /sys/class/drm/card0-Virtual-2/edid > {EDID}; "
-          f"echo {shlex.quote(RULE)} | sudo -n tee /run/udev/rules.d/99-fagran-lab-hotplug.rules "
+          f"echo {shlex.quote(RULE)} | sudo -n tee /run/udev/rules.d/99-stillo-lab-hotplug.rules "
           ">/dev/null && sudo -n udevadm control --reload")
     # Replace the session's hotplug watcher with an identical one whose log we keep.
     # Only this seat's watcher: other threads may run nested sessions with their own.

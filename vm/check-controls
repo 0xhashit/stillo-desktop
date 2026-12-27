@@ -23,7 +23,7 @@ ENV = """P=$(pgrep -u $(id -u) -xo stillo-shell)
 eval "$(tr '\\0' '\\n' < /proc/$P/environ | grep -E '^(DISPLAY|XAUTHORITY|DBUS_SESSION_BUS_ADDRESS|XDG_SESSION_TYPE|WAYLAND_DISPLAY|XDG_RUNTIME_DIR|XDG_CURRENT_DESKTOP|DCONF_PROFILE|GTK_CSD|QT_QPA_PLATFORMTHEME|XDG_CONFIG_DIRS)=' | sed 's/^/export /')"
 """
 SSID, PASSWORD = "StilloLab", "correct-horse-42"
-LAB_DIR = "/run/fagran-lab"
+LAB_DIR = "/run/stillo-lab"
 
 # Runs in the guest: one accessibility action on Stillo Settings.
 DRIVER = r"""
@@ -363,18 +363,18 @@ def import_file(path):
 def check_vpn():
     key = guest("python3 -c 'import os,base64;print(base64.b64encode(os.urandom(32)).decode())'")
     peer = guest("python3 -c 'import os,base64;print(base64.b64encode(os.urandom(32)).decode())'")
-    guest("mkdir -p ~/fagran-lab && rm -f ~/fagran-lab/fglab*.conf && "
-          f"printf %s {shlex.quote(WG.format(key=key, peer=peer))} > ~/fagran-lab/fglab0.conf && "
-          "printf '[Interface]\\nPrivateKey = broken\\n' > ~/fagran-lab/fglab1.conf && "
+    guest("mkdir -p ~/stillo-lab && rm -f ~/stillo-lab/fglab*.conf && "
+          f"printf %s {shlex.quote(WG.format(key=key, peer=peer))} > ~/stillo-lab/fglab0.conf && "
+          "printf '[Interface]\\nPrivateKey = broken\\n' > ~/stillo-lab/fglab1.conf && "
           "for c in $(nmcli -t -f NAME con | grep '^fglab'); do sudo -n nmcli con delete $c; done; true")
     home = guest("echo $HOME")
     try:
         settings("vpn")
-        import_file(f"{home}/fagran-lab/fglab1.conf")
+        import_file(f"{home}/stillo-lab/fglab1.conf")
         drive("wait", "Could not import fglab1.conf*", "15")
         drive("click", "Close", "last")
         expect(not vpn_profiles(), "a malformed file is rejected and adds no profile")
-        import_file(f"{home}/fagran-lab/fglab0.conf")
+        import_file(f"{home}/stillo-lab/fglab0.conf")
         expect(until(lambda: vpn_profiles(), 15), f"the WireGuard file was imported ({vpn_profiles()})")
         drive("wait", "fglab0", "15")
         guest("sudo -n nmcli con down fglab0 >/dev/null 2>&1 || true")
@@ -391,7 +391,7 @@ def check_vpn():
     finally:
         guest("pkill -u $(id -u) -x stillo-settings || true; "
               "for c in $(nmcli -t -f NAME con | grep '^fglab'); do sudo -n nmcli con delete $c; done; "
-              "rm -rf ~/fagran-lab", check=False)
+              "rm -rf ~/stillo-lab", check=False)
 
 
 # ---------------------------------------------------------------- Bluetooth

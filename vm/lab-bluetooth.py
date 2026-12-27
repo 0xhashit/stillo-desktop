@@ -40,8 +40,8 @@ class Delegate(PairingDelegate):
 async def main():
     link = LocalLink()
     async with await open_transport("vhci") as kernel:
-        Controller("fagran-lab-host", host_source=kernel.source, host_sink=kernel.sink, link=link)
-        peer = Controller("fagran-lab-headset", link=link)
+        Controller("stillo-lab-host", host_source=kernel.source, host_sink=kernel.sink, link=link)
+        peer = Controller("stillo-lab-headset", link=link)
         config = DeviceConfiguration(name=NAME, address=Address("F0:F1:F2:F3:F4:F5"))
         config.classic_enabled = False
         config.advertising_data = bytes(AdvertisingData([

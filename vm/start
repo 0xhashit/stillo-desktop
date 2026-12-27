@@ -31,14 +31,14 @@ URL = ("https://cloud-images.ubuntu.com/releases/noble/release-20261017/"
 DIGEST = "04e8f2461a16a44e78a370284471f29616cdd9baf1893df25807b71f985b6c94"
 
 GUEST_FILES = (
-    ("select-session", "/usr/local/sbin/fagran-select-session", "0755"),
-    ("fagran-lab-display.service", "/etc/systemd/system/fagran-lab-display.service", "0644"),
-    ("provision", "/usr/local/sbin/fagran-provision", "0755"),
-    ("install-build", "/usr/local/sbin/fagran-install-build", "0755"),
-    ("wlroots", "/usr/local/sbin/fagran-build-wlroots", "0755"),
-    ("check", "/usr/local/bin/fagran-lab-check", "0755"),
-    ("packages", "/usr/local/share/fagran-packages", "0644"),
-    ("login", "/usr/local/bin/fagran-lab-login", "0755"),
+    ("select-session", "/usr/local/sbin/stillo-select-session", "0755"),
+    ("stillo-lab-display.service", "/etc/systemd/system/stillo-lab-display.service", "0644"),
+    ("provision", "/usr/local/sbin/stillo-provision", "0755"),
+    ("install-build", "/usr/local/sbin/stillo-install-build", "0755"),
+    ("wlroots", "/usr/local/sbin/stillo-build-wlroots", "0755"),
+    ("check", "/usr/local/bin/stillo-lab-check", "0755"),
+    ("packages", "/usr/local/share/stillo-packages", "0644"),
+    ("login", "/usr/local/bin/stillo-lab-login", "0755"),
 )
 
 
@@ -75,7 +75,7 @@ def running(*, monitor=QMP):
 
 def make_seed():
     if not KEY.exists():
-        run("ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "fagran-lab", "-f", KEY)
+        run("ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "stillo-lab", "-f", KEY)
     password = STATE / "login-password"
     if not password.exists():
         password.write_text("".join(secrets.choice(string.ascii_lowercase + string.digits) for _ in range(18)) + "\n")
@@ -83,12 +83,12 @@ def make_seed():
                                      input=password.read_bytes()).decode().strip()
     files = [dict(path=dest, permissions=mode, content=(VM / "guest" / source).read_text())
              for source, dest, mode in GUEST_FILES]
-    config = dict(hostname="fagran-lab", ssh_pwauth=False, disable_root=True,
+    config = dict(hostname="stillo-lab", ssh_pwauth=False, disable_root=True,
                   users=[dict(name="tester", groups=["sudo", "audio", "video"],
                               shell="/bin/bash", lock_passwd=False, hashed_passwd=hashed,
                               sudo="ALL=(ALL) NOPASSWD:ALL",
                               ssh_authorized_keys=[KEY.with_suffix(".pub").read_text().strip()])],
-                  write_files=files, runcmd=[["/usr/local/sbin/fagran-provision"]])
+                  write_files=files, runcmd=[["/usr/local/sbin/stillo-provision"]])
     localtime = Path("/etc/localtime").resolve()
     zoneinfo = Path("/usr/share/zoneinfo")
     if localtime.is_relative_to(zoneinfo):
@@ -96,7 +96,7 @@ def make_seed():
     with tempfile.TemporaryDirectory(dir=STATE) as folder:
         tmp = Path(folder)
         (tmp / "user-data").write_text("#cloud-config\n" + json.dumps(config))
-        (tmp / "meta-data").write_text("instance-id: fagran-lab-1\nlocal-hostname: fagran-lab\n")
+        (tmp / "meta-data").write_text("instance-id: stillo-lab-1\nlocal-hostname: stillo-lab\n")
         shutil.copyfile(VM / "guest" / "packages", tmp / "packages")
         services = tmp / "guest"
         services.mkdir()
@@ -147,13 +147,13 @@ def boot(mode):
             raise RuntimeError("Host KVM API is unavailable")
     prepare()
     gpu = {"driver": "virtio-vga", "id": "lab-gpu", "max_outputs": 2, "outputs": [
-        {"name": "Fagran Main", "xres": 1440, "yres": 900},
-        {"name": "Fagran Side", "xres": 1280, "yres": 800}]}
-    run("qemu-system-x86_64", "-name", "Fagran Desktop Lab", "-machine", "q35,accel=kvm",
+        {"name": "Stillo Main", "xres": 1440, "yres": 900},
+        {"name": "Stillo Side", "xres": 1280, "yres": 800}]}
+    run("qemu-system-x86_64", "-name", "Stillo Desktop Lab", "-machine", "q35,accel=kvm",
         "-cpu", "host", "-smp", "2", "-m", "2560", "-boot", "order=c",
         "-drive", f"file={DISK},if=virtio,format=qcow2,discard=unmap",
         "-drive", f"file={STATE}/seed.iso,media=cdrom,format=raw,readonly=on",
-        "-smbios", f"type=1,manufacturer=Fagran,product=Desktop Lab,version={mode}",
+        "-smbios", f"type=1,manufacturer=Stillo,product=Desktop Lab,version={mode}",
         "-nic", f"user,model=virtio-net-pci,mac=52:54:00:fa:67:01,hostfwd=tcp:127.0.0.1:{PORT}-:22",
         "-vga", "none", "-device", json.dumps(gpu),
         "-display", "none", "-spice", f"unix=on,addr={SPICE},disable-ticketing=on,disable-copy-paste=on",
@@ -184,12 +184,12 @@ def wait_desktop():
             raise RuntimeError(f"VM stopped. Inspect {STATE}/serial.log")
         try:
             probe = subprocess.run(["ssh", *ssh_options(), DEST,
-                "if /usr/local/bin/fagran-lab-check 2>/dev/null; then exit 0; fi; "
-                "if systemctl is-failed --quiet fagran-lab-display.service; then "
-                "sudo journalctl -b -u fagran-lab-display --no-pager -n 25; exit 42; fi; "
+                "if /usr/local/bin/stillo-lab-check 2>/dev/null; then exit 0; fi; "
+                "if systemctl is-failed --quiet stillo-lab-display.service; then "
+                "sudo journalctl -b -u stillo-lab-display --no-pager -n 25; exit 42; fi; "
                 "if test -f /var/lib/cloud/instance/boot-finished && "
-                "! test -f /var/lib/cloud/fagran-provisioned; then "
-                "sudo tail -20 /var/log/fagran-provision.log; exit 42; fi; exit 1"],
+                "! test -f /var/lib/cloud/stillo-provisioned; then "
+                "sudo tail -20 /var/log/stillo-provision.log; exit 42; fi; exit 1"],
                 capture_output=True, text=True, timeout=12)
             if probe.returncode == 0:
                 print(probe.stdout.strip(), flush=True)
@@ -222,7 +222,7 @@ def main():
     commands.add_argument("--status", action="store_true", help="show QEMU and hardware acceleration status")
     commands.add_argument("--password", action="store_true", help="show the local VM user's screen-unlock password")
     commands.add_argument("--stop", action="store_true", help="request a clean guest shutdown and wait")
-    commands.add_argument("--sync", action="store_true", help="copy project sources into ~/src/fagran in the guest")
+    commands.add_argument("--sync", action="store_true", help="copy project sources into ~/src/stillo in the guest")
     commands.add_argument("--capture", action="store_true", help="save a PNG of each virtual monitor under .vm/captures")
     commands.add_argument("--ssh", nargs=argparse.REMAINDER, help="open a guest shell or run a command")
     args = parser.parse_args()
@@ -263,9 +263,9 @@ def main():
                     qmp("screendump", {"filename": str(target), "device": "lab-gpu", "head": head, "format": "png"})
                     print(target)
             elif args.sync:
-                run("ssh", *ssh_options(), DEST, "mkdir -p ~/src/fagran")
+                run("ssh", *ssh_options(), DEST, "mkdir -p ~/src/stillo")
                 run("rsync", "-rltp", "--exclude=.*", "--exclude=/build/",
-                    "-e", shlex.join(["ssh", *ssh_options()]), str(ROOT) + "/", DEST + ":src/fagran/")
+                    "-e", shlex.join(["ssh", *ssh_options()]), str(ROOT) + "/", DEST + ":src/stillo/")
             else:
                 lock.close()
                 os.execvp("ssh", ["ssh", *ssh_options(), DEST, *args.ssh])

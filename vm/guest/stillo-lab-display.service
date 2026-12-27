@@ -6,7 +6,7 @@ Before=getty@tty1.service
 
 [Service]
 Type=oneshot
-ExecStart=/usr/local/sbin/fagran-select-session
+ExecStart=/usr/local/sbin/stillo-select-session
 RemainAfterExit=yes
 TimeoutStartSec=30min
 

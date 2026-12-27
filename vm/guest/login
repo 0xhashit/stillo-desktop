@@ -1,6 +1,6 @@
 #!/bin/bash
 set -eu
-mode=$(cat /run/fagran-lab/backend)
+mode=$(cat /run/stillo-lab/backend)
 export XDG_CURRENT_DESKTOP=Stillo XDG_SESSION_DESKTOP=Stillo XDG_SESSION_TYPE="$mode"
 export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
 xdg-user-dirs-update

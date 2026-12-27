@@ -22,9 +22,9 @@ else
 fi >> "$root/etc/apt/sources.list"
 printf '#!/bin/sh\nexit 101\n' > "$root/usr/sbin/policy-rc.d"
 chmod 755 "$root/usr/sbin/policy-rc.d"
-mkdir -p "$root/src" "$root/var/cache/fagran-lab/wlroots-src"
-if [[ -d /var/cache/fagran-lab/wlroots-src ]]; then
-    cp -an /var/cache/fagran-lab/wlroots-src/. "$root/var/cache/fagran-lab/wlroots-src/"
+mkdir -p "$root/src" "$root/var/cache/stillo-lab/wlroots-src"
+if [[ -d /var/cache/stillo-lab/wlroots-src ]]; then
+    cp -an /var/cache/stillo-lab/wlroots-src/. "$root/var/cache/stillo-lab/wlroots-src/"
 fi
 tar -cf - --exclude=out --exclude=__pycache__ meson.build meson.options src data tests docs/BACKUP.md LICENSE NOTICE packaging/debian vm/guest/wlroots |
     tar -xf - -C "$root/src"

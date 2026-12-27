@@ -1,9 +1,9 @@
 #!/bin/bash
 # Check an actual logged-in desktop, including its display socket and guest GPU.
 set -eu
-test -f /var/lib/cloud/fagran-provisioned
-backend=$(cat /run/fagran-lab/backend)
-desktop=$(cat /run/fagran-lab/desktop)
+test -f /var/lib/cloud/stillo-provisioned
+backend=$(cat /run/stillo-lab/backend)
+desktop=$(cat /run/stillo-lab/desktop)
 sid=""
 for candidate in $(loginctl show-user tester -p Sessions --value); do
     if [[ $(loginctl show-session "$candidate" -p Seat --value) == seat0 &&

@@ -5,7 +5,7 @@
 # Re-running is cheap: the prefix records which recipe built it.
 set -euo pipefail
 prefix=/opt/wlroots-0.20
-cache=/var/cache/fagran-lab/wlroots-src
+cache=/var/cache/stillo-lab/wlroots-src
 # name, URL, SHA-256 and Meson options, built in this order.
 recipe=(
 "wayland-1.24.0|https://gitlab.freedesktop.org/wayland/wayland/-/releases/1.24.0/downloads/wayland-1.24.0.tar.xz|82892487a01ad67b334eca83b54317a7c86a03a89cfadacfef5211f11a5d0536|-Ddocumentation=false -Dtests=false -Ddtd_validation=false"
@@ -18,7 +18,7 @@ recipe=(
 "wlroots-0.20.3|https://gitlab.freedesktop.org/wlroots/wlroots/-/releases/0.20.3/downloads/wlroots-0.20.3.tar.gz|461111b1642392c274d09b661147ed53e71e557c096ff63c9ff1ee1831b9fb62|-Dexamples=false -Drenderers=gles2 -Dbackends=drm,libinput,x11 -Dxwayland=enabled -Dsession=enabled -Dlibliftoff=disabled -Dcolor-management=enabled -Dxcb-errors=disabled"
 )
 stamp=$(printf '%s\n' "${recipe[@]}" | sha256sum | cut -d ' ' -f1)
-if [[ -f "$prefix/.fagran-recipe" && $(cat "$prefix/.fagran-recipe") == "$stamp" &&
+if [[ -f "$prefix/.stillo-recipe" && $(cat "$prefix/.stillo-recipe") == "$stamp" &&
       -f "$prefix/lib/pkgconfig/wlroots-0.20.pc" ]]; then
     exit 0
 fi
@@ -48,4 +48,4 @@ for entry in "${recipe[@]}"; do
     runuser -u tester --preserve-environment -- meson compile -C "$work/$name/build" -j2
     meson install -C "$work/$name/build" --no-rebuild --quiet
 done
-printf '%s\n' "$stamp" > "$prefix/.fagran-recipe"
+printf '%s\n' "$stamp" > "$prefix/.stillo-recipe"

@@ -89,7 +89,7 @@ def pick():
 def qt_pick():
     from PyQt5.QtWidgets import QApplication, QFileDialog
     app = QApplication(sys.argv)
-    app.setApplicationName("fagran-lab-qt")
+    app.setApplicationName("stillo-lab-qt")
     path, _ = QFileDialog.getOpenFileName(None, "Open a lab file (Qt)", os.path.expanduser("~"))
     print("PICKED", path or "CANCELLED", flush=True)
 

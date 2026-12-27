@@ -11,7 +11,7 @@ for row in Path("vm/guest/wlroots").read_text().splitlines():
     if not row.startswith('"') or "|https://" not in row:
         continue
     name, url, sha, _ = row[1:].split("|")
-    source = Path("/var/cache/fagran-lab/wlroots-src") / url.split("/")[-1]
+    source = Path("/var/cache/stillo-lab/wlroots-src") / url.split("/")[-1]
     if hashlib.sha256(source.read_bytes()).hexdigest() != sha:
         sys.exit(f"Changed archive for {name}")
     if name.startswith("libdrm-"):

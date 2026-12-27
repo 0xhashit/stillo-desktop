@@ -30,9 +30,9 @@ The launcher creates or reuses a persistent Ubuntu 24.04 LTS guest, builds the c
 ./vm/check-motion                 # observe intermediate frames and repeat with animations disabled
 ./vm/start --status               # QEMU state, KVM acceleration and selected backend
 ./vm/start --ssh                  # workspace-specific SSH key, tester account
-./vm/start --ssh fagran-lab-check # verify the logged-in user, protocol, compositor and GPU
+./vm/start --ssh stillo-lab-check # verify the logged-in user, protocol, compositor and GPU
 ./vm/start --capture              # save a PNG per virtual monitor in .vm/captures/
-./vm/start --sync                 # copy project sources to ~/src/fagran
+./vm/start --sync                 # copy project sources to ~/src/stillo
 ./vm/start --stop                 # clean shutdown, keep installed packages and work
 ./vm/start x11                    # auto-login to a native Xorg desktop
 ./vm/start --stop
@@ -44,7 +44,7 @@ The host needs x86-64 KVM, access to `/dev/kvm`, QEMU 11+ with SPICE and user ne
 
 Generated state lives in `.vm/`, including the verified base, writable overlay, seed ISO, private SSH key, host-key file and serial log. Keep that directory private and out of version control. The guest's tester account has passwordless sudo for development. The test seat uses PAM autologin on tty1 and starts Stillo directly. On Xorg it uses startx. Super+L starts stillo-lock on both backends (swaylock or i3lock only when it cannot start). It checks the password through the `stillo-lock` PAM service (`auth include login`), installed in /etc/pam.d. The launcher creates a random guest-only password kept in .vm/login-password and exposes it through --password. Production packaging should use the distribution's login and lock policy.
 
-For diagnosis, inspect `.vm/serial.log`, then use `./vm/start --ssh 'sudo tail -80 /var/log/fagran-provision.log'` or `./vm/start --ssh 'sudo journalctl -b -u getty@tty1 -u fagran-lab-display'`. For interrupted package setup run `./vm/start --ssh 'sudo /usr/local/sbin/fagran-provision'` after fixing the reported error. Back up or clone the overlay only after a clean shutdown. To create a clean comparison guest, move the stopped `.vm/` to a private backup directory and run the launcher again. Keep the base and overlay together.
+For diagnosis, inspect `.vm/serial.log`, then use `./vm/start --ssh 'sudo tail -80 /var/log/stillo-provision.log'` or `./vm/start --ssh 'sudo journalctl -b -u getty@tty1 -u stillo-lab-display'`. For interrupted package setup run `./vm/start --ssh 'sudo /usr/local/sbin/stillo-provision'` after fixing the reported error. Back up or clone the overlay only after a clean shutdown. To create a clean comparison guest, move the stopped `.vm/` to a private backup directory and run the launcher again. Do the same with a guest made before 28 December 2026, because its helper scripts have other names. Keep the base and overlay together.
 
 The motion check uses Python Pillow on the host. Run it on an unlocked test seat with other application windows closed. It opens a temporary GTK window, drives the normal keyboard shortcuts, samples the primary or secondary scanout holding the window, and restores the original animation preference afterward.
 
@@ -155,7 +155,7 @@ GNOME Shell gives in-process GJS extensions access to internal UI and Mutter obj
 1. Reproduce the two native sessions and capture each display. The source entry point is `src/core/main.c`. Meson installs `stillo-core`, `stillo-shell`, artwork and the two freedesktop session entries. The test guest expects `/usr/share/wayland-sessions/stillo-wayland.desktop` and `/usr/share/xsessions/stillo-x11.desktop`.
 2. Extend the existing shared snapping policy into a workspace and output model. X11 and Wayland currently own their client lists and focus paths. Start with one action, move a focused window to the next workspace, then test it in both native sessions, the overview and Xwayland. Add regression cases for window destruction during overview and removal of the output that owns focus.
 3. Extend the working display editor and rollback helper in `src/displays/`. Test connector removal mid-countdown, matching display identities across ports, and recovery of a snapped window when its output disappears. Extend the fixed snap actions with user-defined zones.
-4. For interactive iteration use `./vm/start --sync` followed by `./vm/start --ssh`. From `~/src/fagran` run `meson setup build --prefix=/usr` once, then `meson compile -C build` and `meson test -C build --print-errorlogs`. The automatic login build comes from the host checkout on cold boot. Changes made only in the guest's interactive source tree need to be copied back deliberately.
+4. For interactive iteration use `./vm/start --sync` followed by `./vm/start --ssh`. From `~/src/stillo` run `meson setup build --prefix=/usr` once, then `meson compile -C build` and `meson test -C build --print-errorlogs`. The automatic login build comes from the host checkout on cold boot. Changes made only in the guest's interactive source tree need to be copied back deliberately.
 5. Before widening the plugin interface, exercise additional real-world XEmbed clients and shell restart, persist panel/dock preferences and verify tray re-registration. Add the network, Bluetooth, sound, VPN and accessibility cases in M5–M7. Record source revision, guest package versions, test commands, observed result and remaining hardware work at each gate.
 
 ## Artwork handoff
