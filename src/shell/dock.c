@@ -1490,6 +1490,9 @@ static void destroy_window(FgDock *dock) {
     if (dock->tick && dock->frame) gtk_widget_remove_tick_callback(dock->frame, dock->tick);
     dock->tick = 0;
     dock->hovered = FALSE;
+    /* Destroying the window mid-slide ends the slide, which would call revealed() on the cleared pointers below:
+     * the panel crashed whenever a display that went dark while locked came back. */
+    if (dock->revealer) g_signal_handlers_disconnect_by_data(dock->revealer, dock);
     dock->plate = dock->frame = dock->revealer = dock->outer = dock->grid = dock->grid_image = NULL;
     dock->pressed = NULL;
     dock->dragging = FALSE;
