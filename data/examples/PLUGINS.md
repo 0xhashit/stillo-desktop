@@ -305,7 +305,7 @@ Any language works. Own your plugin ID as a name on the session bus, export the 
 
 ## Developing and testing
 
-**Restart quickly.** The desktop restarts a plugin when its manifest changes. Edit the program, then save the manifest (or toggle the plugin off and on). If the plugin stopped, its page in Settings says why, with the exit status or signal, and has a **Retry** button.
+**Restart quickly.** After editing the program, turn the plugin off and on in Settings. The desktop restarts a running plugin by itself only when `Exec` or `TryExec` in its manifest changes. If the plugin stopped, its page in Settings says why, with the exit status or signal, and has a **Retry** button.
 
 **Run it by hand.** Turn the plugin off in Settings, then start it from a terminal in the Stillo session to see its output and tracebacks:
 
