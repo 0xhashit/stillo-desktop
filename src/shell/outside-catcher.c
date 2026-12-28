@@ -3,6 +3,7 @@
  * the popup still holds the keyboard. These clear overlay surfaces cover every other output for as long
  * as the popup is open: a click on one of them closes the popup and gives the keyboard back. */
 #include "shell.h"
+#include "panel-motion.h"
 #include <gtk-layer-shell.h>
 #include <gdk/gdkx.h>
 
@@ -27,7 +28,7 @@ static gboolean pressed(GtkWidget *widget, GdkEventButton *event, gpointer data)
 
 FgOutsideCatcher *fg_outside_catcher_new(GdkMonitor *except, void (*close)(void)) {
     FgOutsideCatcher *catcher = g_new0(FgOutsideCatcher, 1);
-    catcher->windows = g_ptr_array_new_with_free_func((GDestroyNotify)gtk_widget_destroy);
+    catcher->windows = g_ptr_array_new_with_free_func((GDestroyNotify)fg_destroy_after_release);
     catcher->close = close;
     GdkDisplay *display = gdk_display_get_default();
     if (GDK_IS_X11_DISPLAY(display) || !gtk_layer_is_supported()) return catcher; /* Xorg: the popup's grab */
