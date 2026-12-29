@@ -40,7 +40,7 @@ struct FgDock {
     gboolean have_pointer, base_valid;
     guint tick;
     double grow_from, grow_to;
-    guint hide_timer;
+    guint hide_timer, hover_check;
     int menus;
     gulong geometry_signal;
     /* Live reordering */
@@ -1438,14 +1438,46 @@ static void magnify_track(FgDock *dock, double x_root, double y_root) {
     else apply_magnification(dock);
 }
 
+static void leave_dock(FgDock *dock) {
+    g_clear_handle_id(&dock->hover_check, g_source_remove);
+    dock->hovered = FALSE;
+    if (dock->pressed && dock->dragging) finish_drag(dock);
+    update_reveal(dock);
+    magnify_animate(dock);
+}
+
+/* GTK can miss a toplevel leave during a grab. On Wayland, GDK tracks the
+ * seat's focused surface independently of widget crossing events. Check it
+ * only during a hover, without a compositor round trip or global coordinates. */
+static gboolean check_hover(gpointer data) {
+    FgDock *dock = data;
+    GdkWindow *window = gtk_widget_get_window(dock->window);
+    GdkSeat *seat = gdk_display_get_default_seat(gtk_widget_get_display(dock->window));
+    GdkDevice *pointer = seat ? gdk_seat_get_pointer(seat) : NULL;
+    GdkWindow *under = pointer ? gdk_device_get_window_at_position(pointer, NULL, NULL) : NULL;
+    if (under && gdk_window_get_toplevel(under) == window) return G_SOURCE_CONTINUE;
+    if (window && pointer && dock->pressed) {
+        GdkModifierType buttons = 0;
+        gdk_window_get_device_position(window, pointer, NULL, NULL, &buttons);
+        if (buttons & GDK_BUTTON1_MASK) return G_SOURCE_CONTINUE;
+    }
+    dock->hover_check = 0;
+    leave_dock(dock);
+    return G_SOURCE_REMOVE;
+}
+
 static gboolean crossing(GtkWidget *widget, GdkEventCrossing *event, FgDock *dock) {
     (void)widget;
     if (event->detail == GDK_NOTIFY_INFERIOR) return FALSE;
-    dock->hovered = event->type == GDK_ENTER_NOTIFY;
+    if (event->type == GDK_LEAVE_NOTIFY) {
+        leave_dock(dock);
+        return FALSE;
+    }
+    dock->hovered = TRUE;
+    if (!dock->x11 && !dock->hover_check)
+        dock->hover_check = g_timeout_add(150, check_hover, dock);
     update_reveal(dock);
-    if (dock->hovered) magnify_track(dock, event->x_root, event->y_root);
-    else magnify_animate(dock);
-    if (!dock->hovered && dock->pressed && dock->dragging) finish_drag(dock);
+    magnify_track(dock, event->x_root, event->y_root);
     return FALSE;
 }
 
@@ -1487,6 +1519,7 @@ static void toggle_library(GtkButton *button, FgDock *dock) {
 
 static void destroy_window(FgDock *dock) {
     g_clear_handle_id(&dock->hide_timer, g_source_remove);
+    g_clear_handle_id(&dock->hover_check, g_source_remove);
     if (dock->tick && dock->frame) gtk_widget_remove_tick_callback(dock->frame, dock->tick);
     dock->tick = 0;
     dock->hovered = FALSE;
