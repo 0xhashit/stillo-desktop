@@ -16,7 +16,7 @@ Stillo is a lightweight Linux desktop written in C17: a native Wayland composito
 
 ## Install
 
-Download [Stillo Linux](https://github.com/0xhashit/stillo-linux/releases/latest), the installation image with everything set up, or add the desktop to Arch Linux or Manjaro from Stillo's signed pacman repository ([four steps on stillo.org](https://stillo.org/packages.html)):
+Download [Stillo Linux](https://github.com/stillo-org/stillo-linux/releases/latest), the installation image with everything set up, or add the desktop to Arch Linux or Manjaro from Stillo's signed pacman repository ([four steps on stillo.org](https://stillo.org/packages.html)):
 
     sudo pacman -Syu stillo-keyring stillo-desktop
 
@@ -32,16 +32,16 @@ Stillo uses the system's own package manager for updates, drivers and restore po
 | --- | --- | --- |
 | `stillo` | Window manager, compositor, shell, Settings, lock screen, screenshot tool, installer | this repository |
 | `stillo-greeter` | Optional login screen for greetd ([docs/GREETER.md](docs/GREETER.md)) | this repository |
-| `stillo-notes` | Notes and to-do lists in Markdown, with dictation, call transcripts and Notion sync | this repository |
+| `stillo-notes` | Notes and to-do lists in Markdown, with dictation, call transcripts and Notion sync | [stillo-notes](https://github.com/stillo-org/stillo-notes) |
 | `stillo-calendar` | Google and Microsoft 365 calendars in the top bar ([docs/CALENDAR.md](docs/CALENDAR.md)) | this repository |
 | `stillo-updates` | Software Update for pacman and APT ([docs/UPDATES.md](docs/UPDATES.md)) | this repository |
-| `stillo-terminal` | Terminal | [stillo-terminal](https://github.com/0xhashit/stillo-terminal) |
-| `stillo-mail` | Email for Gmail, iCloud, GMX, Proton and any IMAP account (optional) | [stillo-mail](https://github.com/0xhashit/stillo-mail) |
-| `stillo-files` | File manager | [stillo-files](https://github.com/0xhashit/stillo-files) |
-| `stillo-monitor` | System Monitor | [stillo-monitor](https://github.com/0xhashit/stillo-monitor) |
-| `stillo-backup` | File backups and restore points | [stillo-backup](https://github.com/0xhashit/stillo-backup) |
-| `stillo-drivers` | Hardware detection and drivers | [stillo-drivers](https://github.com/0xhashit/stillo-drivers) |
-| `stillo-agent` | AI agent overlay | [stillo-agent](https://github.com/0xhashit/stillo-agent) |
+| `stillo-terminal` | Terminal | [stillo-terminal](https://github.com/stillo-org/stillo-terminal) |
+| `stillo-mail` | Email for Gmail, iCloud, GMX, Proton and any IMAP account (optional) | [stillo-mail](https://github.com/stillo-org/stillo-mail) |
+| `stillo-files` | File manager | [stillo-files](https://github.com/stillo-org/stillo-files) |
+| `stillo-monitor` | System Monitor | [stillo-monitor](https://github.com/stillo-org/stillo-monitor) |
+| `stillo-backup` | File backups and restore points | [stillo-backup](https://github.com/stillo-org/stillo-backup) |
+| `stillo-drivers` | Hardware detection and drivers | [stillo-drivers](https://github.com/stillo-org/stillo-drivers) |
+| `stillo-agent` | AI agent overlay | [stillo-agent](https://github.com/stillo-org/stillo-agent) |
 | `stillo-keyring` | The keys that sign the repository ([packaging/repo/keyring](packaging/repo/keyring)) | this repository |
 
 ## What is in this repository

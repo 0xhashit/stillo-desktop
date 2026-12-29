@@ -4,13 +4,13 @@ One folder per AUR package, ready to copy into its AUR git repository. Nothing h
 
 | AUR package (pkgbase) | Packages it makes | Builds from |
 |---|---|---|
-| `stillo-git` | `stillo-git`, `stillo-greeter-git`, `stillo-calendar-git` | github.com/0xhashit/stillo-desktop |
-| `stillo-terminal-git` | `stillo-terminal-git` | github.com/0xhashit/stillo-terminal |
-| `stillo-files-git` | `stillo-files-git` | github.com/0xhashit/stillo-files |
-| `stillo-monitor-git` | `stillo-monitor-git` | github.com/0xhashit/stillo-monitor |
-| `stillo-backup-git` | `stillo-backup-git` | github.com/0xhashit/stillo-backup |
-| `stillo-agent-git` | `stillo-agent-git` | github.com/0xhashit/stillo-agent |
-| `stillo-drivers-git` | `stillo-drivers-git` (arch `any`) | github.com/0xhashit/stillo-drivers |
+| `stillo-git` | `stillo-git`, `stillo-greeter-git`, `stillo-calendar-git` | github.com/stillo-org/stillo-desktop |
+| `stillo-terminal-git` | `stillo-terminal-git` | github.com/stillo-org/stillo-terminal |
+| `stillo-files-git` | `stillo-files-git` | github.com/stillo-org/stillo-files |
+| `stillo-monitor-git` | `stillo-monitor-git` | github.com/stillo-org/stillo-monitor |
+| `stillo-backup-git` | `stillo-backup-git` | github.com/stillo-org/stillo-backup |
+| `stillo-agent-git` | `stillo-agent-git` | github.com/stillo-org/stillo-agent |
+| `stillo-drivers-git` | `stillo-drivers-git` (arch `any`) | github.com/stillo-org/stillo-drivers |
 | `stillo-desktop` | `stillo-desktop` (metapackage, no files) | nothing |
 
 Choices made:
@@ -67,5 +67,5 @@ Choices made:
 again only when a PKGBUILD changes (new dependency, new file, new pkgrel).
 
 When a repository gets a release tag (`v0.1.0`), a release package can be added next to the -git one:
-`source=("$pkgname-$pkgver.tar.gz::https://github.com/0xhashit/<repo>/archive/refs/tags/v$pkgver.tar.gz")`,
+`source=("$pkgname-$pkgver.tar.gz::https://github.com/stillo-org/<repo>/archive/refs/tags/v$pkgver.tar.gz")`,
 `updpkgsums` for the checksum, and the same build and package functions with `cd "<repo>-$pkgver"`.

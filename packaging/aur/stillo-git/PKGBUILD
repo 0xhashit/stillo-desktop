@@ -1,5 +1,5 @@
 # Maintainer: Mathias Enzensberger <MAINTAINER_EMAIL>
-# Builds the latest commit of https://github.com/0xhashit/stillo-desktop
+# Builds the latest commit of https://github.com/stillo-org/stillo-desktop
 
 pkgbase=stillo-git
 _repo=stillo-desktop
@@ -39,7 +39,7 @@ depends=(
 # The login screen and calendar sync build only when their libraries are there, so they are all listed here.
 makedepends=(git meson ninja pkgconf glib2-devel wayland-protocols python python-gobject
              gnome-online-accounts libgoa gtk4 libadwaita libsoup3 libxml2 libical)
-source=("$_repo::git+https://github.com/0xhashit/$_repo.git")
+source=("$_repo::git+https://github.com/stillo-org/$_repo.git")
 sha256sums=('SKIP')
 
 pkgver() {

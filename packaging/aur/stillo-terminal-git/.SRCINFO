@@ -12,15 +12,16 @@ pkgbase = stillo-terminal-git
 	depends = gtk3
 	depends = vte3>=0.78
 	depends = glib2
+	depends = fontconfig
 	depends = cairo
 	depends = pango
 	depends = at-spi2-core
 	depends = wayland
-	optdepends = stillo: Settings > Terminal, and the clipboard history button
+	optdepends = stillo: integrated Terminal and Clipboard settings in a Stillo session
 	optdepends = inter-font: the font of the window around the text
 	provides = stillo-terminal
 	conflicts = stillo-terminal
-	source = stillo-terminal::git+https://github.com/0xhashit/stillo-terminal.git
+	source = stillo-terminal::git+https://github.com/stillo-org/stillo-terminal.git
 	sha256sums = SKIP
 
 pkgname = stillo-terminal-git

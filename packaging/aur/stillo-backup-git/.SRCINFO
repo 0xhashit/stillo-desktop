@@ -28,7 +28,7 @@ pkgbase = stillo-backup-git
 	provides = stillo-backup
 	conflicts = stillo-backup
 	backup = etc/stillo/backup.conf
-	source = stillo-backup::git+https://github.com/0xhashit/stillo-backup.git
+	source = stillo-backup::git+https://github.com/stillo-org/stillo-backup.git
 	sha256sums = SKIP
 
 pkgname = stillo-backup-git

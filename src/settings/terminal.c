@@ -4,6 +4,13 @@
 /* Settings > Terminal: the options of Stillo Terminal (org.stillo.terminal), which ships as its own package. The
  * lists of themes, layouts and commands come from `stillo-terminal --list ...`, so they are never out of step. */
 
+#ifdef STILLO_APP_PREFERENCES
+/* The executable can have any name and need not be on PATH. */
+#define TERMINAL_PROGRAM "/proc/self/exe"
+#else
+#define TERMINAL_PROGRAM "stillo-terminal"
+#endif
+
 static GSettings *term;
 static gboolean showing_keys;
 static char *recording_id;
@@ -11,10 +18,15 @@ static GtkWidget *recording_button;
 static gulong recording_handler;
 
 static GSettings *terminal_settings(void) {
+#ifdef STILLO_APP_PREFERENCES
+    extern GSettings *term_prefs;
+    term = term_prefs;
+#else
     if (term) return term;
     GSettingsSchemaSource *source = g_settings_schema_source_get_default();
     g_autoptr(GSettingsSchema) schema = source ? g_settings_schema_source_lookup(source, "org.stillo.terminal", TRUE) : NULL;
     if (schema) term = g_settings_new_full(schema, NULL, NULL);
+#endif
     return term;
 }
 
@@ -26,7 +38,7 @@ gboolean fg_terminal_available(void) {
 static GPtrArray *listing(const char *what) {
     GPtrArray *rows = g_ptr_array_new_with_free_func((GDestroyNotify)g_strfreev);
     g_autofree char *out = NULL;
-    char *argv[] = {"stillo-terminal", "--list", (char *)what, NULL};
+    char *argv[] = {TERMINAL_PROGRAM, "--list", (char *)what, NULL};
     if (!g_spawn_sync(NULL, argv, NULL, G_SPAWN_SEARCH_PATH | G_SPAWN_STDERR_TO_DEV_NULL, NULL, NULL, &out, NULL, NULL,
                       NULL) || !out)
         return rows;
@@ -311,7 +323,9 @@ static void back_from_keys(void) {
 
 static void keys_page(GtkWidget *body) {
     fg_detail_header("Terminal Shortcuts", back_from_keys);
+#ifndef STILLO_APP_PREFERENCES
     fg_index_sub("keys");
+#endif
     GtkWidget *card = fg_group(body, "Leader key");
     GtkWidget *leader = gtk_combo_box_text_new();
     const char *leaders[][2] = {{"<Control>b", "Ctrl+B (as in tmux)"}, {"<Control>a", "Ctrl+A (as in GNU screen)"},
@@ -385,10 +399,11 @@ static void open_keys(GtkButton *b, gpointer unused) {
     fg_rebuild();
 }
 
+#ifndef STILLO_APP_PREFERENCES
 static void open_sub(const char *sub) {
     showing_keys = sub && g_str_equal(sub, "keys");
 }
-
+#endif
 static void changed(GSettings *s, const char *key, gpointer unused) {
     (void)s; (void)unused;
     /* Most controls are bound; these change what the page shows. */
@@ -397,18 +412,21 @@ static void changed(GSettings *s, const char *key, gpointer unused) {
         fg_refresh_later();
 }
 
+#ifndef STILLO_APP_PREFERENCES
 static void show_clipboard(GtkButton *b, gpointer unused) {
     (void)b; (void)unused;
     fg_show_page(CLIPBOARD);
 }
-
+#endif
 static char *percent(GtkScale *scale, double value, gpointer unused) {
     (void)scale; (void)unused;
     return g_strdup_printf("%.0f%%", value * 100);
 }
 
 void fg_terminal_page(GtkWidget *body) {
+#ifndef STILLO_APP_PREFERENCES
     fg_subpages(TERMINAL, open_sub);
+#endif
     if (!terminal_settings()) {
         GtkWidget *card = fg_group(body, "Stillo Terminal");
         fg_row(card, "Stillo Terminal is not installed", "Install the stillo-terminal package to set it up here.", NULL);
@@ -423,6 +441,7 @@ void fg_terminal_page(GtkWidget *body) {
         keys_page(body);
         return;
     }
+#ifndef STILLO_APP_PREFERENCES
     if (fg_indexing()) {
         /* The search index includes the shortcuts subpage. */
         GtkWidget *hidden = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
@@ -430,7 +449,7 @@ void fg_terminal_page(GtkWidget *body) {
         gtk_widget_destroy(hidden);
         fg_index_sub(NULL);
     }
-
+#endif
     GtkWidget *card = fg_group(body, "Theme");
     GtkWidget *grid = theme_grid();
     gtk_widget_set_margin_top(grid, 10);
@@ -438,7 +457,7 @@ void fg_terminal_page(GtkWidget *body) {
     gtk_widget_set_margin_start(grid, 12);
     gtk_widget_set_margin_end(grid, 12);
     fg_card_add(card, grid);
-    fg_row(card, "Colors", "Stillo follows Light or Dark in Appearance. The window around the text keeps Stillo's look.", NULL);
+    fg_row(card, "Colors", "The Stillo theme follows the system light or dark preference.", NULL);
 
     card = fg_group(body, "Text");
     g_autofree char *font = g_settings_get_string(term, "font");
@@ -452,7 +471,7 @@ void fg_terminal_page(GtkWidget *body) {
     gtk_switch_set_active(GTK_SWITCH(system), *font == 0);
     gtk_widget_set_valign(system, GTK_ALIGN_CENTER);
     g_signal_connect(system, "notify::active", G_CALLBACK(system_font_toggled), font_button);
-    fg_row(card, "Use the system monospace font", "Set in Appearance › Fonts.", system);
+    fg_row(card, "Use the system monospace font", NULL, system);
     fg_row(card, "Font", "Ctrl+plus and Ctrl+minus change the size in an open terminal.", font_button);
     const char *shape_ids[] = {"block", "ibeam", "underline", NULL};
     const char *shape_labels[] = {"Block", "Bar", "Underline", NULL};
@@ -522,11 +541,15 @@ void fg_terminal_page(GtkWidget *body) {
     fg_row(card, "Notify on bell", "When a tab you are not looking at rings the bell.", bound_switch("bell-notification"));
     fg_row(card, "Notify when long commands finish", "For commands of 10 seconds or more, while you look elsewhere.",
            bound_switch("notify-long-commands"));
+#ifdef STILLO_APP_PREFERENCES
+    fg_clipboard_page(body, term);
+#else
     GtkWidget *paste = gtk_button_new_with_label("Clipboard Settings");
     g_signal_connect(paste, "clicked", G_CALLBACK(show_clipboard), NULL);
     gtk_widget_set_valign(paste, GTK_ALIGN_CENTER);
     fg_row(card, "Right-click and clipboard history", "Paste on right-click and the history button are in Clipboard.", paste);
 
+#endif
     card = fg_group(body, "Keyboard");
     GtkWidget *row = fg_icon_row(card, fg_tile("input-keyboard-symbolic", "gray"), "Terminal Shortcuts",
                                  "New tab, splits, panes, find, layouts and the leader key", fg_chevron(), TRUE);

@@ -19,7 +19,7 @@ pkgbase = stillo-monitor-git
 	optdepends = stillo: opens from the Resource Monitor in the top bar
 	provides = stillo-monitor
 	conflicts = stillo-monitor
-	source = stillo-monitor::git+https://github.com/0xhashit/stillo-monitor.git
+	source = stillo-monitor::git+https://github.com/stillo-org/stillo-monitor.git
 	sha256sums = SKIP
 
 pkgname = stillo-monitor-git

@@ -1,5 +1,5 @@
 # Maintainer: Mathias Enzensberger <MAINTAINER_EMAIL>
-# Builds the latest commit of https://github.com/0xhashit/stillo-files
+# Builds the latest commit of https://github.com/stillo-org/stillo-files
 
 pkgname=stillo-files-git
 _repo=stillo-files
@@ -22,7 +22,7 @@ optdepends=(
 )
 provides=("$_repo")
 conflicts=("$_repo")
-source=("$_repo::git+https://github.com/0xhashit/$_repo.git")
+source=("$_repo::git+https://github.com/stillo-org/$_repo.git")
 sha256sums=('SKIP')
 
 pkgver() {

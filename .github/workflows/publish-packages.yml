@@ -1,6 +1,6 @@
 # Publishes the newest Stillo packages to the Arch, Ubuntu and Debian repositories on stillo.org after every push
 # to main. All packages are built together from every Stillo repository, so this only starts that build:
-# https://github.com/0xhashit/stillo-linux/actions/workflows/publish-packages.yml
+# https://github.com/stillo-org/stillo-linux/actions/workflows/publish-packages.yml
 #
 # STILLO_PUBLISH_TOKEN is a fine-grained token that can only start workflows in stillo-linux.
 name: Publish packages

@@ -28,7 +28,7 @@ static void selected(GtkComboBox *box, GSettings *prefs) {
 
 static void rebuild_on_change(GSettings *prefs, const char *key, GtkWidget *page) {
     (void)prefs; (void)key; (void)page;
-    if (fg_settings_page == CLIPBOARD) fg_refresh_later();
+    fg_refresh_later();
 }
 
 static void open_history(GtkButton *b, GSettings *prefs) {
@@ -36,6 +36,7 @@ static void open_history(GtkButton *b, GSettings *prefs) {
     fg_history_launch(fg_settings_window, prefs);
 }
 
+#ifndef STILLO_APP_PREFERENCES
 static void bound_switch(GtkWidget *group, GSettings *prefs, const char *key, const char *title, const char *detail) {
     GtkWidget *toggle = gtk_switch_new();
     g_settings_bind(prefs, key, toggle, "active", G_SETTINGS_BIND_DEFAULT);
@@ -72,14 +73,18 @@ static void hidden_characters(GtkWidget *body, GSettings *prefs) {
     }
     g_signal_connect_object(prefs, "changed::clipboard-clean", G_CALLBACK(rebuild_on_change), group, 0);
 }
-
+#endif
 void fg_clipboard_page(GtkWidget *body, GSettings *prefs) {
     if (!prefs) {
         fg_row(fg_group(body, "Terminal"), "Stillo preferences are unavailable", NULL, NULL);
         return;
     }
+#ifdef STILLO_APP_PREFERENCES
+    GtkWidget *group = fg_group(body, "Clipboard");
+#else
     hidden_characters(body, prefs);
     GtkWidget *group = fg_group(body, "Terminal");
+#endif
     GtkWidget *direct = gtk_switch_new();
     g_settings_bind(prefs, "terminal-right-click-paste", direct, "active", G_SETTINGS_BIND_DEFAULT);
     fg_row(group, "Paste on right-click", "When off, right-click opens the terminal menu.", direct);

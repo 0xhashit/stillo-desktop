@@ -7,15 +7,25 @@
 /* Settings > Notes: the options of Stillo Notes (org.stillo.notes), which ships as its own package. The desktop
  * side of Notes (widget, overview search, Super+N) is the Notes plugin, switched here through the plugin host. */
 
+#ifdef STILLO_APP_PREFERENCES
+#define NOTES_PROGRAM "/proc/self/exe"
+#else
+#define NOTES_PROGRAM "stillo-notes"
+#endif
 #define NOTES_PLUGIN "org.stillo.NotesDesktop"
 
 static GSettings *notes;
 
 static GSettings *notes_settings(void) {
+#ifdef STILLO_APP_PREFERENCES
+    extern GSettings *notes_prefs;
+    notes = notes_prefs;
+#else
     if (notes) return notes;
     GSettingsSchemaSource *source = g_settings_schema_source_get_default();
     g_autoptr(GSettingsSchema) schema = source ? g_settings_schema_source_lookup(source, "org.stillo.notes", TRUE) : NULL;
     if (schema) notes = g_settings_new_full(schema, NULL, NULL);
+#endif
     return notes;
 }
 
@@ -28,6 +38,7 @@ static char *notes_dir(void) {
     return env && *env ? g_strdup(env) : g_build_filename(g_get_user_data_dir(), "stillo", "notes", NULL);
 }
 
+#ifndef STILLO_APP_PREFERENCES
 static gboolean plugin_enabled(void) {
     g_autoptr(GSettings) desktop = g_settings_new("org.stillo.desktop");
     g_auto(GStrv) ids = g_settings_get_strv(desktop, "enabled-plugins");
@@ -63,7 +74,7 @@ static void open_agent(GtkButton *b, gpointer unused) {
     (void)b; (void)unused;
     fg_show_page(AGENT);
 }
-
+#endif
 static void quick_folder_changed(GtkComboBox *box, gpointer unused) {
     (void)unused;
     const char *id = gtk_combo_box_get_active_id(box);
@@ -99,7 +110,7 @@ static GtkWidget *link_button(const char *text, GCallback cb) {
 static void start_transcript(GtkButton *b, gpointer data) {
     (void)b; (void)data;
     g_autoptr(GError) e = NULL;
-    const char *argv[] = {"stillo-notes", "--transcribe", NULL};
+    const char *argv[] = {NOTES_PROGRAM, "--transcribe", NULL};
     if (!g_spawn_async(NULL, (char **)argv, NULL, G_SPAWN_SEARCH_PATH, NULL, NULL, NULL, &e)) fg_error(e->message);
 }
 
@@ -160,7 +171,7 @@ static void whisper_changed(GtkComboBox *box, gpointer unused) {
     }
     /* Notes downloads and checks it, then chooses it */
     g_autoptr(GError) e = NULL;
-    whisper_fetch_proc = g_subprocess_new(G_SUBPROCESS_FLAGS_STDOUT_PIPE, &e, "stillo-notes", "--whisper-model", id, NULL);
+    whisper_fetch_proc = g_subprocess_new(G_SUBPROCESS_FLAGS_STDOUT_PIPE, &e, NOTES_PROGRAM, "--whisper-model", id, NULL);
     if (!whisper_fetch_proc) {
         fg_error(e->message);
         return;
@@ -291,7 +302,7 @@ static void notion_sign_in(GtkButton *b, gpointer unused) {
     (void)b; (void)unused;
     g_autoptr(GError) error = NULL;
     GSubprocess *p = g_subprocess_new(G_SUBPROCESS_FLAGS_STDOUT_PIPE | G_SUBPROCESS_FLAGS_STDERR_PIPE, &error,
-                                      "stillo-notes", "--notion-sign-in", NULL);
+                                      NOTES_PROGRAM, "--notion-sign-in", NULL);
     if (!p) {
         fg_error(error->message);
         return;
@@ -304,7 +315,7 @@ static void notion_sign_in(GtkButton *b, gpointer unused) {
 
 static void notion_run(GtkButton *b, gpointer flag) {
     (void)b;
-    const char *argv[] = {"stillo-notes", flag, NULL};
+    const char *argv[] = {NOTES_PROGRAM, flag, NULL};
     g_autoptr(GError) error = NULL;
     if (!g_spawn_async(NULL, (char **)argv, NULL, G_SPAWN_SEARCH_PATH, NULL, NULL, NULL, &error)) fg_error(error->message);
 }
@@ -361,63 +372,21 @@ static const char *dictation_state(void) {
            "Settings > Agent.";
 }
 
-void fg_notes_page(GtkWidget *body) {
-    if (!notes_settings()) return;
-    g_autofree char *dir = notes_dir();
-    g_autofree char *agent_path = g_find_program_in_path("stillo-agent");
-    gboolean agent = agent_path != NULL;
+static gint compare_folders(gconstpointer a, gconstpointer b) {
+    return g_utf8_collate(*(char *const *)a, *(char *const *)b);
+}
 
-    GtkWidget *quick = fg_group(body, "Quick Notes and the Desktop");
-    GtkWidget *sw = gtk_switch_new();
-    gtk_switch_set_active(GTK_SWITCH(sw), plugin_enabled());
-    g_signal_connect(sw, "state-set", G_CALLBACK(plugin_toggled), NULL);
-    fg_row(quick, "Notes widget, search and Super+N",
-           "A desktop widget with your pinned and recent notes, notes in the overview search (type “note …” to save "
-           "one), and Quick Note on Super+N.", sw);
-    GtkWidget *folder = gtk_combo_box_text_new();
-    gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(folder), "", "Notes");
-    g_autoptr(GDir) d = g_dir_open(dir, 0, NULL);
-    const char *name;
-    GPtrArray *names = g_ptr_array_new_with_free_func(g_free);
-    while (d && (name = g_dir_read_name(d))) {
-        g_autofree char *path = g_build_filename(dir, name, NULL);
-        if (name[0] != '.' && g_file_test(path, G_FILE_TEST_IS_DIR)) g_ptr_array_add(names, g_strdup(name));
-    }
-    g_ptr_array_sort(names, (GCompareFunc)g_strcmp0);
-    for (guint i = 0; i < names->len; i++)
-        gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(folder), names->pdata[i], names->pdata[i]);
-    g_ptr_array_unref(names);
-    g_autofree char *chosen = g_settings_get_string(notes, "quick-folder");
-    if (!gtk_combo_box_set_active_id(GTK_COMBO_BOX(folder), chosen)) gtk_combo_box_set_active_id(GTK_COMBO_BOX(folder), "");
-    g_signal_connect(folder, "changed", G_CALLBACK(quick_folder_changed), NULL);
-    fg_row(quick, "Save quick notes in", "Quick Note, the widget and “note …” in the search put new notes here.", folder);
-    fg_row(quick, "Shortcut and widget options",
-           "Change Super+N, or how many notes the widget shows, on the plugin’s page.", link_button("Open", G_CALLBACK(open_plugin)));
-
-    sync_group(body);
-
-    GtkWidget *writing = fg_group(body, "Writing");
-    GtkWidget *scale = gtk_combo_box_text_new();
-    static const char *const scales[][2] = {{"0.9", "Smaller"}, {"1.0", "Default"}, {"1.15", "Larger"}, {"1.3", "Largest"}};
-    double now = g_settings_get_double(notes, "text-scale");
-    const char *active = "1.0";
-    for (guint i = 0; i < G_N_ELEMENTS(scales); i++) {
-        gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(scale), scales[i][0], scales[i][1]);
-        if (ABS(g_ascii_strtod(scales[i][0], NULL) - now) < 0.04) active = scales[i][0];
-    }
-    gtk_combo_box_set_active_id(GTK_COMBO_BOX(scale), active);
-    g_signal_connect(scale, "changed", G_CALLBACK(scale_changed), NULL);
-    fg_row(writing, "Move checked items to the bottom",
-           "In checklists and to-do lists. Alt+Up and Alt+Down reorder items; Ctrl+Shift+N starts a to-do list.",
-           bound_switch("sort-checked"));
-    fg_row(writing, "Text size", "Ctrl+Plus and Ctrl+Minus change it in Notes too.", scale);
-
+static void agent_groups(GtkWidget *body, gboolean agent) {
+#ifdef STILLO_APP_PREFERENCES
+    if (!agent) return;
+#endif
     GtkWidget *voice = fg_group(body, "Dictation");
     fg_row(voice, "Show the dictation button", dictation_state(), agent ? bound_switch("dictation") : NULL);
     if (agent) whisper_row(voice);
+#ifndef STILLO_APP_PREFERENCES
     if (agent) fg_row(voice, "Speech model", "Choose the language model in the agent’s Voice settings.",
                       link_button("Agent Settings", G_CALLBACK(open_agent)));
-
+#endif
     GtkWidget *calls = fg_group(body, "Call Transcripts");
     fg_row(calls, "Transcribe calls",
            agent ? "Choose Transcribe a Call in the Notes menu, or press Ctrl+Shift+T. What the call app plays (Meet or "
@@ -449,7 +418,65 @@ void fg_notes_page(GtkWidget *body) {
                    "chosen in Settings > Agent. The note is sent to that model only when you choose an action."
                  : "Install stillo-agent to summarize notes, find action items, rewrite and translate.",
            agent ? bound_switch("agent-actions") : NULL);
+}
 
+void fg_notes_page(GtkWidget *body) {
+    if (!notes_settings()) return;
+    g_autofree char *dir = notes_dir();
+    g_autofree char *agent_path = g_find_program_in_path("stillo-agent");
+    gboolean agent = agent_path && !g_getenv("STILLO_NOTES_NO_AGENT");
+
+#ifdef STILLO_APP_PREFERENCES
+    GtkWidget *quick = fg_group(body, "Quick Notes");
+#else
+    GtkWidget *quick = fg_group(body, "Quick Notes and the Desktop");
+    GtkWidget *sw = gtk_switch_new();
+    gtk_switch_set_active(GTK_SWITCH(sw), plugin_enabled());
+    g_signal_connect(sw, "state-set", G_CALLBACK(plugin_toggled), NULL);
+    fg_row(quick, "Notes widget, search and Super+N",
+           "A desktop widget with your pinned and recent notes, notes in the overview search (type “note …” to save "
+           "one), and Quick Note on Super+N.", sw);
+#endif
+    GtkWidget *folder = gtk_combo_box_text_new();
+    gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(folder), "", "Notes");
+    g_autoptr(GDir) d = g_dir_open(dir, 0, NULL);
+    const char *name;
+    GPtrArray *names = g_ptr_array_new_with_free_func(g_free);
+    while (d && (name = g_dir_read_name(d))) {
+        g_autofree char *path = g_build_filename(dir, name, NULL);
+        if (name[0] != '.' && g_file_test(path, G_FILE_TEST_IS_DIR)) g_ptr_array_add(names, g_strdup(name));
+    }
+    g_ptr_array_sort(names, compare_folders);
+    for (guint i = 0; i < names->len; i++)
+        gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(folder), names->pdata[i], names->pdata[i]);
+    g_ptr_array_unref(names);
+    g_autofree char *chosen = g_settings_get_string(notes, "quick-folder");
+    if (!gtk_combo_box_set_active_id(GTK_COMBO_BOX(folder), chosen)) gtk_combo_box_set_active_id(GTK_COMBO_BOX(folder), "");
+    g_signal_connect(folder, "changed", G_CALLBACK(quick_folder_changed), NULL);
+    fg_row(quick, "Save quick notes in", "Choose a folder for new quick notes.", folder);
+#ifndef STILLO_APP_PREFERENCES
+    fg_row(quick, "Shortcut and widget options",
+           "Change Super+N, or how many notes the widget shows, on the plugin’s page.", link_button("Open", G_CALLBACK(open_plugin)));
+#endif
+    sync_group(body);
+
+    GtkWidget *writing = fg_group(body, "Writing");
+    GtkWidget *scale = gtk_combo_box_text_new();
+    static const char *const scales[][2] = {{"0.9", "Smaller"}, {"1.0", "Default"}, {"1.15", "Larger"}, {"1.3", "Largest"}};
+    double now = g_settings_get_double(notes, "text-scale");
+    const char *active = "1.0";
+    for (guint i = 0; i < G_N_ELEMENTS(scales); i++) {
+        gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(scale), scales[i][0], scales[i][1]);
+        if (ABS(g_ascii_strtod(scales[i][0], NULL) - now) < 0.04) active = scales[i][0];
+    }
+    gtk_combo_box_set_active_id(GTK_COMBO_BOX(scale), active);
+    g_signal_connect(scale, "changed", G_CALLBACK(scale_changed), NULL);
+    fg_row(writing, "Move checked items to the bottom",
+           "In checklists and to-do lists. Alt+Up and Alt+Down reorder items; Ctrl+Shift+N starts a to-do list.",
+           bound_switch("sort-checked"));
+    fg_row(writing, "Text size", "Ctrl+Plus and Ctrl+Minus change it in Notes too.", scale);
+
+    agent_groups(body, agent);
     GtkWidget *storage = fg_group(body, "Storage");
     g_autofree char *where = g_strdup_printf("Each note is a Markdown file in %s. Folders are subfolders, and "
                                              "Recently Deleted keeps notes for 30 days.", dir);

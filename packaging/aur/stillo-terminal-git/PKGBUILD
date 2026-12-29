@@ -1,5 +1,5 @@
 # Maintainer: Mathias Enzensberger <MAINTAINER_EMAIL>
-# Builds the latest commit of https://github.com/0xhashit/stillo-terminal
+# Builds the latest commit of https://github.com/stillo-org/stillo-terminal
 
 pkgname=stillo-terminal-git
 _repo=stillo-terminal
@@ -9,15 +9,15 @@ pkgdesc='Stillo Terminal: tabs, splits, layouts, an overview of tabs and panes, 
 arch=('x86_64')
 url='https://stillo.org'
 license=('Apache-2.0')
-depends=(gtk3 'vte3>=0.78' glib2 cairo pango at-spi2-core wayland)
+depends=(gtk3 'vte3>=0.78' glib2 fontconfig cairo pango at-spi2-core wayland)
 makedepends=(git meson ninja pkgconf)
 optdepends=(
-  'stillo: Settings > Terminal, and the clipboard history button'
+  'stillo: integrated Terminal and Clipboard settings in a Stillo session'
   'inter-font: the font of the window around the text'
 )
 provides=("$_repo")
 conflicts=("$_repo")
-source=("$_repo::git+https://github.com/0xhashit/$_repo.git")
+source=("$_repo::git+https://github.com/stillo-org/$_repo.git")
 sha256sums=('SKIP')
 
 pkgver() {

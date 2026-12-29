@@ -31,7 +31,7 @@ pkgbase = stillo-agent-git
 	optdepends = gnome-keyring: keeps API keys (any Secret Service provider works)
 	provides = stillo-agent
 	conflicts = stillo-agent
-	source = stillo-agent::git+https://github.com/0xhashit/stillo-agent.git
+	source = stillo-agent::git+https://github.com/stillo-org/stillo-agent.git
 	sha256sums = SKIP
 
 pkgname = stillo-agent-git

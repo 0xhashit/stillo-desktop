@@ -85,7 +85,7 @@ static void finished(GObject *source, GAsyncResult *result, gpointer data) {
 void fg_history_launch(GtkWindow *parent, GSettings *settings) {
     g_auto(GStrv) argv = fg_history_from_settings(settings, NULL);
     if (!argv) {
-        failure(parent, "Select an installed provider in Settings → Clipboard.");
+        failure(parent, "Choose an installed clipboard history provider in settings.");
         return;
     }
     g_autoptr(GError) error = NULL;

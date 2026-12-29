@@ -6,8 +6,16 @@
  * Everything that talks to a mail server or the keyring runs in the stillo-mail-setup helper; a password goes
  * to it on standard input and is never written down here. */
 
+#ifdef STILLO_APP_PREFERENCES
+#include "app-preferences.h"
+#define HELPER "/proc/self/exe"
+#define SETUP_COMMAND HELPER, "--mail-setup"
+#define AUTOSTART "org.stillo.Mail-standalone.desktop"
+#else
 #define HELPER STILLO_LIBEXEC "/stillo-mail-setup"
+#define SETUP_COMMAND HELPER
 #define AUTOSTART "org.stillo.Mail.desktop"
+#endif
 
 static GSettings *mail;
 static char *sub; /* "add", "add:PROVIDER", "account:ID", "blocked" or NULL */
@@ -28,10 +36,15 @@ static const struct { const char *id, *tint; } shown_providers[] = {
 };
 
 static GSettings *mail_settings(void) {
+#ifdef STILLO_APP_PREFERENCES
+    extern GSettings *mail_prefs;
+    mail = mail_prefs;
+#else
     if (mail) return mail;
     GSettingsSchemaSource *source = g_settings_schema_source_get_default();
     g_autoptr(GSettingsSchema) schema = source ? g_settings_schema_source_lookup(source, "org.stillo.mail", TRUE) : NULL;
     if (schema) mail = g_settings_new_full(schema, NULL, NULL);
+#endif
     return mail;
 }
 
@@ -68,8 +81,20 @@ static void open_sub(const char *name) {
     fg_rebuild();
 }
 
+#ifdef STILLO_APP_PREFERENCES
+void fg_mail_add_account(void) {
+    if (!busy && !sub && fg_settings_window) open_sub("add");
+}
+#endif
+
 static void back(void) { open_sub(NULL); }
-static void back_to_add(void) { open_sub("add"); }
+static void back_to_add(void) {
+    /* A password or server entered for one provider never carries over to another. */
+    g_autofree char *address = g_steal_pointer(&form.address);
+    form_clear();
+    form.address = g_steal_pointer(&address);
+    open_sub("add");
+}
 static void open_clicked(GtkButton *b, gpointer name) { (void)b; open_sub(name); }
 static void leave(void) {
     if (sub) form_clear();
@@ -168,7 +193,7 @@ static void run_done(GObject *source, GAsyncResult *result, gpointer data) {
 }
 
 static void run(const char *input, Done done, const char *data, const char *what, const char *a, const char *b) {
-    const char *argv[] = {HELPER, what, a, a ? b : NULL, NULL};
+    const char *argv[] = {SETUP_COMMAND, what, a, a ? b : NULL, NULL};
     g_autoptr(GError) e = NULL;
     g_autoptr(GSubprocess) p = g_subprocess_newv(argv, G_SUBPROCESS_FLAGS_STDIN_PIPE | G_SUBPROCESS_FLAGS_STDOUT_PIPE | G_SUBPROCESS_FLAGS_STDERR_PIPE, &e);
     if (!p) {
@@ -185,7 +210,7 @@ static void load_providers(void) {
     if (providers) return;
     providers = g_key_file_new();
     g_autofree char *out = NULL;
-    const char *argv[] = {HELPER, "providers", NULL};
+    const char *argv[] = {SETUP_COMMAND, "providers", NULL};
     if (g_spawn_sync(NULL, (char **)argv, NULL, G_SPAWN_STDERR_TO_DEV_NULL, NULL, NULL, &out, NULL, NULL, NULL) && out)
         g_key_file_load_from_data(providers, out, -1, 0, NULL);
 }
@@ -206,8 +231,13 @@ static const char *tint_of(const char *provider) {
 /* The provider's own logo, or a tinted envelope for one without. */
 static GtkWidget *logo(const char *provider) {
     int scale = screen_scale();
+#ifdef STILLO_APP_PREFERENCES
+    g_autofree char *file = g_strdup_printf("/org/stillo/app/providers/%s.svg", provider && *provider ? provider : "other");
+    g_autoptr(GdkPixbuf) p = gdk_pixbuf_new_from_resource_at_scale(file, 32 * scale, 32 * scale, TRUE, NULL);
+#else
     g_autofree char *file = g_strdup_printf(STILLO_SETTINGS_DATA "/mail-providers/%s.svg", provider && *provider ? provider : "other");
     g_autoptr(GdkPixbuf) p = gdk_pixbuf_new_from_file_at_size(file, 32 * scale, 32 * scale, NULL);
+#endif
     if (!p) return fg_tile("mail-unread-symbolic", tint_of(provider));
     cairo_surface_t *surface = gdk_cairo_surface_create_from_pixbuf(p, scale, NULL);
     GtkWidget *image = gtk_image_new_from_surface(surface);
@@ -722,20 +752,59 @@ static GtkWidget *number_choices(const Choice *c, guint n, const char *key) {
 
 static char *autostart_path(void) { return g_build_filename(g_get_user_config_dir(), "autostart", AUTOSTART, NULL); }
 
+#ifdef STILLO_APP_PREFERENCES
+static char *standalone_command(void) {
+    /* Store the path of the download, never a temporary AppImage mount. */
+    g_autofree char *binary = g_getenv("STILLO_PORTABLE_ROOT") ? g_strdup(g_getenv("APPIMAGE"))
+                                                              : g_file_read_link("/proc/self/exe", NULL);
+    if (!binary || !g_path_is_absolute(binary) || !g_file_test(binary, G_FILE_TEST_IS_EXECUTABLE)) return NULL;
+    GString *cmd = g_string_new("\"");
+    for (const char *p = binary; *p; p++) {
+        if (strchr("\\\"`$", *p)) g_string_append_c(cmd, '\\');
+        if (*p == '%') g_string_append_c(cmd, '%');
+        g_string_append_c(cmd, *p);
+    }
+    g_string_append(cmd, "\" --background");
+    return g_string_free(cmd, FALSE);
+}
+#endif
+
 static gboolean autostart_toggled(GtkSwitch *s, gboolean on, gpointer data) {
-    (void)s; (void)data;
+    (void)data;
     g_autofree char *path = autostart_path(), *dir = g_path_get_dirname(path);
     g_autoptr(GError) e = NULL;
-    if (!on) g_unlink(path);
-    else {
+    if (!on) {
+        if (!g_file_test(path, G_FILE_TEST_EXISTS) || g_unlink(path) == 0) return FALSE;
+        fg_error("Could not remove Mail from startup.");
+    } else {
+        g_autoptr(GKeyFile) file = g_key_file_new();
+        const char *group = "Desktop Entry";
+        g_key_file_set_string(file, group, "Type", "Application");
+        g_key_file_set_string(file, group, "Name", "Mail");
+        g_key_file_set_string(file, group, "Icon", "org.stillo.Mail");
+        g_key_file_set_boolean(file, group, "NoDisplay", TRUE);
+#ifdef STILLO_APP_PREFERENCES
+        g_autofree char *cmd = standalone_command();
+        if (!cmd) {
+            fg_error("Keep the Mail executable in a permanent location to start it at login.");
+            gtk_switch_set_active(s, FALSE);
+            return TRUE;
+        }
+        g_key_file_set_string(file, group, "Exec", cmd);
+        g_key_file_set_string(file, group, "NotShowIn", "Stillo;");
+#else
+        g_key_file_set_string(file, group, "Exec", "stillo-mail --background");
+        g_key_file_set_string(file, group, "OnlyShowIn", "Stillo;");
+#endif
         g_mkdir_with_parents(dir, 0755);
-        if (!g_file_set_contents(path, "[Desktop Entry]\nType=Application\nName=Mail\nComment=Check for mail in the background\n"
-                                       "Exec=stillo-mail --background\nIcon=org.stillo.Mail\nNoDisplay=true\n", -1, &e))
-            fg_error(e->message);
+        if (g_key_file_save_to_file(file, path, &e)) return FALSE;
+        fg_error(e->message);
     }
-    return FALSE;
+    gtk_switch_set_active(s, !on);
+    return TRUE;
 }
 
+#ifndef STILLO_APP_PREFERENCES
 static void open_mail(GtkButton *b, gpointer data) {
     (void)b; (void)data;
     const char *argv[] = {"stillo-mail", NULL};
@@ -744,6 +813,8 @@ static void open_mail(GtkButton *b, gpointer data) {
 }
 
 static void open_defaults(GtkButton *b, gpointer data) { (void)b; (void)data; fg_show_page(DEFAULT_APPS); }
+
+#endif
 
 static void account_rows(GtkWidget *body) {
     GtkWidget *g = fg_group(body, "Accounts");
@@ -766,7 +837,9 @@ static void account_rows(GtkWidget *body) {
 
 void fg_mail_page(GtkWidget *body) {
     if (!mail_settings()) return;
+#ifndef STILLO_APP_PREFERENCES
     fg_subpages(MAIL, open_sub);
+#endif
     fg_on_leave(leave);
     if (!fg_indexing()) {
         watch();
@@ -785,7 +858,7 @@ void fg_mail_page(GtkWidget *body) {
     account_rows(body);
 
     GtkWidget *g = fg_group(body, "Checking for Mail");
-    fg_row(g, "Notify about new mail", "Sounds and banners are chosen in Settings > Notifications.", bound_switch("notifications"));
+    fg_row(g, "Notify about new mail", "Choose sounds and banners in your desktop’s notification settings.", bound_switch("notifications"));
     fg_row(g, "Show the message in notifications", "Off: only that something arrived.", bound_switch("notification-preview"));
     fg_row(g, "Keep checking when the window is closed", NULL, bound_switch("background"));
     g_autofree char *path = autostart_path();
@@ -812,7 +885,9 @@ void fg_mail_page(GtkWidget *body) {
     fg_row(g, "Check spelling", NULL, bound_switch("spell-check"));
     fg_row(g, "Write plain text", "No bold text or links in new messages.", bound_switch("plain-text"));
     fg_row(g, "Sign messages", "With your OpenPGP or S/MIME key, so that people can check they are from you.", bound_switch("sign-messages"));
+#ifndef STILLO_APP_PREFERENCES
     fg_row(g, "Email links in other apps", "Choose the app that opens them.", button("Default Apps", G_CALLBACK(open_defaults), NULL, NULL));
+#endif
 
     g = fg_group(body, "Privacy and Safety");
     g_autofree char *pictures = g_settings_get_string(mail, "remote-images");
@@ -825,5 +900,7 @@ void fg_mail_page(GtkWidget *body) {
     static const Choice days[] = {{"30", "30 days"}, {"90", "90 days"}, {"365", "1 year"}, {"0", "Everything"}};
     g = fg_group(body, "Storage");
     fg_row(g, "Keep on this computer", "Older mail stays with your provider and loads when you scroll or search.", number_choices(days, G_N_ELEMENTS(days), "offline-days"));
+#ifndef STILLO_APP_PREFERENCES
     fg_row(g, "Stillo Mail", NULL, button("Open Mail", G_CALLBACK(open_mail), NULL, NULL));
+#endif
 }

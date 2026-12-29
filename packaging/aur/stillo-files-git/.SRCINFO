@@ -25,7 +25,7 @@ pkgbase = stillo-files-git
 	optdepends = inter-font: the Stillo interface font
 	provides = stillo-files
 	conflicts = stillo-files
-	source = stillo-files::git+https://github.com/0xhashit/stillo-files.git
+	source = stillo-files::git+https://github.com/stillo-org/stillo-files.git
 	sha256sums = SKIP
 
 pkgname = stillo-files-git

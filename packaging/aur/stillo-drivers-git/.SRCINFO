@@ -23,7 +23,7 @@ pkgbase = stillo-drivers-git
 	provides = stillo-drivers
 	conflicts = stillo-drivers
 	backup = etc/stillo/drivers.conf
-	source = stillo-drivers::git+https://github.com/0xhashit/stillo-drivers.git
+	source = stillo-drivers::git+https://github.com/stillo-org/stillo-drivers.git
 	sha256sums = SKIP
 
 pkgname = stillo-drivers-git

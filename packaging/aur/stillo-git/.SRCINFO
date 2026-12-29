@@ -80,7 +80,7 @@ pkgbase = stillo-git
 	depends = inter-font
 	depends = ttf-dejavu
 	depends = papirus-icon-theme
-	source = stillo-desktop::git+https://github.com/0xhashit/stillo-desktop.git
+	source = stillo-desktop::git+https://github.com/stillo-org/stillo-desktop.git
 	sha256sums = SKIP
 
 pkgname = stillo-git

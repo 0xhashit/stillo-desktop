@@ -39,6 +39,8 @@ typedef enum {
 } Page;
 extern GtkWindow *fg_settings_window;
 extern Page fg_settings_page;
+extern void (*fg_row_indexer)(const char *group, const char *title, const char *detail);
+GtkWidget *fg_label(const char *text, const char *style);
 GtkWidget *fg_group(GtkWidget *body, const char *title);
 void fg_row(GtkWidget *group, const char *title, const char *detail, GtkWidget *control);
 void fg_card_add(GtkWidget *group, GtkWidget *row);

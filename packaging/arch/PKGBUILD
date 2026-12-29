@@ -53,7 +53,7 @@ depends=(
   # fonts and icons
   inter-font ttf-dejavu papirus-icon-theme
 )
-makedepends=(meson ninja pkgconf glib2-devel wayland-protocols python python-gobject json-glib gtk-layer-shell vte3
+makedepends=(meson ninja pkgconf glib2-devel wayland-protocols python python-gobject json-glib gtk-layer-shell vte3 fontconfig
              gnome-online-accounts libgoa gtk4 libadwaita libsoup3 libxml2 libical webkit2gtk-4.1
              libarchive poppler-glib sqlite gpgme gspell)
 optdepends=(
@@ -234,8 +234,8 @@ package_stillo() {
 package_stillo-terminal() {
   _notice
   pkgdesc='Stillo Terminal: tabs, splits, layouts, an overview of tabs and panes, a command palette and session restore'
-  depends=(gtk3 'vte3>=0.78' glib2)
-  optdepends=('stillo: Settings > Terminal, and the clipboard history button'
+  depends=(gtk3 'vte3>=0.78' glib2 fontconfig)
+  optdepends=('stillo: integrated Terminal and Clipboard settings in a Stillo session'
               'inter-font: the font of the window around the text')
   provides=()
   conflicts=()
@@ -346,8 +346,8 @@ package_stillo-notes() {
 package_stillo-mail() {
   _notice
   pkgdesc='Stillo Mail: an email client for Gmail, iCloud, Yahoo, GMX, Proton and any IMAP account, with tracker blocking, sender checks and OpenPGP'
-  depends=(gtk3 glib2 webkit2gtk-4.1 libsoup3 glib-networking libsecret sqlite gpgme gnupg gspell cairo pango)
-  optdepends=('stillo: Settings > Mail, where accounts are added'
+  depends=(gtk3 glib2 webkit2gtk-4.1 libsoup3 glib-networking libsecret sqlite gpgme gnupg gspell cairo pango fontconfig)
+  optdepends=('stillo: integrated Mail settings in a Stillo session'
               'gnome-keyring: keeps the passwords (any Secret Service works)'
               'inter-font: the Stillo interface font')
   provides=()
